@@ -518,6 +518,156 @@ function renderForm() {
   renderFeatures();
   renderBrowsers();
   renderStandard();
+  renderSectionNav();
+  renderSummary();
+  restoreRadioFocus();
+}
+
+// ---------- Section bar and summary ----------
+
+/** The sections of the form, with what is chosen in each, for the bar at the top of the form. */
+function sectionValues() {
+  const pattern = state.catalog.patterns.find(p => p.id === state.config.pattern);
+  const on = Object.keys(state.config.packages).length;
+  const cases = cleanTestCases(state.config.testCases ?? []).length;
+  const standard = state.config.standard?.name || (state.standardMode === 'authored' && state.draft.locked.length ? 'draft' : '');
+  return [
+    ['sec-language', 'Language', state.combo.languageLabel],
+    ['sec-pattern', 'Pattern', pattern?.label.replace(/ \(.*\)$/, '') ?? ''],
+    ['sec-project', 'Project', state.config.projectName],
+    ['sec-packages', 'Packages', String(on)],
+    ['sec-features', 'Features', String(state.config.extras.length)],
+    ['sec-browsers', 'Browsers', String(state.config.browsers.length)],
+    ['sec-testcases', 'Test cases', cases ? String(cases) : ''],
+    ['sec-standard', 'Standard', standard],
+  ];
+}
+
+function renderSectionNav() {
+  const nav = $('section-nav');
+  const current = nav.dataset.current || 'sec-language';
+  setChildren(nav, sectionValues().map(([id, label, value]) => el('a', {
+    href: `#${id}`,
+    class: id === current ? 'current' : '',
+    'aria-current': id === current ? 'true' : null,
+    title: value ? `${label}: ${value}` : label,
+    onclick: event => {
+      event.preventDefault();
+      scrollToSection($(id));
+      // The scroll that the click causes should not move the mark to another section.
+      sectionClickedAt = Date.now();
+      $(id).querySelector('h2')?.setAttribute('tabindex', '-1');
+      $(id).querySelector('h2')?.focus({ preventScroll: true });
+      setCurrentSection(id);
+    },
+  }, el('span', { class: 'nav-label' }, label), value ? el('span', { class: 'nav-value' }, value) : null)));
+}
+
+/** Puts a section just below the section bar: inside the form on wide screens, in the page on narrow ones. */
+function scrollToSection(section) {
+  const form = $('form');
+  const bar = $('section-nav').offsetHeight + 8;
+  if (getComputedStyle(form).overflowY === 'auto')
+    form.scrollTop += section.getBoundingClientRect().top - form.getBoundingClientRect().top - bar;
+  else
+    scrollTo({ top: scrollY + section.getBoundingClientRect().top - bar });
+}
+
+function setCurrentSection(id) {
+  const nav = $('section-nav');
+  if (nav.dataset.current === id)
+    return;
+  nav.dataset.current = id;
+  for (const link of nav.querySelectorAll('a')) {
+    const active = link.getAttribute('href') === `#${id}`;
+    link.classList.toggle('current', active);
+    if (active) {
+      link.setAttribute('aria-current', 'true');
+      // Only the bar scrolls sideways; scrollIntoView would also move the page.
+      if (link.offsetLeft < nav.scrollLeft || link.offsetLeft + link.offsetWidth > nav.scrollLeft + nav.clientWidth)
+        nav.scrollLeft = link.offsetLeft - 18;
+    } else {
+      link.removeAttribute('aria-current');
+    }
+  }
+}
+
+let sectionClickedAt = 0;
+
+/** Marks the section that is at the top of the form while it scrolls. */
+function setUpSectionSpy() {
+  const sections = [...document.querySelectorAll('.form-section')];
+  const pick = () => {
+    if (Date.now() - sectionClickedAt < 500)
+      return;
+    const form = $('form');
+    const wide = getComputedStyle(form).overflowY === 'auto';
+    const top = (wide ? form.getBoundingClientRect().top : 0) + $('section-nav').offsetHeight + 40;
+    let current = sections[0].id;
+    for (const section of sections) {
+      if (section.getBoundingClientRect().top <= top)
+        current = section.id;
+    }
+    // At the end of the form the last section is the current one.
+    const end = wide ? form.scrollTop + form.clientHeight >= form.scrollHeight - 4 : innerHeight + scrollY >= document.body.scrollHeight - 4;
+    setCurrentSection(end ? sections.at(-1).id : current);
+  };
+  let frame = 0;
+  const onScroll = () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(pick);
+  };
+  $('form').addEventListener('scroll', onScroll, { passive: true });
+  addEventListener('scroll', onScroll, { passive: true });
+}
+
+/** One line in the bottom bar that says what the buttons will make. */
+function renderSummary() {
+  const pattern = state.catalog.patterns.find(p => p.id === state.config.pattern);
+  const dir = $('parent-dir').value.trim();
+  const sep = /\\/.test(dir) ? '\\' : '/';
+  const target = dir ? `${dir.replace(/[\\/]+$/, '')}${sep}${state.config.projectName}` : state.config.projectName;
+  const cases = cleanTestCases(state.config.testCases ?? []).length;
+  setChildren($('summary'),
+      el('strong', {}, `${frameworkLabels[state.combo.framework]} · ${state.combo.languageLabel} · ${pattern?.label ?? ''}`),
+      el('span', { class: 'muted' }, ` · ${state.config.browsers.join(', ') || 'no browser'}${cases ? ` · ${cases} test case${cases === 1 ? '' : 's'}` : ''}`),
+      el('span', { class: 'summary-target', title: target }, ' → ', el('code', {}, target)));
+}
+
+/** Arrow keys move between the choices of a group of cards, as in other radio groups. */
+function setUpRadioKeys() {
+  document.addEventListener('keydown', event => {
+    const radio = event.target.closest?.('[role=radio]');
+    const group = radio?.closest('[role=radiogroup]');
+    if (!group || !['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(event.key))
+      return;
+    const radios = [...group.querySelectorAll('[role=radio]')].filter(r => !r.disabled);
+    let index = radios.indexOf(radio);
+    if (event.key === 'Home')
+      index = 0;
+    else if (event.key === 'End')
+      index = radios.length - 1;
+    else
+      index = (index + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + radios.length) % radios.length;
+    event.preventDefault();
+    const next = radios[index];
+    pendingRadioFocus = { group: group.id, key: radioKey(next) };
+    next.click();
+    restoreRadioFocus();
+  });
+}
+
+/** The group is drawn again after a click (sometimes after the versions load), so focus follows the choice. */
+let pendingRadioFocus = null;
+const radioKey = radio => radio.getAttribute('aria-label') || radio.textContent;
+function restoreRadioFocus() {
+  if (!pendingRadioFocus)
+    return;
+  const radio = [...($(pendingRadioFocus.group)?.querySelectorAll('[role=radio]') ?? [])].find(r => radioKey(r) === pendingRadioFocus.key);
+  if (radio && document.activeElement !== radio)
+    radio.focus({ preventScroll: true });
+  clearTimeout(restoreRadioFocus.timer);
+  restoreRadioFocus.timer = setTimeout(() => { pendingRadioFocus = null; }, 1500);
 }
 
 // ---------- Rendering the preview ----------
@@ -1776,6 +1926,9 @@ async function start() {
     $(`tab-${tab}`).addEventListener('click', () => selectTab(tab));
   setUpEditor();
   setUpFolderPicker();
+  setUpSectionSpy();
+  $('parent-dir').addEventListener('input', renderSummary);
+  setUpRadioKeys();
   $('testcase-file').addEventListener('change', async event => {
     const file = event.target.files[0];
     event.target.value = '';

@@ -91,18 +91,19 @@
         </div>
         <div id="git-result" class="git-result"></div>
       </section>
-      <section>
+      <nav id="section-nav" class="section-nav" aria-label="Sections"></nav>
+      <section id="sec-language" class="form-section">
         <h2><span class="step">1</span> Language</h2>
         <div id="languages" class="cards" role="radiogroup" aria-label="Language"></div>
       </section>
 
-      <section>
+      <section id="sec-pattern" class="form-section">
         <h2><span class="step">2</span> Design pattern</h2>
         <p class="muted small">How the project is organized. Each pattern creates its own folders and files.</p>
         <div id="patterns" class="cards patterns" role="radiogroup" aria-label="Design pattern"></div>
       </section>
 
-      <section>
+      <section id="sec-project" class="form-section">
         <h2><span class="step">3</span> Project</h2>
         <div class="field-row">
           <label class="field">
@@ -117,29 +118,29 @@
         <div id="samples" class="toggles samples"></div>
       </section>
 
-      <section>
+      <section id="sec-packages" class="form-section">
         <h2><span class="step">4</span> Packages and versions</h2>
         <p class="muted small">Versions come live from the package registry. Required packages cannot be turned off.</p>
         <div id="packages" class="package-list"></div>
       </section>
 
-      <section>
+      <section id="sec-features" class="form-section">
         <h2><span class="step">5</span> Features</h2>
         <div id="features" class="toggles"></div>
       </section>
 
-      <section>
+      <section id="sec-browsers" class="form-section">
         <h2><span class="step">6</span> Browsers</h2>
         <div id="browsers" class="chips" role="group" aria-label="Browsers"></div>
       </section>
 
-      <section aria-labelledby="testcases-title">
+      <section id="sec-testcases" class="form-section" aria-labelledby="testcases-title">
         <h2 id="testcases-title"><span class="step">7</span> Test cases <span class="optional">optional</span></h2>
         <p class="muted small" id="testcases-help">Write test cases step by step, or import them from a CSV or Excel file. Each one becomes a test in the language and design pattern you chose above.</p>
         <div id="testcases"></div>
       </section>
 
-      <section>
+      <section id="sec-standard" class="form-section">
         <h2><span class="step">8</span> Team standard <span class="optional">optional</span></h2>
         <p class="muted small" id="standard-help">For team leads: lock choices and set the allowed versions, then click <strong>Export config</strong> and share the file. People who import it cannot change what is locked.</p>
         <div id="standard" class="standard"></div>
@@ -234,7 +235,10 @@
   </dialog>
 
   <footer class="actionbar">
-    <div id="status" class="muted" aria-live="polite"><span id="status-spinner" class="spinner" aria-hidden="true" hidden></span><span id="status-text"></span></div>
+    <div class="actionbar-info">
+      <div id="summary" class="summary"></div>
+      <div id="status" class="muted" aria-live="polite"><span id="status-spinner" class="spinner" aria-hidden="true" hidden></span><span id="status-text"></span></div>
+    </div>
     <div class="actions">
       <button type="button" class="ghost" id="zip-button">Download zip</button>
       <button type="button" class="secondary" id="create-button">Create files only</button>

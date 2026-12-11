@@ -74,6 +74,8 @@ export interface ProjectConfig {
   runner: string;
   /** How the tests are organized. Configs without it use page objects. */
   pattern: PatternId;
+  /** Add the demo site and sample tests. Without them the project is an empty framework. */
+  samples: boolean;
   projectName: string;
   /** Package name to version, for every package that is turned on. */
   packages: Record<string, string>;

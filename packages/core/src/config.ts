@@ -17,6 +17,7 @@ export function defaultConfig(combo: Combo, projectName = 'my-tests'): ProjectCo
     language: combo.language,
     runner: combo.runner,
     pattern: 'pom',
+    samples: false,
     projectName,
     packages: {},
     extras,
@@ -73,6 +74,11 @@ export function validateConfig(input: unknown, framework?: Framework): Validatio
   if (!combo.patterns.some(p => p.id === pattern))
     errors.push(`The "${pattern}" pattern is not available for ${combo.languageLabel} ${combo.framework} yet. Choose from: ${combo.patterns.map(p => p.id).join(', ')}.`);
 
+  // Configs from before this option existed always had the samples.
+  if (raw.samples !== undefined && typeof raw.samples !== 'boolean')
+    errors.push('samples must be true or false.');
+  const samples = raw.samples === undefined ? true : raw.samples === true;
+
   const extras = Array.isArray(raw.extras) ? raw.extras.map(String) : [];
   for (const id of extras) {
     if (!combo.extras.some(e => e.id === id))
@@ -118,6 +124,7 @@ export function validateConfig(input: unknown, framework?: Framework): Validatio
     language: combo.language,
     runner: combo.runner,
     pattern,
+    samples,
     projectName,
     packages,
     extras: combo.extras.map(e => e.id).filter(id => extras.includes(id)),

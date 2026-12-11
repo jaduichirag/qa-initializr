@@ -222,6 +222,7 @@ button.link { border: none; background: none; padding: 0; margin-left: 6px; colo
   cursor: pointer;
 }
 .toggle .switch { margin-top: 2px; }
+.toggles.samples { margin-top: 12px; grid-template-columns: 1fr; }
 .toggle strong { display: block; font-size: 13.5px; }
 .toggle small { color: var(--muted); font-size: 12px; }
 
@@ -327,3 +328,5 @@ button.link { border: none; background: none; padding: 0; margin-left: 6px; colo
   .files-pane { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .tree { border-right: none; border-bottom: 1px solid var(--border); max-height: 180px; }
 }
+
+.check:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }

@@ -1,5 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
-import { azurePipeline, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 function npmPackageName(projectName: string): string {
   return projectName.toLowerCase().replace(/^[._]+/, '') || 'tests';
@@ -8,8 +8,7 @@ function npmPackageName(projectName: string): string {
 export function seleniumNodeFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const ts = config.language === 'typescript';
   const ext = ts ? 'ts' : 'js';
-  const files: PlannedFile[] = [];
-  const add = (path: string, content: string) => files.push({ path, content });
+  const { files, add, finish } = fileCollector(config);
 
   const devDependencies: Record<string, string> = {};
   for (const name of Object.keys(config.packages).sort())
@@ -62,10 +61,13 @@ function get(name: string): string | undefined {
   return value && value.trim() ? value : undefined;
 }
 
-/** The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens. */
+${samplesOn(config) ? `/** The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens. */
 export function baseUrl(): string {
   return get('BASE_URL') ?? pathToFileURL(path.join(__dirname, '..', 'demo-site') + path.sep).href;
-}
+}` : `/** The app under test. Set BASE_URL to the address of your app. */
+export function baseUrl(): string {
+  return get('BASE_URL') ?? '${yourAppUrl}';
+}`}
 
 /** The browser is hidden in CI. Set HEADLESS=true or false to choose. */
 export function headless(): boolean {
@@ -183,10 +185,13 @@ function get(name) {
   return value && value.trim() ? value : undefined;
 }
 
-/** The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens. */
+${samplesOn(config) ? `/** The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens. */
 function baseUrl() {
   return get('BASE_URL') ?? pathToFileURL(path.join(__dirname, '..', 'demo-site') + path.sep).href;
-}
+}` : `/** The app under test. Set BASE_URL to the address of your app. */
+function baseUrl() {
+  return get('BASE_URL') ?? '${yourAppUrl}';
+}`}
 
 /** The browser is hidden in CI. Set HEADLESS=true or false to choose. */
 function headless() {
@@ -351,7 +356,7 @@ for (const browser of BROWSERS) {
 
   add('demo-site/login.html', demoLoginPage());
   if (dotenv)
-    add('.env.example', envExample());
+    add('.env.example', envExample(config));
   add('.gitignore', `node_modules/
 .env
 `);
@@ -373,24 +378,12 @@ for (const browser of BROWSERS) {
     displayName: Run tests
 `));
   }
+  finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['npm install'],
     test: 'npm test\n# Set HEADLESS=true to hide the browser.',
-    layout: `
-.mocharc.cjs
-pages/
-  BasePage.${ext}
-  LoginPage.${ext}
-support/
-  driverFactory.${ext}
-  settings.${ext}
-tests/
-  login.spec.${ext}
-demo-site/
-  login.html`,
-    baseUrlNote: dotenv
-      ? 'To test your own app, copy `.env.example` to `.env` and set `BASE_URL`. Then change the path in `LoginPage.goto()`.'
-      : 'To test your own app, set the `BASE_URL` environment variable. Then change the path in `LoginPage.goto()`.',
+    layout: layoutFromFiles(files.map(f => f.path)),
+    baseUrlNote: baseUrlNote(config, 'LoginPage.goto()'),
   }));
   return files;
 }

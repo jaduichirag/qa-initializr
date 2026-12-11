@@ -171,7 +171,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (!createdDirs.has(projectDir))
         throw new HttpError(400, 'Create the project first.');
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      const ok = await runSetup(plan, projectDir, body.runTests === true, text => res.write(text));
+      // An empty framework has no tests to run.
+      const ok = await runSetup(plan, projectDir, body.runTests === true && config.samples, text => res.write(text));
       res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
       return;
     }

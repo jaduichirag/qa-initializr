@@ -333,6 +333,23 @@ function renderFeatures() {
       el('span', {}, el('strong', {}, extra.label), el('small', {}, extra.description)))));
 }
 
+function renderSamples() {
+  const on = state.config.samples === true;
+  $('samples').replaceChildren(el('label', { class: 'toggle' },
+      switchControl(on, false, 'Add a demo site and sample tests', () => {
+        state.config.samples = !on;
+        refresh();
+      }),
+      el('span', {},
+          el('strong', {}, 'Add a demo site and sample tests'),
+          el('small', {}, on
+            ? 'Adds a demo login page and tests for it, so you can see the framework work right away.'
+            : 'Off: you get an empty framework (config, base classes, helpers and empty folders) ready for your own tests.'))));
+  // An empty framework has no tests to run.
+  $('run-tests').disabled = !on;
+  $('run-tests').closest('label').title = on ? '' : 'Turn on "Add a demo site and sample tests" to run sample tests.';
+}
+
 function renderBrowsers() {
   $('browsers').replaceChildren(...state.combo.browsers.map(browser => el('label', { class: 'chip' },
       el('input', {
@@ -466,6 +483,7 @@ function renderForm() {
   if (document.activeElement !== $('project-name'))
     $('project-name').value = state.config.projectName;
   renderPackages();
+  renderSamples();
   renderFeatures();
   renderBrowsers();
   renderStandard();
@@ -616,8 +634,11 @@ function selectCombo(id, config, mode) {
   state.combo = combo;
   state.framework = combo.framework;
   const previousPattern = state.config?.pattern;
+  const previousSamples = state.config?.samples;
   state.config = config ? structuredClone(config) : { ...structuredClone(state.catalog.defaults[id]), projectName };
   state.config.pattern ??= 'pom';
+  if (!config && previousSamples !== undefined)
+    state.config.samples = previousSamples;
   // Keep the design pattern when the new language has it too.
   if (!config && previousPattern && combo.patterns.some(p => p.id === previousPattern) && !isLocked('pattern')) {
     state.config.pattern = previousPattern;
@@ -713,7 +734,7 @@ async function createProject(install) {
   const output = $('output');
   const pattern = state.catalog.patterns.find(p => p.id === (state.config.pattern || 'pom'));
   const frameworkLabel = `${state.combo.languageLabel} ${pattern ? pattern.label : ''} framework`;
-  const runTests = install && $('run-tests').checked;
+  const runTests = install && state.config.samples === true && $('run-tests').checked;
   const commands = install && state.plan ? [...state.plan.setupCommands, ...(runTests ? [state.plan.testCommand] : [])] : [];
   const steps = [
     { label: `Creating the ${frameworkLabel}`, hint: `${state.plan ? state.plan.files.length : ''} files and folders` },

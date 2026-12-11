@@ -1,5 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
-import { azurePipeline, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 function addopts(config: ProjectConfig): string[] {
   const opts: string[] = [];
@@ -16,43 +16,39 @@ function addopts(config: ProjectConfig): string[] {
   return opts;
 }
 
-const baseUrlFixture = (config: ProjectConfig) => `@pytest.fixture(scope="session")
+const baseUrlFixture = (config: ProjectConfig) => samplesOn(config) ? `@pytest.fixture(scope="session")
 def base_url():
     """The app under test. Set BASE_URL${has(config, 'dotenv') ? ' in .env' : ''} to test your own app.
 
     Without it, the tests open the demo page in demo-site/.
     """
     return os.getenv("BASE_URL") or (Path(__file__).parent / "demo-site").as_uri() + "/"
+` : `@pytest.fixture(scope="session")
+def base_url():
+    """The app under test. Set BASE_URL${has(config, 'dotenv') ? ' in .env' : ''} to the address of your app."""
+    return os.getenv("BASE_URL") or "${yourAppUrl}"
 `;
 
 function playwrightConftest(config: ProjectConfig): string {
   return `import os
-from pathlib import Path
-
+${samplesOn(config) ? 'from pathlib import Path\n' : ''}
 import pytest
-${has(config, 'dotenv') ? 'from dotenv import load_dotenv\n' : ''}from playwright.sync_api import Page
+${has(config, 'dotenv') ? 'from dotenv import load_dotenv\n' : ''}${samplesOn(config) ? 'from playwright.sync_api import Page\n\nfrom pages.login_page import LoginPage\n' : ''}${has(config, 'dotenv') ? '\nload_dotenv()\n' : ''}
 
-from pages.login_page import LoginPage
-${has(config, 'dotenv') ? '\nload_dotenv()\n' : ''}
-
-${baseUrlFixture(config)}
-
+${baseUrlFixture(config)}${samplesOn(config) ? `
 @pytest.fixture
 def login_page(page: Page) -> LoginPage:
     return LoginPage(page)
-`;
+` : ''}`;
 }
 
 function seleniumConftest(config: ProjectConfig): string {
   return `import os
-from pathlib import Path
-
+${samplesOn(config) ? 'from pathlib import Path\n' : ''}
 import pytest
 ${has(config, 'dotenv') ? 'from dotenv import load_dotenv\n' : ''}from selenium import webdriver
 from selenium.webdriver.remote.webdriver import WebDriver
-
-from pages.login_page import LoginPage
-${has(config, 'dotenv') ? '\nload_dotenv()\n' : ''}
+${samplesOn(config) ? '\nfrom pages.login_page import LoginPage\n' : ''}${has(config, 'dotenv') ? '\nload_dotenv()\n' : ''}
 # Each test runs once in each of these browsers.
 BROWSERS = [${config.browsers.map(b => `"${b}"`).join(', ')}]
 
@@ -90,12 +86,12 @@ def driver(request):
     driver = _create_driver(request.param)
     yield driver
     driver.quit()
-
+${samplesOn(config) ? `
 
 @pytest.fixture
 def login_page(driver: WebDriver, base_url: str) -> LoginPage:
     return LoginPage(driver, base_url)
-`;
+` : ''}`;
 }
 
 function playwrightPages(): Record<string, string> {
@@ -241,8 +237,7 @@ def test_shows_an_error_for_a_wrong_password(login_page: LoginPage) -> None:
 
 export function pythonFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const playwright = config.framework === 'playwright';
-  const files: PlannedFile[] = [];
-  const add = (path: string, content: string) => files.push({ path, content });
+  const { files, add, finish } = fileCollector(config);
 
   add('requirements.txt', Object.keys(config.packages).sort().map(name => `${name}==${config.packages[name]}`).join('\n') + '\n');
   const opts = addopts(config);
@@ -256,7 +251,7 @@ ${opts.length ? `addopts = ${opts.join(' ')}\n` : ''}`);
     add(path, content);
   add('demo-site/login.html', demoLoginPage());
   if (has(config, 'dotenv'))
-    add('.env.example', envExample());
+    add('.env.example', envExample(config));
   add('.gitignore', `.venv/
 __pycache__/
 .pytest_cache/
@@ -298,6 +293,7 @@ ${uploadReport ? `  - task: PublishPipelineArtifact@1
 ` : ''}`));
   }
 
+  finish();
   add('README.md', projectReadme(config, combo, {
     setup: [
       'python -m venv .venv',
@@ -306,20 +302,8 @@ ${uploadReport ? `  - task: PublishPipelineArtifact@1
       ...(playwright ? [`python -m playwright install ${config.browsers.join(' ')}`] : []),
     ],
     test: playwright ? 'python -m pytest\npython -m pytest --headed' : 'python -m pytest\n# Set HEADLESS=true to hide the browser.',
-    layout: `
-conftest.py
-pytest.ini
-requirements.txt
-pages/
-  base_page.py
-  login_page.py
-tests/
-  test_login.py
-demo-site/
-  login.html`,
-    baseUrlNote: has(config, 'dotenv')
-      ? 'To test your own app, copy `.env.example` to `.env` and set `BASE_URL`. Then change the path in `LoginPage.goto()`.'
-      : 'To test your own app, set the `BASE_URL` environment variable. Then change the path in `LoginPage.goto()`.',
+    layout: layoutFromFiles(files.map(f => f.path)),
+    baseUrlNote: baseUrlNote(config, 'LoginPage.goto()'),
   }));
   return files;
 }

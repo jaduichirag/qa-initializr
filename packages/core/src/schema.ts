@@ -19,6 +19,7 @@ export function buildSchema() {
       language: { enum: uniq(combos.map(c => c.language)) },
       runner: { enum: uniq(combos.map(c => c.runner)) },
       pattern: { enum: patternOrder, description: 'How the tests are organized. Default: pom (page objects).' },
+      samples: { type: 'boolean', description: 'Add the demo site and sample tests. Without them the project is an empty framework. Default: true.' },
       projectName: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$' },
       packages: {
         type: 'object',

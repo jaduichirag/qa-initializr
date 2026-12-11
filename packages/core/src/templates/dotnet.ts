@@ -1,5 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
-import { azurePipeline, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 export const targetFramework = 'net10.0';
 
@@ -21,11 +21,11 @@ function csproj(config: ProjectConfig): string {
 ${references}
   </ItemGroup>
 
-  <ItemGroup>
+${samplesOn(config) ? `  <ItemGroup>
     <!-- The sample tests open this demo page from the build output. -->
     <None Include="demo-site/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-
+` : ''}
 </Project>
 `;
 }
@@ -53,9 +53,10 @@ ${dotenv ? `
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
-    /// <summary>The app under test. Set BASE_URL to test your own app; without it, the demo page opens.</summary>
+${samplesOn(config) ? `    /// <summary>The app under test. Set BASE_URL to test your own app; without it, the demo page opens.</summary>
     public static string BaseUrl =>
-        Get("BASE_URL") ?? new Uri(Path.Combine(AppContext.BaseDirectory, "demo-site") + Path.DirectorySeparatorChar).AbsoluteUri;
+        Get("BASE_URL") ?? new Uri(Path.Combine(AppContext.BaseDirectory, "demo-site") + Path.DirectorySeparatorChar).AbsoluteUri;` : `    /// <summary>The app under test. Set BASE_URL to the address of your app.</summary>
+    public static string BaseUrl => Get("BASE_URL") ?? "${yourAppUrl}";`}
 
     /// <summary>${config.framework === 'playwright' ? 'Set HEADLESS=false to watch the browser.' : 'The browser is hidden in CI. Set HEADLESS=true or false to choose.'}</summary>
     public static bool Headless => Get("HEADLESS") is { } value ? bool.Parse(value) : ${headlessDefault};
@@ -349,8 +350,7 @@ public class LoginTests(string browser)
 
 export function dotnetFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const playwright = config.framework === 'playwright';
-  const files: PlannedFile[] = [];
-  const add = (path: string, content: string) => files.push({ path, content });
+  const { files, add, finish } = fileCollector(config);
   add(`${config.projectName}.csproj`, csproj(config));
   add('Support/Settings.cs', settings(config));
   if (playwright) {
@@ -374,7 +374,7 @@ export function dotnetFiles(config: ProjectConfig, combo: Combo): PlannedFile[] 
   }
   add('demo-site/login.html', demoLoginPage());
   if (has(config, 'dotenv'))
-    add('.env.example', envExample());
+    add('.env.example', envExample(config));
   add('.gitignore', `bin/
 obj/
 TestResults/
@@ -408,26 +408,14 @@ TestResults/
 `));
   }
   const factory = playwright ? 'BrowserFactory.cs' : 'DriverFactory.cs';
+  finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs the .NET 10 SDK.', 'dotnet build'],
     test: playwright
       ? 'dotnet test\n# The first run downloads the browsers. Set HEADLESS=false to watch the browser.'
       : 'dotnet test\n# Set HEADLESS=true to hide the browser.',
-    layout: `
-${config.projectName}.csproj
-${playwright ? 'PlaywrightSetup.cs\n' : ''}Pages/
-  BasePage.cs
-  LoginPage.cs
-Support/
-  ${factory}
-  Settings.cs
-Tests/
-  LoginTests.cs
-demo-site/
-  login.html`,
-    baseUrlNote: has(config, 'dotenv')
-      ? 'To test your own app, copy `.env.example` to `.env` and set `BASE_URL`. Then change the path in `LoginPage.Goto' + (playwright ? 'Async' : '') + '()`.'
-      : 'To test your own app, set the `BASE_URL` environment variable. Then change the path in `LoginPage.Goto' + (playwright ? 'Async' : '') + '()`.',
+    layout: layoutFromFiles(files.map(f => f.path)),
+    baseUrlNote: baseUrlNote(config, playwright ? 'LoginPage.GotoAsync()' : 'LoginPage.Goto()'),
   }));
   return files;
 }

@@ -1,5 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
-import { azurePipeline, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 const javaRoot = 'src/test/java/com/example';
 
@@ -93,11 +93,15 @@ ${dotenv ? '  private static final Dotenv ENV = Dotenv.configure().ignoreIfMissi
     return value == null || value.isBlank() ? null : value;
   }
 
-  /** The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens. */
+${samplesOn(config) ? `  /** The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens. */
   public static String baseUrl() {
     String value = get("BASE_URL");
     return value != null ? value : Path.of("demo-site").toAbsolutePath().toUri().toString();
-  }
+  }` : `  /** The app under test. Set BASE_URL to the address of your app. */
+  public static String baseUrl() {
+    String value = get("BASE_URL");
+    return value != null ? value : "${yourAppUrl}";
+  }`}
 
   /** Set HEADLESS=${config.framework === 'playwright' ? 'false' : 'true or false'} to ${config.framework === 'playwright' ? 'watch the browser' : 'choose; by default the browser is hidden only in CI'}. */
   public static boolean headless() {
@@ -427,8 +431,7 @@ class LoginTest {
 
 export function javaFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const playwright = config.framework === 'playwright';
-  const files: PlannedFile[] = [];
-  const add = (path: string, content: string) => files.push({ path, content });
+  const { files, add, finish } = fileCollector(config);
   add('pom.xml', pom(config));
   add(`${javaRoot}/support/Settings.java`, settings(config));
   if (playwright) {
@@ -451,7 +454,7 @@ junit.jupiter.execution.parallel.mode.classes.default=concurrent
   }
   add('demo-site/login.html', demoLoginPage());
   if (has(config, 'dotenv'))
-    add('.env.example', envExample());
+    add('.env.example', envExample(config));
   add('.gitignore', `target/
 .idea/
 *.iml
@@ -485,27 +488,14 @@ junit.jupiter.execution.parallel.mode.classes.default=concurrent
 `));
   }
   const factory = playwright ? 'BrowserFactory.java' : 'DriverFactory.java';
+  finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs JDK 17 or newer and Maven 3.9 or newer.', 'mvn -B test-compile'],
     test: playwright
       ? 'mvn test\n# Playwright downloads its browsers the first time. Set HEADLESS=false to watch the browser.'
       : 'mvn test\n# Set HEADLESS=true to hide the browser.',
-    layout: `
-pom.xml
-src/test/java/com/example/
-  pages/
-    BasePage.java
-    LoginPage.java
-  support/
-    ${factory}
-    Settings.java
-  tests/
-    LoginTest.java
-demo-site/
-  login.html`,
-    baseUrlNote: has(config, 'dotenv')
-      ? 'To test your own app, copy `.env.example` to `.env` and set `BASE_URL`. Then change the path in `LoginPage.goTo()`.'
-      : 'To test your own app, set the `BASE_URL` environment variable. Then change the path in `LoginPage.goTo()`.',
+    layout: layoutFromFiles(files.map(f => f.path)),
+    baseUrlNote: baseUrlNote(config, 'LoginPage.goTo()'),
   }));
   return files;
 }

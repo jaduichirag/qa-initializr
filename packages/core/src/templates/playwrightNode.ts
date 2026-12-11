@@ -1,5 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
-import { azurePipeline, demoLoginPage, envExample, githubWorkflow, has, layoutFromFiles, projectReadme } from './common.ts';
+import { azurePipeline, baseUrlNote, demoLoginPage, envExample, fileCollector, githubWorkflow, has, layoutFromFiles, projectReadme, samplesOn, yourAppUrl } from './common.ts';
 import { playwrightNodePattern } from './playwrightNodePatterns.ts';
 
 const deviceNames: Record<string, string> = {
@@ -16,8 +16,7 @@ export function playwrightNodeFiles(config: ProjectConfig, combo: Combo): Planne
   const ts = config.language === 'typescript';
   const ext = ts ? 'ts' : 'js';
   const bdd = config.pattern === 'bdd';
-  const files: PlannedFile[] = [];
-  const add = (path: string, content: string) => files.push({ path, content });
+  const { files, add, finish } = fileCollector(config);
 
   const devDependencies: Record<string, string> = {};
   for (const name of Object.keys(config.packages).sort())
@@ -80,33 +79,31 @@ const testDir = defineBddConfig({
   steps: ['steps/**/*.${ext}', 'fixtures/**/*.${ext}'],
 });
 ` : '';
-  const baseUrlLines = `// Set BASE_URL to test your own app. Without it, the tests open the demo page in demo-site/.
+  const baseUrlLines = samplesOn(config) ? `// Set BASE_URL to test your own app. Without it, the tests open the demo page in demo-site/.
 const baseURL = process.env.BASE_URL || pathToFileURL(path.join(__dirname, 'demo-site') + path.sep).href;
+` : `// Set BASE_URL to the address of your app.
+const baseURL = process.env.BASE_URL || '${yourAppUrl}';
 `;
   if (ts) {
-    add('playwright.config.ts', `import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { defineConfig, devices } from '@playwright/test';
+    add('playwright.config.ts', `${samplesOn(config) ? "import path from 'node:path';\nimport { pathToFileURL } from 'node:url';\n" : ''}import { defineConfig, devices } from '@playwright/test';
 ${bdd ? "import { defineBddConfig } from 'playwright-bdd';\n" : ''}${has(config, 'dotenv') ? "import * as dotenv from 'dotenv';\n\ndotenv.config({ quiet: true });\n" : ''}
 ${baseUrlLines}${bddLines}
 ${configBody}`);
   } else {
     add('playwright.config.js', `// @ts-check
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
-const { defineConfig, devices } = require('@playwright/test');
+${samplesOn(config) ? "const path = require('node:path');\nconst { pathToFileURL } = require('node:url');\n" : ''}const { defineConfig, devices } = require('@playwright/test');
 ${bdd ? "const { defineBddConfig } = require('playwright-bdd');\n" : ''}${has(config, 'dotenv') ? "\nrequire('dotenv').config({ quiet: true });\n" : ''}
 ${baseUrlLines}${bddLines}
 module.exports = ${configBody.replace('export default ', '')}`);
   }
 
-  const pattern = playwrightNodePattern(config.pattern, ts);
+  const pattern = playwrightNodePattern(config.pattern, ts, samplesOn(config));
   for (const [path, content] of Object.entries(pattern.files))
     add(path, content);
 
   add('demo-site/login.html', demoLoginPage());
   if (has(config, 'dotenv'))
-    add('.env.example', envExample());
+    add('.env.example', envExample(config));
   add('.gitignore', `node_modules/
 /test-results/
 /playwright-report/
@@ -150,14 +147,13 @@ ${bdd ? '.features-gen/\n' : ''}.env
 `));
   }
 
+  finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['npm install', `npx playwright install ${config.browsers.join(' ')}`],
     test: 'npm test\nnpx playwright show-report',
     layout: layoutFromFiles(files.map(f => f.path)),
     pattern: pattern.readme,
-    baseUrlNote: has(config, 'dotenv')
-      ? 'To test your own app, copy `.env.example` to `.env` and set `BASE_URL`.'
-      : 'To test your own app, set the `BASE_URL` environment variable.',
+    baseUrlNote: baseUrlNote(config, 'goto()').replace(/ Then change the path in `goto\(\)`\./, ''),
   }));
   return files;
 }

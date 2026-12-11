@@ -1,9 +1,8 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
-import { azurePipeline, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 export function rubyFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
-  const files: PlannedFile[] = [];
-  const add = (path: string, content: string) => files.push({ path, content });
+  const { files, add, finish } = fileCollector(config);
   const dotenv = has(config, 'dotenv');
   const junit = has(config, 'junit-report');
 
@@ -19,8 +18,7 @@ ${junit ? '--format RspecJunitFormatter\n--out reports/rspec.xml\n' : ''}`);
 
 require_relative '../support/settings'
 require_relative '../support/driver_factory'
-require_relative '../pages/login_page'
-
+${samplesOn(config) ? "require_relative '../pages/login_page'\n" : "require_relative '../pages/base_page'\n"}
 RSpec.configure do |config|
   config.disable_monkey_patching!
   config.expect_with(:rspec) { |c| c.syntax = :expect }
@@ -37,13 +35,16 @@ module Settings
     value.nil? || value.strip.empty? ? nil : value
   end
 
-  # The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens.
+${samplesOn(config) ? `  # The app under test. Set BASE_URL to test your own app; without it, the demo page in demo-site/ opens.
   def self.base_url
     get('BASE_URL') || begin
       path = File.expand_path('../demo-site', __dir__)
       "#{path.start_with?('/') ? 'file://' : 'file:///'}#{path}/"
     end
-  end
+  end` : `  # The app under test. Set BASE_URL to the address of your app.
+  def self.base_url
+    get('BASE_URL') || '${yourAppUrl}'
+  end`}
 
   # The browser is hidden in CI. Set HEADLESS=true or false to choose.
   def self.headless?
@@ -167,7 +168,7 @@ end
 
   add('demo-site/login.html', demoLoginPage());
   if (dotenv)
-    add('.env.example', envExample());
+    add('.env.example', envExample(config));
   add('.gitignore', `.bundle/
 vendor/
 reports/
@@ -204,26 +205,12 @@ ${junit ? `  - task: PublishTestResults@2
       testResultsFiles: reports/rspec.xml
 ` : ''}`));
   }
+  finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs Ruby 3.2 or newer.', 'bundle install'],
     test: 'bundle exec rspec\n# Set HEADLESS=true to hide the browser.',
-    layout: `
-Gemfile
-.rspec
-pages/
-  base_page.rb
-  login_page.rb
-support/
-  driver_factory.rb
-  settings.rb
-spec/
-  spec_helper.rb
-  login_spec.rb
-demo-site/
-  login.html`,
-    baseUrlNote: dotenv
-      ? 'To test your own app, copy `.env.example` to `.env` and set `BASE_URL`. Then change the path in `LoginPage#goto`.'
-      : 'To test your own app, set the `BASE_URL` environment variable. Then change the path in `LoginPage#goto`.',
+    layout: layoutFromFiles(files.map(f => f.path)),
+    baseUrlNote: baseUrlNote(config, 'LoginPage#goto'),
   }));
   return files;
 }

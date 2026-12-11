@@ -22,7 +22,12 @@ function csv(rows: Array<Record<string, string>>): string {
 
 // ---------- Page objects, shared by POM, data-driven, hybrid and BDD ----------
 
-function pageObjects(ts: boolean): Record<string, string> {
+function pageObjects(ts: boolean, samples = true): Record<string, string> {
+  const all = pageObjectFiles(ts);
+  return samples ? all : Object.fromEntries(Object.entries(all).filter(([path]) => path.includes('BasePage')));
+}
+
+function pageObjectFiles(ts: boolean): Record<string, string> {
   if (ts) {
     return {
       'pages/BasePage.ts': `import type { Page } from '@playwright/test';
@@ -122,8 +127,34 @@ module.exports = { LoginPage };
   };
 }
 
-function pageFixtures(ts: boolean, bdd: boolean): Record<string, string> {
+function pageFixtures(ts: boolean, bdd: boolean, samples = true): Record<string, string> {
   const source = bdd ? 'playwright-bdd' : '@playwright/test';
+  if (!samples) {
+    const bddLines = bdd ? '\n/** Use these in steps/ to write step definitions. */\n' : '';
+    return ts ? {
+      'fixtures/pages.ts': `import { ${bdd ? 'createBdd, ' : ''}test as base } from '${source}';
+
+/**
+ * Add your page objects here, and each ${bdd ? 'step' : 'test'} gets them ready to use. For example:
+ *   export const test = base.extend<{ homePage: HomePage }>({
+ *     homePage: async ({ page }, use) => { await use(new HomePage(page)); },
+ *   });
+ */
+export const test = base.extend({});
+${bdd ? `${bddLines}export const { Given, When, Then } = createBdd(test);\n` : `\nexport { expect } from '@playwright/test';\n`}`,
+    } : {
+      'fixtures/pages.js': `const base = require('${source}');
+
+/**
+ * Add your page objects here, and each ${bdd ? 'step' : 'test'} gets them ready to use. For example:
+ *   const test = base.test.extend({
+ *     homePage: async ({ page }, use) => { await use(new HomePage(page)); },
+ *   });
+ */
+const test = base.test.extend({});
+${bdd ? `${bddLines}const { Given, When, Then } = base.createBdd(test);\n\nmodule.exports = { test, Given, When, Then };\n` : `\nmodule.exports = { test, expect: require('@playwright/test').expect };\n`}`,
+    };
+  }
   if (ts) {
     return {
       'fixtures/pages.ts': `import { ${bdd ? 'createBdd, ' : ''}test as base } from '${source}';
@@ -221,8 +252,10 @@ module.exports = { readJson, readCsv };
 
 // ---------- The patterns ----------
 
-function pom(ts: boolean): PatternFiles {
+function pom(ts: boolean, samples: boolean): PatternFiles {
   const ext = ts ? 'ts' : 'js';
+  if (!samples)
+    return { files: { ...pageObjects(ts, false), ...pageFixtures(ts, false, false), 'tests/.gitkeep': '' }, readme: pomReadme(ext) };
   const imports = ts ? `import { test, expect } from '../fixtures/pages';` : `const { test, expect } = require('../fixtures/pages');`;
   return {
     files: {
@@ -247,17 +280,34 @@ test.describe('login', () => {
 });
 `,
     },
-    readme: `## Page Object Model
+    readme: pomReadme(ext),
+  };
+}
+
+function pomReadme(ext: string): string {
+  return `## Page Object Model
 
 Each page of the app is a class in \`pages/\` with its locators and actions. Tests in \`tests/\` use these classes, so a changed locator is fixed in one place.
 
 To add a page: create \`pages/MyPage.${ext}\` that extends \`BasePage\`, then add it as a fixture in \`fixtures/pages.${ext}\`.
-`,
-  };
+`;
 }
 
-function dataDriven(ts: boolean): PatternFiles {
+function dataDriven(ts: boolean, samples: boolean): PatternFiles {
   const ext = ts ? 'ts' : 'js';
+  const readme = `## Data-driven
+
+Test logic goes in \`tests/\`, and test data in \`test-data/\` as JSON or CSV files. A test loops over the rows of a data file, so it runs once for each row:
+
+\`\`\`${ext}
+for (const data of readCsv('login.csv'))
+  test(data.case, async ({ page }) => { /* use data.username ... */ });
+\`\`\`
+
+To add a test case, add a row to a data file; no code changes. \`utils/dataReader.${ext}\` reads JSON and CSV files. You can open the CSV files in Excel.
+`;
+  if (!samples)
+    return { files: { ...pageObjects(ts, false), ...pageFixtures(ts, false, false), ...dataReader(ts), 'test-data/.gitkeep': '', 'tests/.gitkeep': '' }, readme };
   const test = ts
     ? `import { test, expect } from '../fixtures/pages';
 import { readCsv, readJson } from '../utils/dataReader';
@@ -300,18 +350,13 @@ for (const [source, cases] of [['JSON', jsonCases], ['CSV', csvCases]]${ts ? ' a
 }
 `,
     },
-    readme: `## Data-driven
-
-The test logic is in \`tests/login.data.spec.${ext}\`, and the test data is in \`test-data/\`. The test runs once for each row of \`login.json\` and once for each row of \`login.csv\`.
-
-To add a test case, add a row to a data file; no code changes. \`utils/dataReader.${ext}\` reads JSON and CSV files. You can open the CSV file in Excel.
-`,
+    readme,
   };
 }
 
-function keywordDriven(ts: boolean): PatternFiles {
+function keywordDriven(ts: boolean, samples: boolean): PatternFiles {
   const ext = ts ? 'ts' : 'js';
-  const files: Record<string, string> = {
+  const files: Record<string, string> = !samples ? { 'object-repository/locators.json': '{}\n', 'test-cases/.gitkeep': '' } : {
     'object-repository/locators.json': JSON.stringify({
       'login.username': { label: 'Username' },
       'login.password': { label: 'Password' },
@@ -564,14 +609,20 @@ To add a test, copy a CSV file in \`test-cases/\` and change the rows. You can e
   };
 }
 
-function hybrid(ts: boolean): PatternFiles {
+function hybrid(ts: boolean, samples: boolean): PatternFiles {
   const ext = ts ? 'ts' : 'js';
   const users = {
     valid: { username: demoUser, password: demoPassword },
     wrongPassword: { username: demoUser, password: 'wrong-password' },
     unknown: { username: 'nobody', password: demoPassword },
   };
-  const files: Record<string, string> = {
+  const files: Record<string, string> = !samples ? {
+    ...pageObjects(ts, false),
+    ...pageFixtures(ts, false, false),
+    ...dataReader(ts),
+    'test-data/.gitkeep': '',
+    'test-cases/.gitkeep': '',
+  } : {
     ...pageObjects(ts),
     ...pageFixtures(ts, false),
     ...dataReader(ts),
@@ -588,7 +639,9 @@ function hybrid(ts: boolean): PatternFiles {
       { testCase: 'unknown user is rejected', keyword: 'verifyMessage', data: errorText },
     ]),
   };
-  if (ts) {
+  if (!samples)
+    Object.assign(files, hybridBlank(ts));
+  else if (ts) {
     files['keywords/businessKeywords.ts'] = `import { expect } from '@playwright/test';
 import type { LoginPage } from '../pages/LoginPage';
 import { readJson } from '../utils/dataReader';
@@ -727,14 +780,108 @@ Three layers work together:
 
 - **Page objects** in \`pages/\` know the locators and actions of each page.
 - **Business keywords** in \`keywords/businessKeywords.${ext}\` are user steps, such as \`loginAs\`, built on page objects.
-- **Test cases** in \`test-cases/login.csv\` are rows of keywords, and **test data** in \`test-data/users.json\` holds the users.
+- **Test cases** in \`test-cases/\` are CSV files with the columns \`testCase\`, \`keyword\` and \`data\`. **Test data**, such as users, is in \`test-data/\`.
 
-Rows with the same \`testCase\` name make one test. To add a test, add rows to the CSV file. To add a user, add it to \`users.json\`. To add a keyword, add it to \`businessKeywords.${ext}\`.
+Rows with the same \`testCase\` name make one test, and \`tests/hybrid.spec.${ext}\` runs every CSV file in \`test-cases/\`. To add a test, add rows to a CSV file. To add a keyword, add it to \`businessKeywords.${ext}\`.
 `,
   };
 }
 
-function bdd(ts: boolean): PatternFiles {
+/** The hybrid engine with no sample keywords: keywords get the Playwright page until you add page objects. */
+function hybridBlank(ts: boolean): Record<string, string> {
+  const runner = (ts: boolean) => `${ts ? `import fs from 'node:fs';
+import path from 'node:path';
+import { test } from '../fixtures/pages';
+import { runKeyword } from '../keywords/businessKeywords';
+import { readCsv } from '../utils/dataReader';
+
+interface Row {
+  testCase: string;
+  keyword: string;
+  data: string;
+}
+` : `const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('../fixtures/pages');
+const { runKeyword } = require('../keywords/businessKeywords');
+const { readCsv } = require('../utils/dataReader');
+`}
+// Every CSV file in test-cases/ has the columns testCase, keyword and data.
+// Rows with the same testCase name make one test.
+const dir = path.join(__dirname, '..', 'test-cases');
+const testCases = new Map${ts ? '<string, Row[]>' : ''}();
+for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.csv')).sort()) {
+  for (const row of readCsv${ts ? '<Row>' : ''}(file, dir))
+    testCases.set(row.testCase, [...(testCases.get(row.testCase) ?? []), row]);
+}
+
+for (const [name, steps] of testCases) {
+  test(name, async ({ page }) => {
+    for (const step of steps) {
+      await test.step(\`\${step.keyword} \${step.data}\`.trim(), async () => {
+        await runKeyword({ page }, step.keyword, step.data);
+      });
+    }
+  });
+}
+`;
+  if (ts) {
+    return {
+      'keywords/businessKeywords.ts': `import type { Page } from '@playwright/test';
+
+/** What keywords can use. Add your page objects here, and create them in tests/hybrid.spec.ts. */
+export interface Pages {
+  page: Page;
+}
+
+type Keyword = (pages: Pages, data: string) => Promise<void>;
+
+/**
+ * Business keywords: each one is a step that a user takes, built on page objects. For example:
+ *   openHomePage: async ({ page }) => { await page.goto('/'); },
+ */
+export const keywords: Record<string, Keyword> = {
+};
+
+export async function runKeyword(pages: Pages, keyword: string, data: string) {
+  const action = keywords[keyword];
+  if (!action)
+    throw new Error(\`Unknown keyword "\${keyword}". Known keywords: \${Object.keys(keywords).join(', ')}.\`);
+  await action(pages, data);
+}
+`,
+      'tests/hybrid.spec.ts': runner(true),
+    };
+  }
+  return {
+    'keywords/businessKeywords.js': `/**
+ * Business keywords: each one is a step that a user takes, built on page objects.
+ * Each keyword gets { page } and the data column of its row. For example:
+ *   openHomePage: async ({ page }) => { await page.goto('/'); },
+ * @type {Record<string, (pages: { page: import('@playwright/test').Page }, data: string) => Promise<void>>}
+ */
+const keywords = {
+};
+
+/**
+ * @param {{ page: import('@playwright/test').Page }} pages
+ * @param {string} keyword
+ * @param {string} data
+ */
+async function runKeyword(pages, keyword, data) {
+  const action = keywords[keyword];
+  if (!action)
+    throw new Error(\`Unknown keyword "\${keyword}". Known keywords: \${Object.keys(keywords).join(', ')}.\`);
+  await action(pages, data);
+}
+
+module.exports = { keywords, runKeyword };
+`,
+    'tests/hybrid.spec.js': runner(false),
+  };
+}
+
+function bdd(ts: boolean, samples: boolean): PatternFiles {
   const ext = ts ? 'ts' : 'js';
   const steps = ts
     ? `import { expect } from '@playwright/test';
@@ -767,6 +914,8 @@ Then('I see the message {string}', async ({ loginPage }, text) => {
   await expect(loginPage.message).toHaveText(text);
 });
 `;
+  if (!samples)
+    return { files: { ...pageObjects(ts, false), ...pageFixtures(ts, true, false), 'features/.gitkeep': '', 'steps/.gitkeep': '' }, readme: bddReadme };
   return {
     files: {
       ...pageObjects(ts),
@@ -792,21 +941,23 @@ Then('I see the message {string}', async ({ loginPage }, text) => {
 `,
       [`steps/login.steps.${ext}`]: steps,
     },
-    readme: `## BDD (Gherkin)
+    readme: bddReadme,
+  };
+}
+
+const bddReadme = `## BDD (Gherkin)
 
 Scenarios are in \`features/\`, written in plain English with Given, When and Then. Each line matches a step definition in \`steps/\`, and the steps use the page objects in \`pages/\`.
 
 \`npm test\` first runs \`bddgen\`, which turns the feature files into Playwright tests in \`.features-gen/\`, and then runs them. To add a scenario, write it in a feature file; add a step definition only for a new sentence.
-`,
-  };
-}
+`;
 
-export function playwrightNodePattern(pattern: PatternId, ts: boolean): PatternFiles {
+export function playwrightNodePattern(pattern: PatternId, ts: boolean, samples = true): PatternFiles {
   switch (pattern) {
-    case 'data-driven': return dataDriven(ts);
-    case 'keyword-driven': return keywordDriven(ts);
-    case 'hybrid': return hybrid(ts);
-    case 'bdd': return bdd(ts);
-    default: return pom(ts);
+    case 'data-driven': return dataDriven(ts, samples);
+    case 'keyword-driven': return keywordDriven(ts, samples);
+    case 'hybrid': return hybrid(ts, samples);
+    case 'bdd': return bdd(ts, samples);
+    default: return pom(ts, samples);
   }
 }

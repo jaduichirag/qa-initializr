@@ -1,4 +1,4 @@
-import type { Combo, ProjectConfig } from '../types.ts';
+import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 
 export const demoUser = 'demo';
 export const demoPassword = 'demo123';
@@ -51,11 +51,61 @@ export function has(config: ProjectConfig, extra: string): boolean {
   return config.extras.includes(extra);
 }
 
-export function envExample(): string {
-  return `# Copy this file to .env and change the values.
+export function envExample(config?: ProjectConfig): string {
+  return config && !samplesOn(config) ? `# Copy this file to .env and change the values.
+# The address of your app.
+BASE_URL=${yourAppUrl}
+` : `# Copy this file to .env and change the values.
 # Leave BASE_URL empty to test the demo login page in demo-site/.
 BASE_URL=
 `;
+}
+
+/** Whether the project gets the demo site and the sample tests. */
+export function samplesOn(config: ProjectConfig): boolean {
+  return config.samples !== false;
+}
+
+/** The address that an empty framework opens until BASE_URL is set. */
+export const yourAppUrl = 'http://localhost:3000/';
+
+/** Files that only the samples need: the demo site and the login page and tests. */
+export function isSampleFile(path: string): boolean {
+  return /(^|\/)demo-site\/|(^|\/)[^/]*login[^/]*$/i.test(path);
+}
+
+/**
+ * Collects the files of a project. Without samples it drops the demo site and the sample
+ * page and tests, and keeps each emptied folder with a .gitkeep file.
+ */
+export function fileCollector(config: ProjectConfig) {
+  const files: PlannedFile[] = [];
+  const keep = new Set<string>();
+  const add = (path: string, content: string) => {
+    if (!samplesOn(config) && isSampleFile(path)) {
+      const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+      if (dir && !dir.startsWith('demo-site'))
+        keep.add(dir);
+      return;
+    }
+    files.push({ path, content });
+  };
+  /** Adds .gitkeep to folders that lost all their files. Call it before writing the README. */
+  const finish = () => {
+    for (const dir of keep) {
+      if (!files.some(f => f.path.startsWith(dir + '/')))
+        files.push({ path: `${dir}/.gitkeep`, content: '' });
+    }
+  };
+  return { files, add, finish };
+}
+
+/** The README sentence about testing your own app. */
+export function baseUrlNote(config: ProjectConfig, gotoName: string): string {
+  const set = has(config, 'dotenv') ? 'copy `.env.example` to `.env` and set `BASE_URL`' : 'set the `BASE_URL` environment variable';
+  return samplesOn(config)
+    ? `To test your own app, ${set}. Then change the path in \`${gotoName}\`.`
+    : `Set the address of your app: ${set}. Until then the tests open ${yourAppUrl}.`;
 }
 
 interface ReadmeParts {
@@ -74,7 +124,8 @@ export function layoutFromFiles(paths: string[]): string {
     if (/^\.|README\.md$|\.gitignore$|azure-pipelines\.yml$/.test(path))
       continue;
     let node = root;
-    const parts = path.split('/');
+    // A .gitkeep file only keeps an empty folder; show the folder.
+    const parts = path.split('/').filter(part => part !== '.gitkeep');
     parts.forEach((part, i) => {
       node = node[i === parts.length - 1 ? part : part + '/'] ??= {};
     });
@@ -113,8 +164,7 @@ ${parts.setup.join('\n')}
 ${parts.test}
 \`\`\`
 
-The sample tests open \`demo-site/login.html\`, a small login page that is part of this project.
-${parts.baseUrlNote}
+${samplesOn(config) ? 'The sample tests open \`demo-site/login.html\`, a small login page that is part of this project.\n' : 'This is an empty framework: add your page objects and tests to the folders below.\n'}${parts.baseUrlNote}
 
 ## Layout
 
@@ -124,8 +174,7 @@ ${parts.layout.trim()}
 
 ${parts.pattern ? '' : `- The pages folder has one class for each page of the app (page object model). Tests use these classes and do not use locators directly.
 - The tests folder has the tests.
-`}- \`demo-site/\` has the demo page. Delete it when your tests use your own app.
-${parts.pattern ? `\n${parts.pattern}` : ''}${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}
+`}${samplesOn(config) ? '- \`demo-site/\` has the demo page. Delete it when your tests use your own app.\n' : ''}${parts.pattern ? `\n${parts.pattern}` : ''}${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}
 ## Browsers
 
 ${config.browsers.join(', ')}

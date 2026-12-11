@@ -49,6 +49,10 @@ Pick how the tests are organized. Each pattern creates its own folders and files
 
 All five are available for Playwright TypeScript and JavaScript. The other languages have Page Object Model today; their other patterns are coming next. In `qa-standard.json` the choice is the `pattern` field, and a team standard can lock it.
 
+## Empty framework or samples
+
+By default you get an empty framework: config, base classes, helpers and the pattern's folders, ready for your own tests. Turn on **Add a demo site and sample tests** (`"samples": true` in `qa-standard.json`) to also get a demo login page and tests for it, so you can see the framework run right away.
+
 ## Team standards
 
 A team lead can turn a config into a standard in section 6 of the page:

@@ -77,8 +77,9 @@ describe('plan', () => {
     it(`${combo.id}: every option combination gives a clean file list`, () => {
       // Try with no extras, the defaults, and all extras, and with every browser.
       const extraSets = [[], defaultConfig(combo).extras, combo.extras.map(e => e.id)];
+      for (const samples of [true, false])
       for (const extras of extraSets) {
-        const result = validateConfig({ ...defaultConfig(combo), extras, browsers: combo.browsers });
+        const result = validateConfig({ ...defaultConfig(combo), samples, extras, browsers: combo.browsers });
         assert.deepEqual(result.errors, []);
         const plan = buildPlan(result.config!, combo, 'posix');
         const paths = plan.files.map(f => f.path);
@@ -86,8 +87,13 @@ describe('plan', () => {
         for (const p of paths)
           assert.ok(!p.startsWith('/') && !p.includes('..') && !p.includes('\\'), p);
         assert.ok(paths.includes('README.md'));
-        assert.ok(paths.includes('demo-site/login.html'));
+        assert.equal(paths.includes('demo-site/login.html'), samples);
+        assert.equal(paths.some(p => /login/i.test(p)), samples, 'sample files only with samples');
         assert.ok(paths.some(p => /(^|\/)pages\//i.test(p)), 'has page objects');
+        if (!samples) {
+          for (const file of plan.files)
+            assert.ok(!/demo-site|LoginPage|login_page/.test(file.content), `${file.path} still mentions the samples`);
+        }
         assert.equal(paths.includes('.github/workflows/tests.yml'), extras.includes('github-actions'));
         assert.equal(paths.includes('azure-pipelines.yml'), extras.includes('azure-pipelines'));
         for (const file of plan.files) {
@@ -246,7 +252,7 @@ describe('writeProject', () => {
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-init-'));
     try {
       const combo = combos[0];
-      const plan = buildPlan(defaultConfig(combo), combo);
+      const plan = buildPlan({ ...defaultConfig(combo), samples: true }, combo);
       const dir = writeProject(plan, parent, 'demo');
       assert.ok(fs.existsSync(path.join(dir, 'pages/LoginPage.ts')));
       assert.throws(() => writeProject(plan, parent, 'demo'), ProjectError);
@@ -464,7 +470,7 @@ describe('install hint after an update', () => {
 describe('design patterns', () => {
   const ts = combos.find(c => c.id === 'playwright-typescript')!;
   const withPattern = (combo: typeof ts, pattern: string, extra: object = {}) =>
-    validateConfig({ ...defaultConfig(combo), packages: {}, pattern, ...extra });
+    validateConfig({ ...defaultConfig(combo), samples: true, packages: {}, pattern, ...extra });
   const paths = (pattern: string, combo = ts) => buildPlan(withPattern(combo, pattern).config!, combo).files.map(f => f.path);
 
   it('uses page objects when a config has no pattern', () => {
@@ -532,5 +538,25 @@ describe('project folder', () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qa-')), 'a-file');
     fs.writeFileSync(file, '');
     assert.throws(() => writeProject(buildPlan(defaultConfig(combo), combo), file, 'x'), /is a file/);
+  });
+});
+
+describe('samples', () => {
+  it('makes an empty framework by default, and keeps samples for older configs', () => {
+    const combo = combos.find(c => c.id === 'playwright-typescript')!;
+    assert.equal(defaultConfig(combo).samples, false);
+    const { samples, ...old } = defaultConfig(combo);
+    assert.equal(validateConfig(old).config!.samples, true);
+    assert.match(validateConfig({ ...old, samples: 'yes' }).errors.join(), /samples must be true or false/);
+  });
+
+  it('keeps each pattern\'s folders in an empty framework', () => {
+    const combo = combos.find(c => c.id === 'playwright-typescript')!;
+    const paths = (pattern: string) => buildPlan(validateConfig({ ...defaultConfig(combo), pattern }).config!, combo).files.map(f => f.path);
+    assert.ok(paths('pom').includes('tests/.gitkeep'));
+    assert.ok(paths('data-driven').includes('test-data/.gitkeep'));
+    assert.ok(paths('keyword-driven').includes('keywords/actions.ts'));
+    assert.ok(paths('hybrid').includes('keywords/businessKeywords.ts'));
+    assert.ok(paths('bdd').includes('features/.gitkeep'));
   });
 });

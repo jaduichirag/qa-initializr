@@ -146,3 +146,64 @@ jobs:
         if: matrix.language == 'typescript'
         shell: bash
         run: cd out/* && npx tsc --noEmit
+
+  empty-framework:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - { tool: playwright, language: typescript }
+          - { tool: playwright, language: javascript }
+          - { tool: playwright, language: python }
+          - { tool: playwright, language: java }
+          - { tool: playwright, language: csharp }
+          - { tool: selenium, language: java }
+          - { tool: selenium, language: python }
+          - { tool: selenium, language: csharp }
+          - { tool: selenium, language: javascript }
+          - { tool: selenium, language: typescript }
+          - { tool: selenium, language: ruby }
+    runs-on: ubuntu-latest
+    name: empty ${{ matrix.project.tool }}-${{ matrix.project.language }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        if: matrix.project.language == 'python'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        if: matrix.project.language == 'java'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v4
+        if: matrix.project.language == 'csharp'
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ruby/setup-ruby@v1
+        if: matrix.project.language == 'ruby'
+        with:
+          ruby-version: '3.4'
+      - run: npm ci
+      - run: npm run build
+      - name: Create an empty framework and install it (this compiles Java and C#)
+        shell: bash
+        run: |
+          cli=packages/${{ matrix.project.tool }}-initializr/dist/cli.js
+          node $cli --example ${{ matrix.project.language }} \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.samples=false;console.log(JSON.stringify(c))})" > config.json
+          mkdir out
+          node $cli --config config.json --out out --install
+      - name: Check that the code loads
+        shell: bash
+        run: |
+          cd out/*
+          case "${{ matrix.project.language }}" in
+            typescript) npx tsc --noEmit ;;
+            python) .venv/bin/python -c "import conftest, pages.base_page" ;;
+            ruby) bundle exec ruby -e "require_relative 'spec/spec_helper'" ;;
+          esac

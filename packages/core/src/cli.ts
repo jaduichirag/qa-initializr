@@ -126,7 +126,8 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
       console.error(`No ${o.framework} template for "${values.example}". Choose from: ${combosFor(o.framework).map(c => c.language).join(', ')}.`);
       return 2;
     }
-    console.log(JSON.stringify({ $schema: schemaUrl, ...defaultConfig(combo) }, null, 2));
+    // The example includes the demo site and sample tests, so --test has something to run.
+    console.log(JSON.stringify({ $schema: schemaUrl, ...defaultConfig(combo), samples: true }, null, 2));
     return 0;
   }
 
@@ -182,7 +183,10 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
     }
     console.log(`Created ${projectDir} (${plan.files.length} files).`);
     if (values.install || values.test) {
-      const ok = await runSetup(plan, projectDir, !!values.test, text => process.stdout.write(text));
+      const runTests = !!values.test && config.samples;
+      if (values.test && !config.samples)
+        console.log('This project has no sample tests ("samples": false), so --test only installs it.');
+      const ok = await runSetup(plan, projectDir, runTests, text => process.stdout.write(text));
       return ok ? 0 : 1;
     }
     console.log(`\nNext steps:\n  cd ${path.relative(process.cwd(), projectDir) || '.'}\n${[...plan.setupCommands, plan.testCommand].map(c => `  ${commandLine(c)}`).join('\n')}`);

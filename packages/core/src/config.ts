@@ -1,4 +1,5 @@
 import { allPackages, basePackages, findCombo } from './catalog.ts';
+import { validateTestCases } from './testcases.ts';
 import type { Combo, Framework, LockableField, PatternId, ProjectConfig, Standard } from './types.ts';
 import { isValidRange, satisfies } from './versions.ts';
 
@@ -112,6 +113,9 @@ export function validateConfig(input: unknown, framework?: Framework): Validatio
     }
   }
 
+  const cases = validateTestCases(raw.testCases);
+  errors.push(...cases.errors);
+
   let standard: Standard | undefined;
   if (raw.standard !== undefined)
     standard = validateStandard(raw.standard, combo, errors);
@@ -129,6 +133,7 @@ export function validateConfig(input: unknown, framework?: Framework): Validatio
     packages,
     extras: combo.extras.map(e => e.id).filter(id => extras.includes(id)),
     browsers: combo.browsers.filter(b => browsers.includes(b)),
+    ...(cases.testCases.length ? { testCases: cases.testCases } : {}),
     ...(standard ? { standard } : {}),
   });
   if (standard) {

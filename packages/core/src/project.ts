@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { commandLine } from './plan.ts';
-import type { PlannedCommand, ProjectPlan } from './types.ts';
+import type { PlannedCommand, ProjectConfig, ProjectPlan } from './types.ts';
 
 export class ProjectError extends Error {}
 
@@ -76,12 +76,27 @@ export function failureHint(command: PlannedCommand, output: string, platform: s
       : 'A file path is too long. Create the project in a shorter folder.';
   if (/Executable doesn't exist at .*ms-playwright|Please run the following command to download new browsers/i.test(output))
     return 'The Playwright browsers are not downloaded. Run "npx playwright install" (or "playwright install" for Python, Java and C#) and try again.';
+  if (/was blocked by your organization's Device Guard policy|blocked by (Smart App Control|App Control)|This app has been blocked/i.test(output))
+    return 'Windows blocked a program that this step needs (Smart App Control or a Device Guard policy). In Windows Security, check App & browser control and Protection history, or ask your IT team, then try again.';
   if (/browserType\.launch: spawn (UNKNOWN|EPERM|EACCES)|Unable to obtain browser driver|selenium-manager[^\n]*(UNKNOWN|EPERM|EACCES|Access is denied)|SessionNotCreated/i.test(output))
     return platform === 'win32'
       ? 'The project is set up, but the browser could not start: Windows or security software stopped it. In Windows Security, check App & browser control (Smart App Control) and Protection history, then run the tests again.'
       : 'The project is set up, but the browser could not start. Check that the browser is installed and that security software allows it, then run the tests again.';
   if (/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|getaddrinfo|Could not resolve host|Could not transfer artifact|Unable to load the service index|Connection timed out|network is unreachable/i.test(output))
     return 'A download failed because the network could not be reached. Check the internet connection or the proxy settings (HTTPS_PROXY), and try again.';
+  return undefined;
+}
+
+/**
+ * Why the tests of a project cannot run yet, such as packages that were never installed,
+ * or undefined when they can. Saves a confusing error from the test command.
+ */
+export function notReadyReason(config: ProjectConfig, dir: string): string | undefined {
+  const node = config.language === 'typescript' || config.language === 'javascript';
+  if (node && !fs.existsSync(path.join(dir, 'node_modules')))
+    return 'The packages of this project are not installed yet (there is no node_modules folder). Click Create and install, or Install and run tests, first.';
+  if (config.language === 'python' && !fs.existsSync(path.join(dir, '.venv')))
+    return 'The packages of this project are not installed yet (there is no .venv folder). Click Create and install, or Install and run tests, first.';
   return undefined;
 }
 

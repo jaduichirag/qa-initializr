@@ -29,6 +29,7 @@
       <button type="button" class="ghost" id="import-button" title="Load a qa-standard.json file">Import config</button>
       <button type="button" class="ghost" id="export-button" title="Save these choices as qa-standard.json">Export config</button>
       <input type="file" id="import-file" accept=".json,application/json" hidden>
+      <input type="file" id="testcase-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
     </div>
   </header>
 
@@ -125,8 +126,14 @@
         <div id="browsers" class="chips" role="group" aria-label="Browsers"></div>
       </section>
 
+      <section aria-labelledby="testcases-title">
+        <h2 id="testcases-title"><span class="step">7</span> Test cases <span class="optional">optional</span></h2>
+        <p class="muted small" id="testcases-help">Write test cases step by step, or import them from a CSV or Excel file. Each one becomes a test in the language and design pattern you chose above.</p>
+        <div id="testcases"></div>
+      </section>
+
       <section>
-        <h2><span class="step">7</span> Team standard <span class="optional">optional</span></h2>
+        <h2><span class="step">8</span> Team standard <span class="optional">optional</span></h2>
         <p class="muted small" id="standard-help">For team leads: lock choices and set the allowed versions, then click <strong>Export config</strong> and share the file. People who import it cannot change what is locked.</p>
         <div id="standard" class="standard"></div>
       </section>
@@ -137,6 +144,7 @@
         <button type="button" role="tab" id="tab-files" aria-selected="true" aria-controls="pane-files">Files <span class="count" id="file-count"></span></button>
         <button type="button" role="tab" id="tab-commands" aria-selected="false" aria-controls="pane-commands">Commands</button>
         <button type="button" role="tab" id="tab-output" aria-selected="false" aria-controls="pane-output">Output</button>
+        <button type="button" role="tab" id="tab-editor" aria-selected="false" aria-controls="pane-editor">Editor <span class="count" id="editor-dirty" hidden title="Not saved">●</span></button>
       </div>
 
       <div id="pane-files" role="tabpanel" aria-labelledby="tab-files" class="pane files-pane">
@@ -164,6 +172,35 @@
         </div>
         <pre id="output" class="output" aria-live="off">Nothing has run yet.</pre>
       </div>
+
+      <div id="pane-editor" role="tabpanel" aria-labelledby="tab-editor" class="pane editor-pane" hidden>
+        <div id="editor-empty" class="editor-empty">
+          <p><strong>Edit the files of your project here.</strong></p>
+          <p class="muted">Create a project (Create files only, or Create and install), or open one with <strong>Open project</strong>. Then its files show here: change a test, save it and run the tests without leaving the page.</p>
+        </div>
+        <div id="editor" class="editor" hidden>
+          <div class="editor-side">
+            <div class="editor-project" id="editor-project"></div>
+            <input id="editor-filter" type="text" placeholder="Find a file" aria-label="Find a file" spellcheck="false">
+            <nav id="editor-tree" class="tree" aria-label="Files of the project"></nav>
+            <div class="editor-side-actions">
+              <button type="button" class="ghost small-button" id="editor-new">New file</button>
+              <button type="button" class="ghost small-button" id="editor-reload" title="Read the list of files again">Reload</button>
+            </div>
+          </div>
+          <div class="viewer">
+            <div class="viewer-head">
+              <span id="editor-path"></span>
+              <span class="editor-buttons">
+                <button type="button" class="ghost small-button" id="editor-revert" disabled>Undo changes</button>
+                <button type="button" class="secondary small-button" id="editor-save" disabled title="Ctrl+S">Save</button>
+                <button type="button" class="primary small-button" id="editor-run" title="Saves, then runs the tests of the project">Run tests</button>
+              </span>
+            </div>
+            <textarea id="editor-text" class="code-area" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off" aria-label="File content" disabled></textarea>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 
@@ -173,7 +210,7 @@
       <button type="button" class="ghost" id="zip-button">Download zip</button>
       <button type="button" class="secondary" id="create-button">Create files only</button>
       <button type="button" class="primary" id="install-button">Create and install</button>
-      <label class="check"><input type="checkbox" id="run-tests" checked> Run sample tests</label>
+      <label class="check"><input type="checkbox" id="run-tests" checked> Run the tests</label>
     </div>
   </footer>
 </body>

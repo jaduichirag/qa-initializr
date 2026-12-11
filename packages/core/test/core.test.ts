@@ -741,6 +741,97 @@ describe('import endpoints', () => {
   });
 });
 
+describe('project files and test cases', () => {
+  it('lets the page edit files and add test cases only in opened projects', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-files-'));
+    const combo = combos.find(c => c.id === 'playwright-typescript')!;
+    const config = { ...defaultConfig(combo), projectName: 'edit-tests', samples: true };
+    const projectDir = writeProject(buildPlan(config, combo), parent, config.projectName);
+    fs.mkdirSync(path.join(projectDir, 'node_modules/x'), { recursive: true });
+    fs.writeFileSync(path.join(projectDir, 'node_modules/x/index.js'), '');
+    fs.writeFileSync(path.join(parent, 'secret.txt'), 'secret');
+    const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const post = async (pathname: string, body: object) => {
+        const response = await request(`${url.origin}${pathname}`, { method: 'POST', headers, body });
+        return { status: response.status, json: response.body.startsWith('{') ? JSON.parse(response.body) : response.body };
+      };
+      // Not opened yet.
+      assert.equal((await post('/api/project/files', { projectDir })).status, 400);
+      assert.equal((await post('/api/import/local', { dir: projectDir })).status, 200);
+
+      const list = await post('/api/project/files', { projectDir });
+      assert.equal(list.status, 200);
+      const paths = list.json.files.map((f: any) => f.path);
+      assert.ok(paths.includes('tests/login.spec.ts'));
+      assert.ok(!paths.some((p: string) => p.startsWith('node_modules')));
+      assert.equal(list.json.testCommand, 'npm test');
+
+      const read = await post('/api/project/file', { projectDir, path: 'tests/login.spec.ts' });
+      assert.match(read.json.content, /test\(/);
+      assert.equal((await post('/api/project/save', { projectDir, path: 'tests/login.spec.ts', content: '// changed\n' })).status, 200);
+      assert.equal(fs.readFileSync(path.join(projectDir, 'tests/login.spec.ts'), 'utf8'), '// changed\n');
+      // New files only on purpose, and never over another file.
+      assert.equal((await post('/api/project/save', { projectDir, path: 'tests/new.spec.ts', content: 'x' })).status, 400);
+      assert.equal((await post('/api/project/save', { projectDir, path: 'tests/new.spec.ts', content: 'x', create: true })).status, 200);
+      assert.equal((await post('/api/project/save', { projectDir, path: 'tests/new.spec.ts', content: 'y', create: true })).status, 400);
+      // Nothing outside the project, and nothing in installed packages or .git.
+      for (const bad of ['../secret.txt', '..\\secret.txt', path.join(parent, 'secret.txt'), 'C:/x.txt', 'node_modules/x/index.js', '.git/config', 'a/../../secret.txt', ''])
+        assert.equal((await post('/api/project/file', { projectDir, path: bad })).status, 400, bad);
+      assert.equal((await post('/api/project/save', { projectDir, path: '../secret.txt', content: 'x', create: true })).status, 400);
+      assert.equal(fs.readFileSync(path.join(parent, 'secret.txt'), 'utf8'), 'secret');
+
+      // Test cases: a dry run shows the files, then they are written next to the existing tests.
+      const testCases = [{ title: 'Login', steps: [{ action: 'open', value: 'login.html' }, { action: 'click', target: 'role:button:Log in' }] }];
+      const dry = await post('/api/project/testcases', { projectDir, testCases, dryRun: true });
+      assert.equal(dry.status, 200);
+      assert.deepEqual(dry.json.files.map((f: any) => f.path), ['tests/login-2.spec.ts']);
+      assert.ok(!fs.existsSync(path.join(projectDir, 'tests/login-2.spec.ts')));
+      assert.equal((await post('/api/project/testcases', { projectDir, testCases })).status, 200);
+      assert.match(fs.readFileSync(path.join(projectDir, 'tests/login-2.spec.ts'), 'utf8'), /getByRole\('button', \{ name: 'Log in' \}\)/);
+      assert.equal(fs.readFileSync(path.join(projectDir, 'tests/login.spec.ts'), 'utf8'), '// changed\n');
+      assert.match((await post('/api/project/testcases', { projectDir, testCases: [{ title: 'x', steps: [] }] })).json.error, /at least one step/);
+
+      // The tests cannot run before the packages are installed, and the page is told why.
+      fs.rmSync(path.join(projectDir, 'node_modules'), { recursive: true });
+      const notInstalled = await post('/api/project/test', { projectDir });
+      assert.match(notInstalled.json, /^Hint: The packages of this project are not installed yet/m);
+      assert.match(notInstalled.json, /\[qa-initializr\] failed/);
+
+      // Test cases from a CSV file.
+      const csv = Buffer.from('Title,Steps\nLogin,"Open /login.html\nClick the Log in button"').toString('base64');
+      const parsed = await post('/api/testcases/parse', { fileName: 'cases.csv', data: csv });
+      assert.deepEqual(parsed.json.testCases[0].steps[1], { action: 'click', target: 'role:button:Log in' });
+    } finally {
+      await server.close();
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses test cases for a project without the files they need', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-files-'));
+    const combo = combos.find(c => c.id === 'selenium-python')!;
+    const config = { ...defaultConfig(combo), projectName: 'bare', samples: true };
+    const projectDir = writeProject(buildPlan(config, combo), parent, config.projectName);
+    fs.rmSync(path.join(projectDir, 'pages/base_page.py'));
+    const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const post = (pathname: string, body: object) => request(`${url.origin}${pathname}`, { method: 'POST', headers, body });
+      assert.equal((await post('/api/import/local', { dir: projectDir })).status, 200);
+      const response = await post('/api/project/testcases', { projectDir, testCases: [{ title: 'x', steps: [{ action: 'open', value: '/' }] }] });
+      assert.equal(response.status, 400);
+      assert.match(JSON.parse(response.body).error, /pages\/base_page\.py/);
+    } finally {
+      await server.close();
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('failure hints', () => {
   const cmd = (command: string) => ({ label: 'x', command, args: [] });
   it('explain the common reasons a step fails', () => {
@@ -753,6 +844,7 @@ describe('failure hints', () => {
       ['dotnet', 'bash: dotnet: command not found', 'linux', /\.NET SDK/],
       ['npm', 'npm error code ENOTFOUND\nnpm error network request failed', 'linux', /network could not be reached/],
       ['pip', 'OSError: [Errno 2] ... ENAMETOOLONG', 'win32', /shorter folder/],
+      ['npm', "'C:\\x\\playwright.exe' was blocked by your organization's Device Guard policy.", 'win32', /Device Guard/],
     ];
     for (const [command, output, platform, expected] of cases)
       assert.match(failureHint(cmd(command), output, platform) ?? '', expected, output);

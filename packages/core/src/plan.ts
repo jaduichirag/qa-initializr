@@ -4,6 +4,7 @@ import { playwrightNodeFiles } from './templates/playwrightNode.ts';
 import { pythonFiles } from './templates/python.ts';
 import { rubyFiles } from './templates/ruby.ts';
 import { seleniumNodeFiles } from './templates/seleniumNode.ts';
+import { testCaseFiles } from './testcases.ts';
 import type { Combo, Platform, PlannedCommand, ProjectConfig, ProjectPlan } from './types.ts';
 
 function cmd(label: string, command: string, ...args: string[]): PlannedCommand {
@@ -15,6 +16,26 @@ export function currentPlatform(): Platform {
 }
 
 export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platform = currentPlatform()): ProjectPlan {
+  const plan = buildTemplatePlan(config, combo, platform);
+  if (!config.testCases?.length)
+    return plan;
+  // Test cases become tests next to the template files. Shared files, such as the
+  // keyword-driven locators.json, are merged into the template's version.
+  const byPath = new Map(plan.files.map(f => [f.path.toLowerCase(), f]));
+  const generated = testCaseFiles(config, combo, config.testCases, path => byPath.get(path.toLowerCase())?.content ?? null);
+  for (const file of generated.files) {
+    const same = byPath.get(file.path.toLowerCase());
+    if (same)
+      same.content = file.content;
+    else
+      plan.files.push(file);
+  }
+  // An emptied folder no longer needs its placeholder.
+  plan.files = plan.files.filter(f => !f.path.endsWith('/.gitkeep') || !plan.files.some(o => o !== f && o.path.startsWith(f.path.slice(0, -'.gitkeep'.length))));
+  return plan;
+}
+
+function buildTemplatePlan(config: ProjectConfig, combo: Combo, platform: Platform): ProjectPlan {
   if ((config.language === 'typescript' || config.language === 'javascript') && config.framework === 'selenium') {
     return {
       files: seleniumNodeFiles(config, combo),

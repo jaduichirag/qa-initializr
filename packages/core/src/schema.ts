@@ -1,5 +1,6 @@
 import { combos, patternOrder } from './catalog.ts';
 import { lockableFields, schemaUrl } from './config.ts';
+import { stepActions } from './testcases.ts';
 
 const uniq = (values: string[]) => [...new Set(values)];
 
@@ -29,6 +30,34 @@ export function buildSchema() {
       },
       extras: { type: 'array', uniqueItems: true, items: { enum: uniq(combos.flatMap(c => c.extras.map(e => e.id))).sort() } },
       browsers: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: uniq(combos.flatMap(c => c.browsers)) } },
+      testCases: {
+        type: 'array',
+        maxItems: 100,
+        description: 'Test cases, each one a title and steps. Each test case becomes a test in the project\'s language and design pattern.',
+        items: {
+          type: 'object',
+          required: ['title', 'steps'],
+          properties: {
+            title: { type: 'string', minLength: 1, maxLength: 200 },
+            steps: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 200,
+              items: {
+                type: 'object',
+                required: ['action'],
+                properties: {
+                  action: { enum: Object.keys(stepActions) },
+                  target: { type: 'string', maxLength: 2000, description: 'The element: label:Username, role:button:Log in, text:Welcome, placeholder:Search, testid:submit, xpath://h1, or a CSS selector.' },
+                  value: { type: 'string', maxLength: 2000 },
+                },
+                additionalProperties: false,
+              },
+            },
+          },
+          additionalProperties: false,
+        },
+      },
       standard: {
         type: 'object',
         description: 'Rules for a team. People who import this config cannot change what is locked.',

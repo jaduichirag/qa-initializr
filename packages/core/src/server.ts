@@ -7,9 +7,11 @@ import { updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from './config.ts';
 import { cloneRepo, detectProject, detectProjects, ImportError, importedPlan, latestConfig, localProjectDir, packageReport, parseGitUrl, type DetectedProject } from './import.ts';
 import { buildPlan, commandLine } from './plan.ts';
-import { ProjectError, runSetup, writeProject } from './project.ts';
-import type { Framework, ProjectConfig } from './types.ts';
+import { notReadyReason, ProjectError, runSetup, writeProject } from './project.ts';
+import type { Combo, Framework, ProjectConfig, ProjectPlan } from './types.ts';
 import { getVersions, isValidRange, satisfies } from './versions.ts';
+import { readTestCaseFile, stepActions } from './testcases.ts';
+import { addTestCases, listProjectFiles, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
 
 export interface ServerOptions {
@@ -47,12 +49,12 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
-async function readJson(req: http.IncomingMessage): Promise<any> {
+async function readJson(req: http.IncomingMessage, limit = 1_000_000): Promise<any> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1_000_000)
+    if (size > limit)
       throw new HttpError(413, 'The request is too large.');
     chunks.push(chunk);
   }
@@ -65,7 +67,8 @@ async function readJson(req: http.IncomingMessage): Promise<any> {
 
 export function startServer(options: ServerOptions): Promise<RunningServer> {
   const token = randomBytes(24).toString('hex');
-  const createdDirs = new Set<string>();
+  /** Projects that this server created, by folder. */
+  const createdProjects = new Map<string, { config: ProjectConfig, combo: Combo }>();
   /** Test projects found in repositories that this server cloned, by folder. */
   const importedProjects = new Map<string, DetectedProject>();
   const preset = options.preset;
@@ -105,6 +108,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         preset: preset ?? null,
         parentDir: process.cwd(),
         patterns: patternOrder.map(id => ({ id, ...patternInfo[id] })),
+        stepActions,
       });
       return;
     }
@@ -127,9 +131,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (req.method !== 'POST')
       throw new HttpError(404, 'Not found.');
 
-    const body = await readJson(req);
+    // An uploaded Excel file is sent as base64, so it may be larger than other requests.
+    const body = await readJson(req, url.pathname === '/api/testcases/parse' ? 15_000_000 : 1_000_000);
     if (url.pathname.startsWith('/api/import')) {
       await handleImport(url.pathname, body, res);
+      return;
+    }
+    if (url.pathname.startsWith('/api/testcases/') || url.pathname.startsWith('/api/project/')) {
+      await handleProject(url.pathname, body, res);
       return;
     }
     if (url.pathname === '/api/validate') {
@@ -164,7 +173,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         throw new HttpError(400, 'Choose a folder for the project.');
       try {
         const projectDir = writeProject(plan, body.parentDir.trim(), config.projectName);
-        createdDirs.add(projectDir);
+        createdProjects.set(projectDir, { config, combo });
         sendJson(res, 200, { projectDir });
       } catch (error) {
         if (error instanceof ProjectError)
@@ -176,11 +185,12 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (url.pathname === '/api/run') {
       const projectDir = path.resolve(String(body.projectDir ?? ''));
       // Only run commands in a project that this server created.
-      if (!createdDirs.has(projectDir))
+      if (!createdProjects.has(projectDir))
         throw new HttpError(400, 'Create the project first.');
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      // An empty framework has no tests to run.
-      const ok = await runSetup(plan, projectDir, body.runTests === true && config.samples, text => res.write(text));
+      // An empty framework without test cases has no tests to run.
+      const hasTests = config.samples || !!config.testCases?.length;
+      const ok = await runSetup(plan, projectDir, body.runTests === true && hasTests, text => res.write(text));
       res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
       return;
     }
@@ -209,6 +219,66 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (!project)
       throw new HttpError(400, 'Import the project first.');
     return { dir, project };
+  }
+
+  /** A project that this server created or opened, with what is needed to work on it. */
+  function knownProject(value: unknown): { dir: string, config: ProjectConfig, combo: Combo, plan: ProjectPlan } {
+    const dir = path.resolve(String(value ?? ''));
+    const created = createdProjects.get(dir);
+    if (created)
+      return { dir, ...created, plan: buildPlan(created.config, created.combo) };
+    const imported = importedProjects.get(dir);
+    if (imported)
+      return { dir, config: imported.config, combo: imported.combo, plan: importedPlan(imported, dir) };
+    // Only work on folders that were created or opened through this server.
+    throw new HttpError(400, 'Create or open the project first.');
+  }
+
+  async function handleProject(pathname: string, body: Record<string, any>, res: http.ServerResponse) {
+    try {
+      if (pathname === '/api/testcases/parse') {
+        if (typeof body.data !== 'string' || typeof body.fileName !== 'string')
+          throw new HttpError(400, 'Choose a CSV or Excel file.');
+        sendJson(res, 200, await readTestCaseFile(body.fileName, Buffer.from(body.data, 'base64')));
+        return;
+      }
+      const project = knownProject(body.projectDir);
+      if (pathname === '/api/project/testcases') {
+        const result = addTestCases(project.dir, project.config, project.combo, body.testCases, body.dryRun === true);
+        sendJson(res, 200, result);
+        return;
+      }
+      if (pathname === '/api/project/files') {
+        sendJson(res, 200, { ...listProjectFiles(project.dir), testCommand: commandLine(project.plan.testCommand) });
+        return;
+      }
+      if (pathname === '/api/project/file') {
+        sendJson(res, 200, { path: body.path, content: readProjectFile(project.dir, body.path) });
+        return;
+      }
+      if (pathname === '/api/project/save') {
+        writeProjectFile(project.dir, body.path, body.content, body.create === true);
+        sendJson(res, 200, { saved: body.path });
+        return;
+      }
+      if (pathname === '/api/project/test') {
+        // Only the test command: the packages were installed when the project was set up.
+        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        const reason = notReadyReason(project.config, project.dir);
+        if (reason) {
+          res.end(`Hint: ${reason}\n\n[qa-initializr] failed\n`);
+          return;
+        }
+        const ok = await runSetup({ ...project.plan, setupCommands: [] }, project.dir, true, text => res.write(text));
+        res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
+        return;
+      }
+    } catch (error) {
+      if (error instanceof WorkspaceError)
+        throw new HttpError(400, error.message);
+      throw error;
+    }
+    throw new HttpError(404, 'Not found.');
   }
 
   async function handleImport(pathname: string, body: Record<string, any>, res: http.ServerResponse) {

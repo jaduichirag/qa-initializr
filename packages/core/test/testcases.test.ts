@@ -1,0 +1,271 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { deflateRawSync } from 'node:zlib';
+import { combos } from '../src/catalog.ts';
+import { defaultConfig, validateConfig } from '../src/config.ts';
+import { buildPlan } from '../src/plan.ts';
+import {
+  missingSupport, parseCsv, parseStepText, parseTarget, readTestCaseFile, rowsToTestCases, seleniumLocator,
+  slugOf, testCaseFiles, validateTestCases, type TestCase,
+} from '../src/testcases.ts';
+import { createZip } from '../src/zip.ts';
+
+const demo: TestCase[] = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures/demo-test-cases.json'), 'utf8'));
+const combo = (id: string) => combos.find(c => c.id === id)!;
+
+function planWith(id: string, pattern: string, testCases: unknown = demo) {
+  const c = combo(id);
+  const { config, errors } = validateConfig({ ...defaultConfig(c), pattern, samples: true, testCases });
+  assert.deepEqual(errors, []);
+  return buildPlan(config!, c, 'posix');
+}
+const file = (plan: ReturnType<typeof buildPlan>, p: string) => plan.files.find(f => f.path === p)?.content;
+
+describe('test cases', () => {
+  it('reads targets', () => {
+    assert.deepEqual(parseTarget('label:Username'), { by: 'label', value: 'Username' });
+    assert.deepEqual(parseTarget('role:button:Log in: now'), { by: 'role', role: 'button', value: 'Log in: now' });
+    assert.deepEqual(parseTarget('#id > .x'), { by: 'css', value: '#id > .x' });
+    assert.deepEqual(parseTarget('XPath://h1'), { by: 'xpath', value: '//h1' });
+  });
+
+  it('checks test cases and says what is wrong', () => {
+    assert.deepEqual(validateTestCases(demo).errors, []);
+    const { errors } = validateTestCases([
+      { title: '', steps: [{ action: 'open', value: 'x' }] },
+      { title: 'a', steps: [] },
+      { title: 'b', steps: [{ action: 'click' }, { action: 'fly' }, { action: 'fill', target: 'label:Name' }, { action: 'press', value: 'Enter; rm' }] },
+    ]);
+    assert.match(errors.join('\n'), /Test case 1 needs a title/);
+    assert.match(errors.join('\n'), /Test case 2 \(a\) needs at least one step/);
+    assert.match(errors.join('\n'), /step 1: "Click" needs a target/);
+    assert.match(errors.join('\n'), /step 2: unknown action "fly"/);
+    assert.match(errors.join('\n'), /step 3: "Fill in" needs a value/);
+    assert.match(errors.join('\n'), /step 4: "Press key" needs a key name/);
+    assert.match(validateTestCases('x').errors[0], /must be a list/);
+    assert.match(validateTestCases(Array(101).fill(demo[0])).errors[0], /at most 100/);
+  });
+
+  it('drops fields that an action does not use', () => {
+    const { testCases } = validateTestCases([{ title: 't', steps: [{ action: 'open', target: 'css:x', value: '/' }, { action: 'click', target: 'text:Go', value: 'x' }] }]);
+    assert.deepEqual(testCases[0].steps, [{ action: 'open', value: '/' }, { action: 'click', target: 'text:Go' }]);
+  });
+
+  it('is part of the config and the schema', () => {
+    const c = combo('playwright-typescript');
+    const { config } = validateConfig({ ...defaultConfig(c), testCases: demo });
+    assert.equal(config!.testCases!.length, 3);
+    assert.equal(validateConfig(defaultConfig(c)).config!.testCases, undefined);
+    assert.match(validateConfig({ ...defaultConfig(c), testCases: [{ title: 'x', steps: [{ action: 'nope' }] }] }).errors.join(), /unknown action/);
+  });
+
+  it('makes file names that are safe and do not clash', () => {
+    assert.equal(slugOf('Log in: with "quotes" & émojis 🎉!'), 'log-in-with-quotes-emojis');
+    assert.equal(slugOf('!!!'), 'test-case');
+    const plan = planWith('playwright-typescript', 'pom', [demo[0], demo[0]]);
+    assert.ok(file(plan, 'tests/log-in-with-the-right-password.spec.ts'));
+    assert.ok(file(plan, 'tests/log-in-with-the-right-password-2.spec.ts'));
+    // A file that is already in the project is never replaced.
+    const files = testCaseFiles(defaultConfigFor('playwright-typescript', 'pom'), combo('playwright-typescript'), [demo[0]],
+      p => p === 'tests/log-in-with-the-right-password.spec.ts' ? 'old' : null).files;
+    assert.deepEqual(files.map(f => f.path), ['tests/log-in-with-the-right-password-2.spec.ts']);
+  });
+
+  it('writes Playwright tests with a step for each step', () => {
+    const spec = file(planWith('playwright-typescript', 'pom'), 'tests/log-in-with-the-right-password.spec.ts')!;
+    assert.match(spec, /test\('Log in with the right password', async \(\{ page \}\) => \{/);
+    assert.match(spec, /await test\.step\('Fill the "Username" field with "demo"', async \(\) => \{\n {4}await page\.getByLabel\('Username'\)\.fill\('demo'\);/);
+    assert.match(spec, /page\.getByRole\('button', \{ name: 'Log in' \}\)\.click\(\)/);
+    assert.match(spec, /toHaveURL\(new RegExp\('login\\\\.html'\)\)/);
+    const wrong = file(planWith('playwright-typescript', 'pom'), 'tests/wrong-password-is-rejected.spec.ts')!;
+    assert.match(wrong, /page\.locator\("xpath=\/\/input\[@name='password'\]"\)/);
+    assert.match(wrong, /fill\('wrong "password" it\\'s'\)/);
+    const skipped = file(planWith('playwright-javascript', 'hybrid'), 'tests/remember-me-keeps-the-user-logged-in.spec.js')!;
+    assert.match(skipped, /require\('@playwright\/test'\)/);
+    assert.match(skipped, /test\.fixme\(true, 'Some steps are notes that still need code\.'\);/);
+    assert.match(skipped, /\/\/ TODO: Tick Remember me/);
+  });
+
+  it('puts the data of data-driven tests in test-data', () => {
+    const plan = planWith('playwright-typescript', 'data-driven');
+    assert.deepEqual(JSON.parse(file(plan, 'test-data/log-in-with-the-right-password.json')!), [{ username: 'demo', password: 'demo123', status: 'You are logged in.' }]);
+    const spec = file(plan, 'tests/log-in-with-the-right-password.data.spec.ts')!;
+    assert.match(spec, /readJson<Row\[\]>\('log-in-with-the-right-password\.json'\)/);
+    assert.match(spec, /getByLabel\('Username'\)\.fill\(row\.username\)/);
+    assert.match(spec, /test\.step\(`Fill the "Username" field with "\$\{row\.username\}"`/);
+  });
+
+  it('writes keyword-driven rows and merges the locators', () => {
+    const plan = planWith('playwright-typescript', 'keyword-driven');
+    const repo = JSON.parse(file(plan, 'object-repository/locators.json')!);
+    assert.ok(repo['login.username'], 'keeps the template locators');
+    assert.deepEqual(repo['log-in-with-the-right-password.logIn'], { role: 'button', name: 'Log in' });
+    assert.deepEqual(repo['wrong-password-is-rejected.inputNamePassword'], { css: "xpath=//input[@name='password']" });
+    const rows = file(plan, 'test-cases/log-in-with-the-right-password.csv')!.split('\n');
+    assert.equal(rows[0], 'keyword,target,value,description');
+    assert.equal(rows[2], 'type,log-in-with-the-right-password.username,demo,"Fill the ""Username"" field with ""demo"""');
+    assert.match(file(plan, 'test-cases/remember-me-keeps-the-user-logged-in.csv')!, /^note,,,"TODO: Tick/m);
+    const actions = file(plan, 'keywords/actions.ts')!;
+    for (const keyword of ['select', 'check', 'press', 'verifyContains', 'verifyUrl', 'note'])
+      assert.match(actions, new RegExp(`\\b${keyword}: async`));
+    // Formulas are not run when the CSV is opened in Excel.
+    const formula = testCaseFiles(defaultConfigFor('playwright-typescript', 'keyword-driven'), combo('playwright-typescript'),
+      [{ title: 'f', steps: [{ action: 'fill', target: 'label:A', value: '=HYPERLINK("x")' }] }], () => null).files;
+    assert.match(formula.find(f => f.path.endsWith('.csv'))!.content, /,"=HYPERLINK\(""x""\)",/);
+  });
+
+  it('tells an older keyword-driven project which keywords it lacks', () => {
+    const { notes } = testCaseFiles(defaultConfigFor('playwright-typescript', 'keyword-driven'), combo('playwright-typescript'), demo,
+      p => p === 'keywords/actions.ts' ? 'open: async, type: async, click: async' : null);
+    assert.match(notes.join('\n'), /does not have these keywords yet: verifyContains, verifyVisible, verifyUrl, press/);
+  });
+
+  it('writes Gherkin features with shared steps', () => {
+    const plan = planWith('playwright-typescript', 'bdd');
+    assert.equal(file(plan, 'features/log-in-with-the-right-password.feature'), `Feature: Log in with the right password
+
+  Scenario: Log in with the right password
+    Given I open "login.html"
+    When I fill "label:Username" with "demo"
+    And I fill "label:Password" with "demo123"
+    And I click "role:button:Log in"
+    Then I see "You are logged in." in "role:status"
+    And I see "role:heading:Demo login"
+    And the URL contains "login.html"
+`);
+    assert.match(file(plan, 'features/wrong-password-is-rejected.feature')!, /And I fill "xpath:\/\/input\[@name='password'\]" with "wrong \\"password\\" it's"/);
+    assert.match(file(plan, 'features/remember-me-keeps-the-user-logged-in.feature')!, /@fixme\n {2}Scenario:/);
+    assert.match(file(plan, 'steps/common.steps.ts')!, /When\('I fill \{string\} with \{string\}'/);
+    assert.ok(!plan.files.some(f => f.path === 'features/.gitkeep'));
+  });
+
+  it('writes tests for the other languages', () => {
+    const py = file(planWith('playwright-python', 'pom'), 'tests/test_log_in_with_the_right_password.py')!;
+    assert.match(py, /^import re\n/);
+    assert.match(py, /page\.get_by_role\("button", name="Log in"\)\.click\(\)/);
+    const java = file(planWith('playwright-java', 'pom'), 'src/test/java/com/example/tests/LogInWithTheRightPasswordTest.java')!;
+    assert.match(java, /class LogInWithTheRightPasswordTest \{/);
+    assert.match(java, /page\.getByRole\(AriaRole\.BUTTON, new Page\.GetByRoleOptions\(\)\.setName\("Log in"\)\)\.click\(\);/);
+    assert.match(java, /import com\.microsoft\.playwright\.options\.AriaRole;/);
+    const cs = file(planWith('playwright-csharp', 'pom'), 'Tests/RememberMeKeepsTheUserLoggedInTests.cs')!;
+    assert.match(cs, /\[Ignore\("Some steps are notes that still need code\."\)\]/);
+    const seJava = planWith('selenium-java', 'pom');
+    assert.ok(file(seJava, 'src/test/java/com/example/pages/StepsPage.java'));
+    assert.match(file(seJava, 'src/test/java/com/example/tests/LogInWithTheRightPasswordTest.java')!, /assertTrue\(steps\.urlContains\("login\.html"\)\);/);
+    const rb = file(planWith('selenium-ruby', 'pom'), 'spec/wrong_password_is_rejected_spec.rb')!;
+    assert.match(rb, /steps\.type\(\[:xpath, '\/\/input\[@name=\\'password\\'\]'\], 'wrong "password" it\\'s'\)/);
+    assert.match(rb, /steps\.press\(.*, :enter\)/);
+    const ts = file(planWith('selenium-typescript', 'pom'), 'tests/remember-me-keeps-the-user-logged-in.spec.ts')!;
+    assert.match(ts, /it\.skip\(/);
+    assert.ok(!ts.includes('By'), 'no unused import');
+  });
+
+  it('every combo and pattern gets a test file for each test case', () => {
+    for (const c of combos) {
+      for (const p of c.patterns) {
+        const plan = planWith(c.id, p.id);
+        const names = plan.files.map(f => f.path).filter(f => /log.?in.?with|LogInWith/i.test(f));
+        assert.ok(names.length >= 1, `${c.id} ${p.id}`);
+      }
+    }
+  });
+
+  it('turns targets into Selenium locators', () => {
+    assert.deepEqual(seleniumLocator('testid:save'), { kind: 'css', value: '[data-testid="save"]' });
+    assert.deepEqual(seleniumLocator('placeholder:Say "hi"'), { kind: 'css', value: '[placeholder="Say \\"hi\\""]' });
+    assert.equal(seleniumLocator("text:it's \"x\"").value.includes(`concat('it', "'", 's "x"')`), true);
+    assert.match(seleniumLocator('role:link:Home').value, /self::a\[@href\]/);
+    assert.match(seleniumLocator('role:textbox:Email').value, /label\[normalize-space\(\)='Email'\]/);
+  });
+
+  it('says which files an opened project lacks', () => {
+    const config = defaultConfigFor('selenium-python', 'pom');
+    assert.deepEqual(missingSupport(config, () => null), ['pages/base_page.py', 'conftest.py']);
+    assert.deepEqual(missingSupport(config, () => ''), []);
+  });
+});
+
+describe('importing test cases', () => {
+  it('reads CSV with quotes, new lines and semicolons', () => {
+    assert.deepEqual(parseCsv('﻿a,b\r\n"x, ""y""","1\n2"\n\n'), [['a', 'b'], ['x, "y"', '1\n2']]);
+    assert.deepEqual(parseCsv('a;b\n1;2'), [['a', 'b'], ['1', '2']]);
+    assert.deepEqual(parseCsv('a\tb\n1\t2'), [['a', 'b'], ['1', '2']]);
+  });
+
+  it('understands written steps', () => {
+    assert.deepEqual(parseStepText('1. Open https://example.com/login'), { action: 'open', value: 'https://example.com/login' });
+    assert.deepEqual(parseStepText('Navigate to /login'), { action: 'open', value: '/login' });
+    assert.deepEqual(parseStepText('Enter "demo" in the Username field'), { action: 'fill', target: 'label:Username', value: 'demo' });
+    assert.deepEqual(parseStepText('Type demo123 into Password'), { action: 'fill', target: 'label:Password', value: 'demo123' });
+    assert.deepEqual(parseStepText('Click the Log in button'), { action: 'click', target: 'role:button:Log in' });
+    assert.deepEqual(parseStepText('Click on "Forgot password" link'), { action: 'click', target: 'role:link:Forgot password' });
+    assert.deepEqual(parseStepText('Click Save'), { action: 'click', target: 'text:Save' });
+    assert.deepEqual(parseStepText('Select "India" from the Country dropdown'), { action: 'select', target: 'label:Country', value: 'India' });
+    assert.deepEqual(parseStepText('Tick the Remember me checkbox'), { action: 'check', target: 'label:Remember me' });
+    assert.deepEqual(parseStepText('Press Enter'), { action: 'press', value: 'Enter' });
+    assert.deepEqual(parseStepText('"You are logged in." message is displayed', true), { action: 'expectText', value: 'You are logged in.' });
+    assert.deepEqual(parseStepText('User should see "Welcome"', true), { action: 'expectText', value: 'Welcome' });
+    assert.deepEqual(parseStepText('URL contains /dashboard', true), { action: 'expectUrl', value: '/dashboard' });
+    assert.deepEqual(parseStepText('Wait for the report to load'), { action: 'note', value: 'Wait for the report to load' });
+    assert.deepEqual(parseStepText('The user is logged in', true), { action: 'note', value: 'Expected: The user is logged in' });
+  });
+
+  it('reads one row per test case', () => {
+    const rows = parseCsv('ID,Title,Steps,Expected Result\nTC-1,Login works,"1. Open /login.html\n2. Enter demo in Username\n3. Click the Log in button","""You are logged in."" is shown"');
+    assert.deepEqual(rowsToTestCases(rows), { errors: [], testCases: [{ title: 'Login works', steps: [
+      { action: 'open', value: '/login.html' },
+      { action: 'fill', target: 'label:Username', value: 'demo' },
+      { action: 'click', target: 'role:button:Log in' },
+      { action: 'expectText', value: 'You are logged in.' },
+    ] }] });
+  });
+
+  it('reads one row per step, as test management tools export them', () => {
+    const rows = parseCsv('Test Case,Step Action,Step Expected Result\nLogin,Open /login.html,\n,Click Save,"""Saved"" is displayed"\nLogout,Click Log out,');
+    const { testCases } = rowsToTestCases(rows);
+    assert.equal(testCases.length, 2);
+    assert.deepEqual(testCases[0].steps.map(s => s.action), ['open', 'click', 'expectText']);
+    assert.equal(testCases[1].title, 'Logout');
+  });
+
+  it('reads the step editor format', () => {
+    const rows = parseCsv('title,action,target,value\nA,open,,login.html\nA,fill,label:User,demo\nA,verifyText,role:status,ok\nA,dance,x,y');
+    assert.deepEqual(rowsToTestCases(rows).testCases[0].steps, [
+      { action: 'open', value: 'login.html' },
+      { action: 'fill', target: 'label:User', value: 'demo' },
+      { action: 'expectText', target: 'role:status', value: 'ok' },
+      { action: 'note', value: 'dance x y' },
+    ]);
+  });
+
+  it('says which columns it needs', () => {
+    assert.match(rowsToTestCases([['Foo', 'Steps'], ['a', 'b']]).errors[0], /No title column/);
+    assert.match(rowsToTestCases([['Title', 'Foo'], ['a', 'b']]).errors[0], /No steps column/);
+    assert.match(rowsToTestCases([['Title']]).errors[0], /header row/);
+  });
+
+  it('reads Excel files', async () => {
+    const xml = (rows: string[][]) => `<?xml version="1.0"?><worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => v
+      ? `<c r="${String.fromCharCode(65 + j)}${i + 1}" t="s"><v>${shared.indexOf(v)}</v></c>` : '').join('')}</row>`).join('')}</sheetData></worksheet>`;
+    const shared = ['Title', 'Steps', 'Login & out', 'Open /login.html\nClick the Log in button'];
+    const sheet = xml([['Title', 'Steps'], ['Login & out', 'Open /login.html\nClick the Log in button']]);
+    const strings = `<sst>${shared.map(s => `<si><t xml:space="preserve">${s.replace(/&/g, '&amp;')}</t></si>`).join('')}</sst>`;
+    const bytes = createZip([
+      { path: '[Content_Types].xml', content: '<Types/>' },
+      { path: 'xl/sharedStrings.xml', content: strings },
+      { path: 'xl/worksheets/sheet1.xml', content: sheet },
+    ]);
+    const { testCases, errors } = await readTestCaseFile('cases.xlsx', bytes);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(testCases, [{ title: 'Login & out', steps: [{ action: 'open', value: '/login.html' }, { action: 'click', target: 'role:button:Log in' }] }]);
+    assert.match((await readTestCaseFile('old.xls', Buffer.from('ÐÏ'))).errors[0], /Old \.xls files/);
+    assert.match((await readTestCaseFile('bad.xlsx', Buffer.from('PK not a zip'))).errors[0], /not an Excel/);
+    assert.ok(deflateRawSync);
+  });
+});
+
+function defaultConfigFor(id: string, pattern: string) {
+  return validateConfig({ ...defaultConfig(combo(id)), pattern }).config!;
+}

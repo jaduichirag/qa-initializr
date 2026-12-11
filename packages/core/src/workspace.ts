@@ -1,0 +1,146 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { missingSupport, testCaseFiles, validateTestCases } from './testcases.ts';
+import type { Combo, ProjectConfig } from './types.ts';
+
+/** Folders that hold installed packages, build output or reports: never listed, read or written. */
+const skippedDirs = new Set(['.git', 'node_modules', '.venv', 'venv', 'env', '__pycache__', '.pytest_cache', 'target', 'bin', 'obj',
+  'test-results', 'playwright-report', 'allure-results', 'allure-report', '.idea', '.vs', '.vscode', 'build', 'dist', '.gradle', '.bundle', 'vendor', 'reports']);
+const maxFiles = 2000;
+const maxFileSize = 1_000_000;
+
+export class WorkspaceError extends Error {}
+
+/**
+ * The full path of a file inside a project. Refuses anything outside the project,
+ * also through a link, and anything in a skipped folder such as .git or node_modules.
+ */
+export function projectFile(projectDir: string, relative: string): string {
+  if (typeof relative !== 'string' || !relative.trim() || relative.length > 500)
+    throw new WorkspaceError('Choose a file.');
+  if (path.isAbsolute(relative) || /^[a-zA-Z]:/.test(relative) || relative.includes('\0'))
+    throw new WorkspaceError('Use a path inside the project.');
+  const parts = relative.split(/[\\/]+/).filter(Boolean);
+  if (parts.some(part => part === '..' || part === '.' ))
+    throw new WorkspaceError('Use a path inside the project.');
+  if (parts.slice(0, -1).some(part => skippedDirs.has(part)) || parts[0] === '.git')
+    throw new WorkspaceError(`Files in ${parts.find(p => skippedDirs.has(p))} cannot be opened here.`);
+  if (/[<>:"|?*]/.test(relative))
+    throw new WorkspaceError('The file name has characters that are not allowed: < > : " | ? *');
+  const root = fs.realpathSync(projectDir);
+  const full = path.join(root, ...parts);
+  // Follow links in the part of the path that exists: it must still be inside the project.
+  let existing = full;
+  while (!fs.existsSync(existing))
+    existing = path.dirname(existing);
+  const real = fs.realpathSync(existing);
+  if (real !== root && !real.startsWith(root + path.sep))
+    throw new WorkspaceError('Use a path inside the project.');
+  return full;
+}
+
+export interface ProjectFileInfo {
+  path: string;
+  size: number;
+}
+
+/** The files of a project, sorted by folder, without installed packages and reports. */
+export function listProjectFiles(projectDir: string): { files: ProjectFileInfo[], truncated: boolean } {
+  const root = fs.realpathSync(projectDir);
+  const files: ProjectFileInfo[] = [];
+  let truncated = false;
+  const walk = (dir: string, prefix: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (files.length >= maxFiles) {
+        truncated = true;
+        return;
+      }
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!skippedDirs.has(entry.name))
+          walk(path.join(dir, entry.name), relative);
+      } else if (entry.isFile()) {
+        files.push({ path: relative, size: fs.statSync(path.join(dir, entry.name)).size });
+      }
+    }
+  };
+  walk(root, '');
+  return { files, truncated };
+}
+
+export function readProjectFile(projectDir: string, relative: string): string {
+  const file = projectFile(projectDir, relative);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile())
+    throw new WorkspaceError(`${relative} does not exist.`);
+  if (fs.statSync(file).size > maxFileSize)
+    throw new WorkspaceError(`${relative} is larger than 1 MB, so it cannot be opened here.`);
+  const bytes = fs.readFileSync(file);
+  if (bytes.includes(0))
+    throw new WorkspaceError(`${relative} is not a text file.`);
+  return bytes.toString('utf8');
+}
+
+/** Saves a text file. A new file needs `create`, so that a typo does not make a stray file. */
+export function writeProjectFile(projectDir: string, relative: string, content: string, create = false): void {
+  if (typeof content !== 'string')
+    throw new WorkspaceError('The file content must be text.');
+  if (Buffer.byteLength(content) > maxFileSize)
+    throw new WorkspaceError('The file is larger than 1 MB.');
+  const file = projectFile(projectDir, relative);
+  const exists = fs.existsSync(file);
+  if (exists && !fs.statSync(file).isFile())
+    throw new WorkspaceError(`${relative} is a folder.`);
+  if (!exists && !create)
+    throw new WorkspaceError(`${relative} does not exist.`);
+  if (exists && create)
+    throw new WorkspaceError(`${relative} already exists.`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content);
+}
+
+export interface AddedTestCases {
+  /** Files that are new, or that were merged, such as the keyword-driven locators.json. */
+  files: Array<{ path: string, content: string, merged: boolean }>;
+  notes: string[];
+}
+
+/**
+ * Writes test cases into a project on disk as test files in its language and design pattern.
+ * Existing files are kept: new files get a free name, and shared files are merged.
+ * With `dryRun`, nothing is written.
+ */
+export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean): AddedTestCases {
+  const { testCases, errors } = validateTestCases(input);
+  if (errors.length)
+    throw new WorkspaceError(errors.join('\n'));
+  if (!testCases.length)
+    throw new WorkspaceError('Write or import at least one test case.');
+  const existing = (relative: string) => {
+    try {
+      const file = projectFile(projectDir, relative);
+      return fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, 'utf8') : null;
+    } catch {
+      return null;
+    }
+  };
+  const missing = missingSupport(config, existing);
+  if (missing.length)
+    throw new WorkspaceError(`The generated tests need files that this project does not have: ${missing.join(', ')}. They are in projects that this tool creates. Copy the test steps into your own tests instead, or create a new project with these test cases.`);
+  const generated = testCaseFiles(config, combo, testCases, existing);
+  const files = generated.files.map(f => ({ ...f, merged: existing(f.path) !== null }));
+  if (!dryRun) {
+    for (const f of files) {
+      const full = projectFile(projectDir, f.path);
+      fs.mkdirSync(path.dirname(full), { recursive: true });
+      fs.writeFileSync(full, f.content);
+    }
+  }
+  return { files, notes: generated.notes };
+}

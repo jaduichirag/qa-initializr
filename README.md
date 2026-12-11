@@ -27,6 +27,7 @@ Both tools share the code in `packages/core`, and they use the same config file 
 - **Live versions:** each package has a dropdown with its real versions from npm, PyPI, Maven Central, NuGet or RubyGems. The newest is chosen by default, and an older choice is marked "not latest". Without a network connection, known versions are used.
 - **Packages and features on or off:** reports, parallel runs, retries, `.env` config, and CI files for GitHub Actions and Azure Pipelines.
 - **Page object layout:** a pages folder with a base page and a login page, two sample tests, and a small demo login page, so the tests pass right away with no network.
+- **Test cases:** write them step by step, import them from CSV or Excel, or edit the code in the page. Each one becomes a test in your language and design pattern.
 - **Preview first:** the file tree with the content of every file, and every command, before anything is written or run.
 - **Create, install and test from the page,** with the output shown live. Or download a zip, or copy the commands.
 - **Team config:** **Export config** saves `qa-standard.json`; **Import config** loads it, so a whole team starts from the same setup. The same file also works without the browser:
@@ -52,6 +53,49 @@ All five are available for Playwright TypeScript and JavaScript. The other langu
 ## Empty framework or samples
 
 By default you get an empty framework: config, base classes, helpers and the pattern's folders, ready for your own tests. Turn on **Add a demo site and sample tests** (`"samples": true` in `qa-standard.json`) to also get a demo login page and tests for it, so you can see the framework run right away.
+
+## Write test cases
+
+Step 7 of the page, **Test cases**, turns test cases into real tests in the language and design pattern you chose. There are three ways to write them, and they work together.
+
+**Step by step.** Click **+ Test case**, give it a title, and add steps. Each step is an action, the element it works on, and a value:
+
+| Action | Element | Value |
+|---|---|---|
+| Open page | | `login.html` or `https://...` |
+| Fill in | `label:Username` | `demo` |
+| Click | `role:button:Log in` | |
+| Select option, Tick checkbox, Press key | the field | the option or key |
+| Expect text | `role:status` (or nothing for the whole page) | `You are logged in.` |
+| Expect visible, Expect URL contains | | |
+| Note | | a step in words, for code you write later |
+
+An element is `label:Username`, `role:button:Log in`, `text:Welcome`, `placeholder:Search`, `testid:submit`, `xpath://h1`, or a CSS selector. Playwright gets its own locators (`getByLabel`, `getByRole`...); Selenium gets the same elements as CSS or XPath. The Files tab shows the generated code as you type.
+
+**From a CSV or Excel file.** Click **Import CSV or Excel**. The tool reads:
+
+- one row per test case, with columns such as `Title`, `Steps` and `Expected Result` (click **Template** for an example to fill in),
+- one row per step, as Jira Xray, TestRail, Zephyr and Azure Test Plans export them,
+- its own format, `Title, Action, Target, Value`, which **Save as CSV** writes.
+
+Written steps such as "Enter demo in the Username field" or "Click the Log in button" become actions. A step it cannot read becomes a Note, and a test with a Note is marked to skip (`test.fixme`, `@Disabled`, `[Ignore]`, `pytest.mark.skip`...) until you replace it.
+
+**In the code editor.** The **Editor** tab opens the files of a project you created or opened: change a test, save it (Ctrl+S), and click **Run tests**. Files in `node_modules`, `.git`, build and report folders are not shown, and nothing outside the project folder can be opened.
+
+What each pattern gets:
+
+| Pattern | Generated for each test case |
+|---|---|
+| Page Object Model, Hybrid | a test file, with a step for each step (`test.step` in Playwright) |
+| Data-driven | a test file, and its values in `test-data/<name>.json`: add rows there to run it with more data |
+| Keyword-driven | a CSV table in `test-cases/`, and its elements in `object-repository/locators.json` |
+| BDD | a `.feature` file, run by shared steps in `steps/common.steps` |
+
+Selenium projects also get a `StepsPage` that extends `BasePage`, so the tests wait for elements the same way the page objects do.
+
+To add test cases to an existing project, open it with **Open project** and click **Add test cases**. New files are added next to its tests; existing files are not changed, except `locators.json`, which gets new entries. **Show the files first** lists them before anything is written.
+
+In `qa-standard.json` the test cases are the `testCases` field, so `--config` creates them without the browser too.
 
 ## Open an existing project
 
@@ -133,7 +177,6 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 
 ## Planned features
 
-- **Existing projects:** open a project folder, change package versions, then update.
 - **VS Code extension:** open the setup page and run the check from the editor.
 
 ## Release plan

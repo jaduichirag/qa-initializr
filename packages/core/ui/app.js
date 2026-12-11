@@ -105,6 +105,11 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+/** Like replaceChildren, but leaves out null, undefined and false, as el() does. */
+function setChildren(node, ...children) {
+  node.replaceChildren(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
+}
+
 /** A package name that may wrap after "/", ":" or ".", never in the middle of a word. */
 function breakableName(name) {
   return name.split(/(?<=[/:.])/).flatMap((part, i) => i ? [el('wbr'), part] : [part]);
@@ -359,9 +364,19 @@ function renderSamples() {
           el('small', {}, on
             ? 'Adds a demo login page and tests for it, so you can see the framework work right away.'
             : 'Off: you get an empty framework (config, base classes, helpers and empty folders) ready for your own tests.'))));
-  // An empty framework has no tests to run.
+  updateRunTests();
+}
+
+/** Whether the project will have tests: the samples, or test cases written here. */
+function hasTests() {
+  return state.config.samples === true || cleanTestCases(state.config.testCases ?? []).length > 0;
+}
+
+function updateRunTests() {
+  // An empty framework without test cases has no tests to run.
+  const on = hasTests();
   $('run-tests').disabled = !on;
-  $('run-tests').closest('label').title = on ? '' : 'Turn on "Add a demo site and sample tests" to run sample tests.';
+  $('run-tests').closest('label').title = on ? '' : 'Turn on "Add a demo site and sample tests", or write a test case, to run tests.';
 }
 
 function renderBrowsers() {
@@ -520,7 +535,10 @@ function buildTree(paths) {
   return root;
 }
 
-function renderTreeNode(node) {
+function renderTreeNode(node, current = state.selectedFile, onSelect = path => {
+  state.selectedFile = path;
+  renderFiles();
+}) {
   const entries = Object.entries(node).sort(([a, av], [b, bv]) => {
     const af = typeof av === 'object', bf = typeof bv === 'object';
     if (af !== bf)
@@ -528,14 +546,12 @@ function renderTreeNode(node) {
     return a.localeCompare(b);
   });
   return el('ul', {}, entries.map(([name, value]) => typeof value === 'object'
-    ? el('li', {}, el('div', { class: 'folder' }, name.slice(0, -1)), renderTreeNode(value))
+    ? el('li', {}, el('div', { class: 'folder' }, name.slice(0, -1)), renderTreeNode(value, current, onSelect))
     : el('li', {}, el('button', {
       type: 'button',
-      'aria-current': String(value === state.selectedFile),
-      onclick: () => {
-        state.selectedFile = value;
-        renderFiles();
-      },
+      title: value,
+      'aria-current': String(value === current),
+      onclick: () => onSelect(value),
     }, name))));
 }
 
@@ -585,7 +601,7 @@ function refresh() {
   refreshTimer = setTimeout(async () => {
     const seq = ++refreshSeq;
     try {
-      const plan = await (await api('/api/plan', { config: state.config })).json();
+      const plan = await (await api('/api/plan', { config: planConfig() })).json();
       if (seq !== refreshSeq)
         return;
       state.plan = plan;
@@ -649,10 +665,14 @@ function selectCombo(id, config, mode) {
   state.framework = combo.framework;
   const previousPattern = state.config?.pattern;
   const previousSamples = state.config?.samples;
+  // Test cases do not depend on the language, so they move along.
+  const previousCases = state.config?.testCases;
   state.config = config ? structuredClone(config) : { ...structuredClone(state.catalog.defaults[id]), projectName };
   state.config.pattern ??= 'pom';
   if (!config && previousSamples !== undefined)
     state.config.samples = previousSamples;
+  if (!config && previousCases?.length)
+    state.config.testCases = previousCases;
   // Keep the design pattern when the new language has it too.
   if (!config && previousPattern && combo.patterns.some(p => p.id === previousPattern) && !isLocked('pattern')) {
     state.config.pattern = previousPattern;
@@ -666,6 +686,7 @@ function selectCombo(id, config, mode) {
     state.draft.policy = 'any'; // The imported ranges were for the other language.
   state.touchedVersions = !!config;
   state.projectDir = null;
+  renderTestCases();
   refresh();
   if (config)
     loadVersions(combo);
@@ -698,25 +719,29 @@ async function importConfig(file) {
 }
 
 function exportConfig() {
-  const json = JSON.stringify({ $schema: 'https://raw.githubusercontent.com/jaduichirag/qa-initializr/main/schema/qa-standard.schema.json', ...state.config }, null, 2) + '\n';
+  if (!checkTestCases(state.config.testCases ?? []))
+    return;
+  const json = JSON.stringify({ $schema: 'https://raw.githubusercontent.com/jaduichirag/qa-initializr/main/schema/qa-standard.schema.json', ...planConfig() }, null, 2) + '\n';
   download('qa-standard.json', new Blob([json], { type: 'application/json' }));
   setStatus('Saved qa-standard.json. Share it so your team starts from the same setup.', 'ok');
 }
 
 function setBusy(busy) {
   state.busy = busy;
-  for (const id of ['zip-button', 'create-button', 'install-button', 'import-button', 'git-button'])
+  for (const id of ['zip-button', 'create-button', 'install-button', 'import-button', 'git-button', 'editor-run'])
     $(id).disabled = busy;
 }
 
 function selectTab(name) {
-  for (const tab of ['files', 'commands', 'output']) {
+  for (const tab of ['files', 'commands', 'output', 'editor']) {
     $(`tab-${tab}`).setAttribute('aria-selected', String(tab === name));
     $(`pane-${tab}`).hidden = tab !== name;
   }
 }
 
 function checkName() {
+  if (!checkTestCases(state.config.testCases ?? []))
+    return false;
   const input = $('project-name');
   if (!input.checkValidity()) {
     input.focus();
@@ -731,7 +756,7 @@ async function downloadZip() {
     return;
   setBusy(true);
   try {
-    const blob = await (await api('/api/zip', { config: state.config })).blob();
+    const blob = await (await api('/api/zip', { config: planConfig() })).blob();
     download(`${state.config.projectName}.zip`, blob);
     setStatus(`Downloaded ${state.config.projectName}.zip.`, 'ok');
   } catch (error) {
@@ -748,19 +773,20 @@ async function createProject(install) {
   const output = $('output');
   const pattern = state.catalog.patterns.find(p => p.id === (state.config.pattern || 'pom'));
   const frameworkLabel = `${state.combo.languageLabel} ${pattern ? pattern.label : ''} framework`;
-  const runTests = install && state.config.samples === true && $('run-tests').checked;
+  const runTests = install && hasTests() && $('run-tests').checked;
   const commands = install && state.plan ? [...state.plan.setupCommands, ...(runTests ? [state.plan.testCommand] : [])] : [];
   const steps = [
     { label: `Creating the ${frameworkLabel}`, hint: `${state.plan ? state.plan.files.length : ''} files and folders` },
-    ...commands.map(c => c === state.plan.testCommand ? { label: 'Running the sample tests' } : stepLabel(c)),
+    ...commands.map(c => c === state.plan.testCommand ? { label: 'Running the tests' } : stepLabel(c)),
   ];
   selectTab('output');
   output.textContent = '';
   progress.start(`Setting up ${state.config.projectName}`, steps);
   progress.reach(0);
   try {
-    const { projectDir } = await (await api('/api/create', { config: state.config, parentDir: $('parent-dir').value })).json();
+    const { projectDir } = await (await api('/api/create', { config: planConfig(), parentDir: $('parent-dir').value })).json();
     state.projectDir = projectDir;
+    setWorkspace(projectDir, state.config.projectName);
     output.textContent = `Created ${projectDir}\n`;
     if (!install) {
       progress.finish(true, `Created the ${frameworkLabel}`);
@@ -768,9 +794,9 @@ async function createProject(install) {
       return;
     }
     progress.reach(1);
-    const { ok, hint } = await streamCommands('/api/run', { config: state.config, projectDir, runTests }, commands, 1);
+    const { ok, hint } = await streamCommands('/api/run', { config: planConfig(), projectDir, runTests }, commands, 1);
     if (ok) {
-      progress.finish(true, runTests ? 'Your framework is ready, and the sample tests passed' : 'Your framework is ready');
+      progress.finish(true, runTests ? 'Your framework is ready, and the tests passed' : 'Your framework is ready');
       setStatus(`Ready: ${projectDir}`, 'ok');
     } else {
       progress.finish(false, 'A step failed. The output below says why.', hint);
@@ -937,7 +963,7 @@ function renderFound(project) {
   const card = el('div', { class: 'found' });
   const statusLabel = { 'up-to-date': 'up to date', 'outdated': 'update available', 'updated': 'updated, install next', 'missing': 'missing', 'unknown': 'version unclear' };
   const outdated = project.packages.filter(p => p.status === 'outdated' || (p.status === 'missing' && p.required));
-  const render = () => card.replaceChildren(
+  const render = () => setChildren(card,
       el('h3', {}, `${combo.framework === 'playwright' ? 'Playwright' : 'Selenium'} · ${combo.languageLabel} · ${pattern ? pattern.label : project.config.pattern}`),
       el('p', { class: 'muted small path' }, `Folder: ${project.dir}`),
       project.notes.length ? el('ul', {}, project.notes.map(n => el('li', {}, n))) : null,
@@ -955,9 +981,16 @@ function renderFound(project) {
             : project.packages.some(p => p.status === 'updated') ? el('span', { class: 'state updated' }, 'Updated: install to apply')
             : el('span', { class: 'state up-to-date' }, 'All packages are up to date'),
           el('button', { type: 'button', class: 'ghost', onclick: () => runImported(project) }, 'Install and run tests'),
+          el('button', { type: 'button', class: 'ghost', onclick: () => toggleProjectCases(project, card) }, 'Add test cases'),
+          el('button', { type: 'button', class: 'ghost', onclick: () => {
+            setWorkspace(project.dir, project.config.projectName);
+            selectTab('editor');
+          } }, 'Edit files'),
           el('button', { type: 'button', class: 'ghost', title: 'Load these choices into the form, for example to export them as a team standard', onclick: () => useInForm(project) }, 'Use these choices in the form')),
-      el('p', { class: 'trust' }, 'Install and run tests runs this project\'s code on your computer. Do it only for projects you trust.'));
+      el('p', { class: 'trust' }, 'Install and run tests runs this project\'s code on your computer. Do it only for projects you trust.'),
+      card.casesArea ?? null);
   render();
+  card.rerender = render;
   return card;
 }
 
@@ -999,6 +1032,544 @@ function useInForm(project) {
   showGitPanel(false);
   selectCombo(project.comboId, { ...project.config, standard: undefined });
   setStatus(`Loaded the choices of ${project.config.projectName}. Export config saves them as qa-standard.json.`, 'ok');
+}
+
+// ---------- Test cases ----------
+
+const targetHelp = [
+  ['label:Username', 'the field with this label'],
+  ['role:button:Log in', 'a button, link, heading, checkbox... by its name'],
+  ['text:Welcome', 'the element that shows this text'],
+  ['placeholder:Search', 'the field with this placeholder'],
+  ['testid:submit', 'the element with data-testid="submit"'],
+  ['xpath://h1', 'an XPath'],
+  ['#login .submit', 'anything else is a CSS selector'],
+];
+
+const stepActionInfo = () => state.catalog.stepActions;
+
+/** What is missing in a step, or '' when it can become code. The server checks it again. */
+function stepProblem(step) {
+  const info = stepActionInfo()[step.action];
+  if (!info)
+    return 'Choose an action.';
+  const target = (step.target ?? '').trim();
+  const value = step.value ?? '';
+  if (info.target === 'required' && !target)
+    return 'Say which element, for example label:Username or role:button:Log in.';
+  if (target && info.target !== 'none') {
+    const role = /^role:([^:]*)/i.exec(target);
+    if (role && !/^[a-z]+$/i.test(role[1].trim()))
+      return 'Add the role, for example role:button:Log in.';
+    if (/^(label|text|placeholder|testid|css|xpath):\s*$/i.test(target))
+      return 'Add the text after the colon.';
+  }
+  if (step.action === 'press')
+    return /^[A-Za-z0-9+]+$/.test(value.trim()) ? '' : 'Name a key, such as Enter, Tab or ArrowDown.';
+  if (info.value && !value.trim())
+    return `Add the ${info.value.toLowerCase()}.`;
+  return '';
+}
+
+/** The test cases that can become code: with a title and at least one step, all steps complete. */
+function cleanTestCases(list) {
+  return list
+    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step)))
+    .map(tc => ({
+      title: tc.title.trim(),
+      steps: tc.steps.map(step => {
+        const info = stepActionInfo()[step.action];
+        const out = { action: step.action };
+        if (info.target !== 'none' && (step.target ?? '').trim())
+          out.target = step.target.trim();
+        if (info.value)
+          out.value = step.value ?? '';
+        return out;
+      }),
+    }));
+}
+
+/** The config with only the complete test cases, for the preview. */
+function planConfig() {
+  const config = { ...state.config };
+  const cases = cleanTestCases(state.config.testCases ?? []);
+  if (cases.length)
+    config.testCases = cases;
+  else
+    delete config.testCases;
+  return config;
+}
+
+/** Stops with a message when a test case is not finished, so that nothing is left out by surprise. */
+function checkTestCases(list) {
+  const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem));
+  if (!unfinished.length)
+    return true;
+  showBanner(`${unfinished.length === 1 ? 'A test case is' : `${unfinished.length} test cases are`} not finished: ${unfinished.map(tc => `"${tc.title.trim() || 'no title'}"`).join(', ')}. Finish the steps marked in red, or delete them.`);
+  return false;
+}
+
+const newStep = (action = 'click') => ({ action, target: '', value: '' });
+
+/**
+ * An editor for a list of test cases. `onChange` runs after every change; `options.compact`
+ * leaves out the help, for the smaller editor of an opened project.
+ */
+function testCaseEditor(list, onChange, options = {}) {
+  const root = el('div', { class: 'tc-editor' });
+  const changed = (structure = false) => {
+    if (structure)
+      render();
+    onChange();
+  };
+  // The list is rendered again on each change, so the focus moves to the new element.
+  const focusLater = selector => root.querySelector(selector)?.focus();
+
+  function stepRow(tc, step, index, caseIndex) {
+    const actions = stepActionInfo();
+    const info = actions[step.action];
+    const problem = el('div', { class: 'problem', role: 'status' });
+    const targetInput = el('input', {
+      type: 'text',
+      value: step.target ?? '',
+      spellcheck: 'false',
+      'aria-label': `Step ${index + 1} element`,
+      placeholder: info.target === 'optional' ? 'element (optional)' : 'label:Username, role:button:Log in, #id...',
+      class: info.target === 'none' ? 'hidden-field' : '',
+      tabindex: info.target === 'none' ? '-1' : null,
+      oninput: event => {
+        step.target = event.target.value;
+        mark();
+        changed();
+      },
+    });
+    const valueInput = el('input', {
+      type: 'text',
+      value: step.value ?? '',
+      'aria-label': `Step ${index + 1} ${info.value ? info.value.toLowerCase() : 'value'}`,
+      placeholder: info.value ?? '',
+      class: info.value ? '' : 'hidden-field',
+      tabindex: info.value ? null : '-1',
+      oninput: event => {
+        step.value = event.target.value;
+        mark();
+        changed();
+      },
+      onkeydown: event => {
+        // Enter in the last step adds the next one.
+        if (event.key === 'Enter' && index === tc.steps.length - 1) {
+          event.preventDefault();
+          tc.steps.push(newStep(step.action.startsWith('expect') ? step.action : 'click'));
+          changed(true);
+          focusLater(`[data-case="${caseIndex}"] .tc-step:last-child select`);
+        }
+      },
+    });
+    function mark() {
+      const message = stepProblem(step);
+      // Only point at a problem once the step has some content, not while it is new and empty.
+      const show = message && (step.target || step.value || row.dataset.touched);
+      problem.textContent = show ? message : '';
+      problem.hidden = !show;
+      const needsTarget = /element|role|colon/.test(message);
+      targetInput.setAttribute('aria-invalid', String(!!show && needsTarget));
+      valueInput.setAttribute('aria-invalid', String(!!show && !needsTarget));
+    }
+    const move = delta => {
+      const to = index + delta;
+      if (to < 0 || to >= tc.steps.length)
+        return;
+      [tc.steps[index], tc.steps[to]] = [tc.steps[to], tc.steps[index]];
+      changed(true);
+      focusLater(`[data-case="${caseIndex}"] .tc-step:nth-child(${to + 1}) [data-move="${delta}"]`);
+    };
+    const row = el('div', { class: 'tc-step' },
+        el('span', { class: 'num' }, `${index + 1}`),
+        el('select', {
+          'aria-label': `Step ${index + 1} action`,
+          onchange: event => {
+            step.action = event.target.value;
+            changed(true);
+            focusLater(`[data-case="${caseIndex}"] .tc-step:nth-child(${index + 1}) select`);
+          },
+        }, Object.entries(actions).map(([id, a]) => el('option', { value: id, selected: id === step.action }, a.label))),
+        targetInput,
+        valueInput,
+        el('span', { class: 'row-buttons' },
+            el('button', { type: 'button', class: 'ghost', title: 'Move up', 'aria-label': `Move step ${index + 1} up`, 'data-move': '-1', disabled: index === 0, onclick: () => move(-1) }, '↑'),
+            el('button', { type: 'button', class: 'ghost', title: 'Move down', 'aria-label': `Move step ${index + 1} down`, 'data-move': '1', disabled: index === tc.steps.length - 1, onclick: () => move(1) }, '↓'),
+            el('button', { type: 'button', class: 'ghost', title: 'Delete step', 'aria-label': `Delete step ${index + 1}`, onclick: () => {
+              tc.steps.splice(index, 1);
+              changed(true);
+            } }, '✕')),
+        problem);
+    row.addEventListener('focusout', () => {
+      row.dataset.touched = '1';
+      mark();
+    });
+    mark();
+    return row;
+  }
+
+  function caseCard(tc, caseIndex) {
+    const broken = tc.steps.some(stepProblem);
+    return el('div', { class: `tc${broken && tc.steps.some(s => s.target || s.value) ? ' invalid' : ''}`, 'data-case': String(caseIndex) },
+        el('div', { class: 'tc-head' },
+            el('input', {
+              type: 'text',
+              value: tc.title,
+              maxlength: '200',
+              placeholder: 'Title, for example: Log in with a valid password',
+              'aria-label': `Title of test case ${caseIndex + 1}`,
+              'aria-invalid': String(!tc.title.trim() && tc.steps.some(s => s.target || s.value)),
+              oninput: event => {
+                tc.title = event.target.value;
+                changed();
+              },
+            }),
+            el('span', { class: 'tc-count' }, `${tc.steps.length} step${tc.steps.length === 1 ? '' : 's'}`),
+            el('button', { type: 'button', class: 'ghost small-button', title: 'Make a copy of this test case', onclick: () => {
+              list.splice(caseIndex + 1, 0, { ...structuredClone(tc), title: `${tc.title} (copy)` });
+              changed(true);
+            } }, 'Copy'),
+            el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete test case ${caseIndex + 1}`, onclick: () => {
+              if ((tc.title || tc.steps.some(s => s.target || s.value)) && !confirm(`Delete the test case "${tc.title || 'no title'}"?`))
+                return;
+              list.splice(caseIndex, 1);
+              changed(true);
+            } }, 'Delete')),
+        el('div', { class: 'tc-steps' }, tc.steps.map((step, i) => stepRow(tc, step, i, caseIndex))),
+        el('div', { class: 'tc-foot' },
+            el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+              tc.steps.push(newStep());
+              changed(true);
+              focusLater(`[data-case="${caseIndex}"] .tc-step:last-child select`);
+            } }, '+ Step'),
+            el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+              tc.steps.push(newStep('expectText'));
+              changed(true);
+              focusLater(`[data-case="${caseIndex}"] .tc-step:last-child input:not(.hidden-field)`);
+            } }, '+ Check')));
+  }
+
+  function render() {
+    const addCase = () => {
+      list.push({ title: '', steps: [{ action: 'open', target: '', value: '' }, newStep()] });
+      changed(true);
+      focusLater('.tc:last-child .tc-head input');
+    };
+    setChildren(root,
+        el('div', { class: 'tc-toolbar' },
+            el('button', { type: 'button', class: 'secondary small-button', onclick: addCase }, '+ Test case'),
+            el('button', { type: 'button', class: 'ghost small-button', title: 'Read test cases from a CSV or Excel file, as written by hand or exported from Jira Xray, TestRail, Zephyr or Azure Test Plans', onclick: () => pickTestCaseFile(result => {
+              if (result.errors.length && !result.testCases.length) {
+                showBanner(result.errors.join('\n'));
+                return;
+              }
+              list.push(...result.testCases.map(tc => ({ title: tc.title, steps: tc.steps.map(s => ({ target: '', value: '', ...s })) })));
+              changed(true);
+              const notes = result.testCases.reduce((n, tc) => n + tc.steps.filter(s => s.action === 'note').length, 0);
+              showBanner(result.errors.length ? result.errors.join('\n') : '');
+              setStatus(`Imported ${result.testCases.length} test case${result.testCases.length === 1 ? '' : 's'}.${notes ? ` ${notes === 1 ? 'One step was not clear and became a note' : `${notes} steps were not clear and became notes`}: change ${notes === 1 ? 'it' : 'them'} to actions.` : ''}`, 'ok');
+            }) }, 'Import CSV or Excel'),
+            el('button', { type: 'button', class: 'ghost small-button', title: 'A CSV file to fill in with Excel, then import', onclick: downloadTemplate }, 'Template'),
+            list.length ? el('button', { type: 'button', class: 'ghost small-button', title: 'Save the test cases as a CSV file that you can edit in Excel and import again', onclick: () => exportCasesCsv(list) }, 'Save as CSV') : null,
+            el('span', { class: 'spacer' }),
+            list.length ? el('span', { class: 'muted small-text' }, summary(list)) : null),
+        list.length
+          ? el('div', { class: 'tc-list' }, list.map(caseCard))
+          : el('div', { class: 'tc-empty' }, 'No test cases yet. Click ', el('strong', {}, '+ Test case'), ' to write one, or import a file with columns such as Title, Steps and Expected Result.'),
+        options.compact ? null : el('details', { class: 'tc-help' },
+            el('summary', {}, 'How to point at an element'),
+            el('table', {}, el('tbody', {}, targetHelp.map(([example, meaning]) => el('tr', {}, el('td', {}, el('code', {}, example)), el('td', {}, meaning))))),
+            el('p', {}, 'Open page takes a path such as login.html, which is read from the base URL of the project, or a full https:// link. A Note is a step you describe in words: the test is skipped until you replace it with actions.')));
+  }
+  render();
+  root.render = render;
+  return root;
+}
+
+function summary(list) {
+  const done = cleanTestCases(list).length;
+  return done === list.length ? `${done} test case${done === 1 ? '' : 's'}` : `${done} of ${list.length} ready`;
+}
+
+let testCaseEditorForm = null;
+function renderTestCases() {
+  state.config.testCases ??= [];
+  const list = state.config.testCases;
+  testCaseEditorForm = testCaseEditor(list, () => {
+    updateRunTests();
+    refresh();
+  });
+  $('testcases').replaceChildren(testCaseEditorForm);
+}
+
+let testCaseFileTarget = null;
+function pickTestCaseFile(onResult) {
+  testCaseFileTarget = onResult;
+  $('testcase-file').click();
+}
+
+async function readTestCaseFile(file) {
+  if (file.size > 10_000_000)
+    return { testCases: [], errors: ['The file is larger than 10 MB.'] };
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  try {
+    return await (await api('/api/testcases/parse', { fileName: file.name, data: btoa(binary) })).json();
+  } catch (error) {
+    return { testCases: [], errors: [error.message] };
+  }
+}
+
+function csvCell(value) {
+  return /[",\n\r]/.test(value) || /^[=+\-@]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+function downloadTemplate() {
+  const rows = [
+    ['Title', 'Steps', 'Expected Result'],
+    ['Log in with a valid password', '1. Open login.html\n2. Enter demo in the Username field\n3. Enter demo123 in the Password field\n4. Click the Log in button', '"You are logged in." is shown'],
+    ['Log in with a wrong password', '1. Open login.html\n2. Enter demo in the Username field\n3. Enter wrong in the Password field\n4. Press Enter', '"Wrong username or password." is shown'],
+  ];
+  download('test-cases-template.csv', new Blob(['\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' }));
+  setStatus('Saved test-cases-template.csv. Fill it in with Excel, one test case per row, then import it.', 'ok');
+}
+
+function exportCasesCsv(list) {
+  const rows = [['Title', 'Action', 'Target', 'Value']];
+  for (const tc of list) {
+    for (const step of tc.steps)
+      rows.push([tc.title, step.action, step.target ?? '', step.value ?? '']);
+  }
+  download('test-cases.csv', new Blob(['\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' }));
+  setStatus('Saved test-cases.csv. Edit it in Excel and import it again, or keep it with your project.', 'ok');
+}
+
+/** The test case editor of an opened project: write or import, preview the files, then add them. */
+function toggleProjectCases(project, card) {
+  if (card.casesArea) {
+    card.casesArea = null;
+    card.rerender();
+    return;
+  }
+  const list = [];
+  const result = el('div');
+  const addButton = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => addCases(false) }, 'Add to the project');
+  const previewButton = el('button', { type: 'button', class: 'ghost', disabled: true, onclick: () => addCases(true) }, 'Show the files first');
+  const update = () => {
+    const ready = cleanTestCases(list).length > 0;
+    addButton.disabled = !ready;
+    previewButton.disabled = !ready;
+    result.replaceChildren();
+  };
+  async function addCases(dryRun) {
+    if (!checkTestCases(list))
+      return;
+    setBusy(true);
+    try {
+      const response = await (await api('/api/project/testcases', { projectDir: project.dir, testCases: cleanTestCases(list), dryRun })).json();
+      showBanner('');
+      setChildren(result,
+          el('p', { class: 'small-text' }, dryRun ? 'These files will be added:' : 'Added these files:'),
+          el('ul', { class: 'tc-files' }, response.files.map(f => el('li', {},
+              el('code', {}, f.path), f.merged ? ' (existing file, new entries added)' : ' (new)'))),
+          response.notes.length ? el('ul', {}, response.notes.map(n => el('li', {}, n))) : null,
+          dryRun ? null : el('div', { class: 'git-actions' },
+              el('button', { type: 'button', class: 'ghost', onclick: () => {
+                setWorkspace(project.dir, project.config.projectName, response.files[response.files.length - 1]?.path);
+                selectTab('editor');
+              } }, 'Open in the editor'),
+              el('button', { type: 'button', class: 'ghost', onclick: () => runImported(project) }, 'Install and run tests')));
+      if (!dryRun) {
+        list.length = 0;
+        editor.render();
+        addButton.disabled = true;
+        previewButton.disabled = true;
+        setStatus(`Added ${response.files.length} file${response.files.length === 1 ? '' : 's'} to ${project.dir}.`, 'ok');
+        if (state.workspace?.dir === project.dir)
+          loadWorkspaceFiles();
+      }
+    } catch (error) {
+      showBanner(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const editor = testCaseEditor(list, update, { compact: true });
+  card.casesArea = el('div', { class: 'tc-area' },
+      el('h3', {}, 'Add test cases'),
+      el('p', { class: 'muted small-text' }, 'Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared lists such as locators.json, which get new entries.'),
+      editor,
+      el('div', { class: 'git-actions' }, addButton, previewButton),
+      result);
+  card.rerender();
+  card.casesArea.querySelector('.tc-toolbar button')?.focus();
+}
+
+// ---------- Editor ----------
+
+function setWorkspace(dir, label, openPath) {
+  if (state.workspace?.dir !== dir && state.workspace?.dirty && !confirm(`${state.workspace.path} has changes that are not saved. Leave them?`))
+    return;
+  state.workspace = { dir, label, files: [], path: null, original: '', dirty: false, truncated: false };
+  $('editor-empty').hidden = true;
+  $('editor').hidden = false;
+  $('editor-project').textContent = dir;
+  $('editor-project').title = dir;
+  loadWorkspaceFiles(openPath);
+}
+
+async function loadWorkspaceFiles(openPath) {
+  const ws = state.workspace;
+  try {
+    const result = await (await api('/api/project/files', { projectDir: ws.dir })).json();
+    ws.files = result.files;
+    ws.truncated = result.truncated;
+    ws.testCommand = result.testCommand;
+    $('editor-run').title = `Saves, then runs: ${result.testCommand}`;
+    renderEditorTree();
+    const first = openPath ?? ws.path ?? ws.files.find(f => /(^|\/)(tests?|spec|Tests|features|test-cases)\//.test(f.path) && /\.(ts|js|py|java|cs|rb|feature|csv)$/.test(f.path))?.path ?? ws.files[0]?.path;
+    if (first && first !== ws.path)
+      openEditorFile(first);
+  } catch (error) {
+    showBanner(error.message);
+  }
+}
+
+function renderEditorTree() {
+  const ws = state.workspace;
+  const filter = $('editor-filter').value.trim().toLowerCase();
+  const tree = $('editor-tree');
+  const scroll = tree.scrollTop;
+  const files = ws.files.filter(f => !filter || f.path.toLowerCase().includes(filter));
+  setChildren(tree,
+      filter
+        ? el('ul', {}, files.map(f => el('li', {}, el('button', { type: 'button', title: f.path, 'aria-current': String(f.path === ws.path), onclick: () => openEditorFile(f.path) }, f.path))))
+        : renderTreeNode(buildTree(files.map(f => f.path)), ws.path, openEditorFile),
+      ws.truncated ? el('p', { class: 'muted small-text' }, 'Only the first 2000 files are listed.') : null,
+      !files.length ? el('p', { class: 'muted small-text' }, 'No file matches.') : null);
+  tree.scrollTop = scroll;
+}
+
+async function openEditorFile(path) {
+  const ws = state.workspace;
+  if (ws.dirty && path !== ws.path && !confirm(`${ws.path} has changes that are not saved. Leave them?`))
+    return;
+  try {
+    const { content } = await (await api('/api/project/file', { projectDir: ws.dir, path })).json();
+    ws.path = path;
+    ws.original = content;
+    $('editor-text').value = content;
+    $('editor-text').disabled = false;
+    $('editor-path').textContent = path;
+    setDirty(false);
+    renderEditorTree();
+  } catch (error) {
+    showBanner(error.message);
+  }
+}
+
+function setDirty(dirty) {
+  const ws = state.workspace;
+  ws.dirty = dirty;
+  $('editor-dirty').hidden = !dirty;
+  $('editor-save').disabled = !dirty;
+  $('editor-revert').disabled = !dirty;
+  $('editor-path').textContent = ws.path ? `${ws.path}${dirty ? ' (not saved)' : ''}` : '';
+}
+
+async function saveEditorFile() {
+  const ws = state.workspace;
+  if (!ws?.path || !ws.dirty)
+    return true;
+  const content = $('editor-text').value;
+  try {
+    await api('/api/project/save', { projectDir: ws.dir, path: ws.path, content });
+    ws.original = content;
+    setDirty(false);
+    setStatus(`Saved ${ws.path}.`, 'ok');
+    return true;
+  } catch (error) {
+    showBanner(error.message);
+    return false;
+  }
+}
+
+async function newEditorFile() {
+  const ws = state.workspace;
+  const folder = ws.path?.includes('/') ? ws.path.slice(0, ws.path.lastIndexOf('/') + 1) : '';
+  const path = prompt('Path of the new file, inside the project:', folder)?.trim().replace(/\\/g, '/');
+  if (!path)
+    return;
+  try {
+    await api('/api/project/save', { projectDir: ws.dir, path, content: '', create: true });
+    if (ws.dirty && !(await saveEditorFile()))
+      return;
+    await loadWorkspaceFiles(path);
+    setStatus(`Created ${path}.`, 'ok');
+  } catch (error) {
+    showBanner(error.message);
+  }
+}
+
+async function runWorkspaceTests() {
+  const ws = state.workspace;
+  if (!ws || !(await saveEditorFile()))
+    return;
+  setBusy(true);
+  selectTab('output');
+  $('output').textContent = '';
+  const command = { line: ws.testCommand, label: 'Running the tests' };
+  progress.start(`Testing ${ws.label}`, [{ label: 'Running the tests', hint: ws.testCommand }]);
+  progress.reach(0);
+  try {
+    const { ok, hint } = await streamCommands('/api/project/test', { projectDir: ws.dir }, [command], 0);
+    progress.finish(ok, ok ? 'The tests passed' : 'Some tests failed, or the tests could not run. The output below says why.', hint);
+    setStatus(ok ? 'The tests passed.' : 'The tests did not pass. See the output.', ok ? 'ok' : 'error');
+  } catch (error) {
+    progress.finish(false, 'Could not run the tests');
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function setUpEditor() {
+  const text = $('editor-text');
+  text.addEventListener('input', () => setDirty(text.value !== state.workspace.original));
+  text.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      saveEditorFile();
+    } else if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey) {
+      // Tab indents, as in a code editor. Esc, then Tab, moves the focus on.
+      if (text.dataset.escaped) {
+        delete text.dataset.escaped;
+        return;
+      }
+      event.preventDefault();
+      document.execCommand('insertText', false, '  ');
+    } else if (event.key === 'Escape') {
+      text.dataset.escaped = '1';
+    }
+  });
+  $('editor-save').addEventListener('click', saveEditorFile);
+  $('editor-revert').addEventListener('click', () => {
+    text.value = state.workspace.original;
+    setDirty(false);
+  });
+  $('editor-run').addEventListener('click', runWorkspaceTests);
+  $('editor-new').addEventListener('click', newEditorFile);
+  $('editor-reload').addEventListener('click', () => loadWorkspaceFiles());
+  $('editor-filter').addEventListener('input', renderEditorTree);
+  window.addEventListener('beforeunload', event => {
+    if (state.workspace?.dirty)
+      event.preventDefault();
+  });
 }
 
 async function start() {
@@ -1052,8 +1623,15 @@ async function start() {
     event.target.textContent = 'Copied';
     setTimeout(() => event.target.textContent = 'Copy', 1200);
   });
-  for (const tab of ['files', 'commands', 'output'])
+  for (const tab of ['files', 'commands', 'output', 'editor'])
     $(`tab-${tab}`).addEventListener('click', () => selectTab(tab));
+  setUpEditor();
+  $('testcase-file').addEventListener('change', async event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (file && testCaseFileTarget)
+      testCaseFileTarget(await readTestCaseFile(file));
+  });
   // A version picked by hand is kept, even after the live versions arrive.
   $('packages').addEventListener('change', event => {
     if (event.target.tagName === 'SELECT')

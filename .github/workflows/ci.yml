@@ -107,13 +107,20 @@ jobs:
           ruby-version: '3.4'
       - run: npm ci
       - run: npm run build
+      # The config also has test cases, as the step editor writes them, so the
+      # generated tests run next to the samples (one is a note, so it is skipped).
       - name: Create the project and run its tests
         shell: bash
         run: |
           cli=packages/${{ matrix.project.tool }}-initializr/dist/cli.js
-          node $cli --example ${{ matrix.project.language }} > config.json
+          node $cli --example ${{ matrix.project.language }} \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');console.log(JSON.stringify(c))})" > config.json
           mkdir out
           node $cli --config config.json --out out --test
+      - name: Type-check
+        if: matrix.project.language == 'typescript'
+        shell: bash
+        run: cd out/* && npx tsc --noEmit
 
   patterns:
     needs: unit
@@ -139,7 +146,7 @@ jobs:
         run: |
           cli=packages/playwright-initializr/dist/cli.js
           node $cli --example ${{ matrix.language }} \
-            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern='${{ matrix.pattern }}';console.log(JSON.stringify(c))})" > config.json
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern='${{ matrix.pattern }}';c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');console.log(JSON.stringify(c))})" > config.json
           mkdir out
           node $cli --config config.json --out out --test
       - name: Type-check

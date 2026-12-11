@@ -82,9 +82,14 @@ export interface ProjectConfig {
   /** Ids of the extras that are turned on. */
   extras: string[];
   browsers: string[];
+  /** Test cases written in the step editor or imported from a file. Each one becomes a test. */
+  testCases?: TestCase[];
   /** Present when the config is a team standard. */
   standard?: Standard;
 }
+
+export type { TestCase, TestStep } from './testcases.ts';
+import type { TestCase } from './testcases.ts';
 
 export interface PlannedFile {
   path: string;

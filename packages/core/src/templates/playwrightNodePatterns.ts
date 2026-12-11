@@ -414,7 +414,7 @@ export function element(page: Page, name: string): Locator {
   throw new Error(\`"\${name}" in locators.json needs one of: label, role, testId, text, css.\`);
 }
 `;
-    files['keywords/actions.ts'] = `import { expect, type Page } from '@playwright/test';
+    files['keywords/actions.ts'] = `import { expect, test, type Page } from '@playwright/test';
 import { element } from './objectRepository';
 
 /** One row of a test case table. */
@@ -443,6 +443,28 @@ export const keywords: Record<string, Action> = {
   },
   verifyVisible: async (page, target) => {
     await expect(element(page, target)).toBeVisible();
+  },
+  select: async (page, target, value) => {
+    await element(page, target).selectOption(value);
+  },
+  check: async (page, target) => {
+    await element(page, target).check();
+  },
+  press: async (page, target, value) => {
+    if (target)
+      await element(page, target).press(value);
+    else
+      await page.keyboard.press(value);
+  },
+  verifyContains: async (page, target, value) => {
+    await expect(element(page, target)).toContainText(value);
+  },
+  verifyUrl: async (page, _target, value) => {
+    await expect(page).toHaveURL(new RegExp(value.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
+  },
+  // A step that still needs a keyword: the test is skipped until the row is replaced.
+  note: async () => {
+    test.fixme(true, 'This test case has notes that still need a keyword.');
   },
 };
 
@@ -519,7 +541,7 @@ function element(page, name) {
 
 module.exports = { element };
 `;
-    files['keywords/actions.js'] = `const { expect } = require('@playwright/test');
+    files['keywords/actions.js'] = `const { expect, test } = require('@playwright/test');
 const { element } = require('./objectRepository');
 
 /** The keywords that test cases can use. Add your own here. */
@@ -538,6 +560,28 @@ const keywords = {
   },
   verifyVisible: async (page, target) => {
     await expect(element(page, target)).toBeVisible();
+  },
+  select: async (page, target, value) => {
+    await element(page, target).selectOption(value);
+  },
+  check: async (page, target) => {
+    await element(page, target).check();
+  },
+  press: async (page, target, value) => {
+    if (target)
+      await element(page, target).press(value);
+    else
+      await page.keyboard.press(value);
+  },
+  verifyContains: async (page, target, value) => {
+    await expect(element(page, target)).toContainText(value);
+  },
+  verifyUrl: async (page, _target, value) => {
+    await expect(page).toHaveURL(new RegExp(value.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
+  },
+  // A step that still needs a keyword: the test is skipped until the row is replaced.
+  note: async () => {
+    test.fixme(true, 'This test case has notes that still need a keyword.');
   },
 };
 
@@ -601,7 +645,7 @@ Tests are tables, not code. Each CSV file in \`test-cases/\` is one test, and ea
 | verifyText | login.message | You are logged in. |
 
 - \`object-repository/locators.json\` gives each element a name, such as \`login.username\`, and says how to find it.
-- \`keywords/actions.${ext}\` has the keywords: open, type, click, verifyText and verifyVisible. Add your own there.
+- \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible and verifyUrl. Add your own there.
 - \`tests/keywords.spec.${ext}\` runs every table.
 
 To add a test, copy a CSV file in \`test-cases/\` and change the rows. You can edit it in Excel.

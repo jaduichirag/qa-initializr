@@ -1,0 +1,32 @@
+[
+  {
+    "title": "Log in with the right password",
+    "steps": [
+      { "action": "open", "value": "login.html" },
+      { "action": "fill", "target": "label:Username", "value": "demo" },
+      { "action": "fill", "target": "label:Password", "value": "demo123" },
+      { "action": "click", "target": "role:button:Log in" },
+      { "action": "expectText", "target": "role:status", "value": "You are logged in." },
+      { "action": "expectVisible", "target": "role:heading:Demo login" },
+      { "action": "expectUrl", "value": "login.html" }
+    ]
+  },
+  {
+    "title": "Wrong password is rejected",
+    "steps": [
+      { "action": "open", "value": "login.html" },
+      { "action": "fill", "target": "#username", "value": "demo" },
+      { "action": "fill", "target": "xpath://input[@name='password']", "value": "wrong \"password\" it's" },
+      { "action": "press", "target": "label:Password", "value": "Enter" },
+      { "action": "expectText", "value": "Wrong username or password." },
+      { "action": "expectVisible", "target": "text:Wrong username" }
+    ]
+  },
+  {
+    "title": "Remember me keeps the user logged in",
+    "steps": [
+      { "action": "open", "value": "login.html" },
+      { "action": "note", "value": "Tick Remember me, log in, reopen the browser and check the user is still logged in" }
+    ]
+  }
+]

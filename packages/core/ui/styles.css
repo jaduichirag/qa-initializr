@@ -347,3 +347,62 @@ button.link { border: none; background: none; padding: 0; margin-left: 6px; colo
 
 /* While importing, the buttons for a new project do not apply. */
 body.importing #zip-button, body.importing #create-button, body.importing #install-button, body.importing label:has(#run-tests) { display: none; }
+
+/* ---------- Test cases ---------- */
+.tc-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.tc-toolbar .spacer { flex: 1; }
+.tc-toolbar .small-text { white-space: nowrap; }
+.tc-list { display: flex; flex-direction: column; gap: 10px; }
+.tc { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.tc.invalid { border-color: var(--danger); }
+.tc-head { display: flex; gap: 8px; align-items: center; }
+.tc-head input { flex: 1; min-width: 0; font-weight: 600; }
+.tc-head .tc-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tc-steps { display: flex; flex-direction: column; gap: 6px; }
+.tc-step { display: grid; grid-template-columns: 18px minmax(96px, 128px) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 5px; align-items: center; }
+.tc-step .num { font-size: 12px; color: var(--muted); text-align: right; }
+.tc-step input, .tc-step select { width: 100%; min-width: 0; font-size: 13px; }
+.tc-step input.hidden-field { visibility: hidden; }
+.tc-step [aria-invalid=true] { border-color: var(--danger); }
+.tc-step .row-buttons { display: flex; gap: 2px; }
+.tc-step .row-buttons button { padding: 2px 6px; font-size: 12px; }
+.tc-step .problem { grid-column: 3 / -1; color: var(--danger); font-size: 12px; margin-top: -3px; }
+.tc-foot { display: flex; gap: 8px; flex-wrap: wrap; }
+.tc-empty { border: 1px dashed var(--border); border-radius: var(--radius); padding: 14px; color: var(--muted); font-size: 13px; }
+.tc-help { font-size: 12.5px; color: var(--muted); }
+.tc-help summary { cursor: pointer; color: var(--text); }
+.tc-help table { border-collapse: collapse; margin-top: 6px; }
+.tc-help td { padding: 3px 10px 3px 0; vertical-align: top; }
+.tc-help code { color: var(--text); }
+.tc-files { margin: 0; padding-left: 18px; font-size: 13px; }
+.tc-files code { overflow-wrap: anywhere; }
+.found .tc-area { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+@media (max-width: 700px) {
+  .tc-step { grid-template-columns: 22px minmax(0, 1fr) auto; }
+  .tc-step select { grid-column: 2; }
+  .tc-step input { grid-column: 2 / -1; }
+  .tc-step .row-buttons { grid-column: 3; grid-row: 1; }
+  .tc-step input.hidden-field { display: none; }
+  .tc-step .problem { grid-column: 2 / -1; }
+}
+
+/* ---------- Editor ---------- */
+.editor-pane { padding: 0; }
+.editor-empty { padding: 18px; max-width: 520px; }
+.editor { display: grid; grid-template-columns: 230px minmax(0, 1fr); height: 100%; }
+.editor[hidden] { display: none; }
+.editor-side { display: flex; flex-direction: column; border-right: 1px solid var(--border); min-height: 0; }
+.editor-side .tree { border-right: none; flex: 1; min-height: 0; }
+.editor-side input { margin: 8px 8px 0; font-size: 13px; }
+.editor-project { padding: 8px 10px 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.editor-side-actions { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--border); }
+.editor-buttons { display: flex; gap: 6px; }
+.code-area { flex: 1; min-height: 0; resize: none; border: none; margin: 0; padding: 12px 14px; background: var(--code-bg); color: var(--text); font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; line-height: 1.5; tab-size: 2; white-space: pre; overflow: auto; }
+.code-area:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.code-area:disabled { opacity: 1; }
+#editor-dirty { color: var(--danger); background: none; padding: 0; }
+@media (max-width: 900px) {
+  .editor { grid-template-columns: 1fr; grid-template-rows: auto minmax(360px, 1fr); }
+  .editor-side { border-right: none; border-bottom: 1px solid var(--border); max-height: 220px; }
+}
+.small-text { font-size: 12.5px; margin: 0; }

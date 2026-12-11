@@ -142,6 +142,63 @@
         ]
       }
     },
+    "testCases": {
+      "type": "array",
+      "maxItems": 100,
+      "description": "Test cases, each one a title and steps. Each test case becomes a test in the project's language and design pattern.",
+      "items": {
+        "type": "object",
+        "required": [
+          "title",
+          "steps"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "type": "object",
+              "required": [
+                "action"
+              ],
+              "properties": {
+                "action": {
+                  "enum": [
+                    "open",
+                    "click",
+                    "fill",
+                    "select",
+                    "check",
+                    "press",
+                    "expectText",
+                    "expectVisible",
+                    "expectUrl",
+                    "note"
+                  ]
+                },
+                "target": {
+                  "type": "string",
+                  "maxLength": 2000,
+                  "description": "The element: label:Username, role:button:Log in, text:Welcome, placeholder:Search, testid:submit, xpath://h1, or a CSS selector."
+                },
+                "value": {
+                  "type": "string",
+                  "maxLength": 2000
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "standard": {
       "type": "object",
       "description": "Rules for a team. People who import this config cannot change what is locked.",

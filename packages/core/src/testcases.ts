@@ -2,7 +2,7 @@ import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
 
 // ---------- The model ----------
 
-export type StepAction = 'open' | 'click' | 'fill' | 'select' | 'check' | 'press' | 'expectText' | 'expectVisible' | 'expectUrl' | 'note';
+export type StepAction = 'open' | 'click' | 'fill' | 'select' | 'check' | 'press' | 'expectText' | 'expectVisible' | 'expectUrl' | 'waitGone' | 'waitLoad' | 'note';
 
 /** One step of a test case. `target` says which element, `value` what to type, pick or expect. */
 export interface TestStep {
@@ -33,6 +33,8 @@ export const stepActions: Record<StepAction, ActionInfo> = {
   expectText: { label: 'Expect text', target: 'optional', value: 'Text' },
   expectVisible: { label: 'Expect visible', target: 'required', value: null },
   expectUrl: { label: 'Expect URL contains', target: 'none', value: 'Part of the URL' },
+  waitGone: { label: 'Wait until gone', target: 'required', value: null },
+  waitLoad: { label: 'Wait for page load', target: 'none', value: null },
   note: { label: 'Note (needs code)', target: 'none', value: 'What the step does' },
 };
 
@@ -201,6 +203,8 @@ export function describeStep(step: TestStep): string {
     case 'expectText': return target ? `Expect ${target} to contain "${step.value}"` : `Expect the page to contain "${step.value}"`;
     case 'expectVisible': return `Expect ${target} to be visible`;
     case 'expectUrl': return `Expect the URL to contain "${step.value}"`;
+    case 'waitGone': return `Wait until ${target} is gone`;
+    case 'waitLoad': return 'Wait for the page to load';
     case 'note': return `TODO: ${step.value}`;
   }
 }
@@ -268,6 +272,9 @@ function pwJsStep(step: TestStep, page = 'page'): string {
     case 'expectText': return `await expect(${L()}).toContainText(${v});`;
     case 'expectVisible': return `await expect(${L()}).toBeVisible();`;
     case 'expectUrl': return `await expect(${page}).toHaveURL(new RegExp(${js(escapeRegExp(step.value ?? ''))}));`;
+    // Waits up to the test's time limit, as a loading spinner can take longer than an expect.
+    case 'waitGone': return `await ${L()}.waitFor({ state: 'hidden' });`;
+    case 'waitLoad': return `await ${page}.waitForLoadState('load');`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
   }
 }
@@ -285,6 +292,8 @@ function pwPyStep(step: TestStep): string {
     case 'expectText': return `expect(${L()}).to_contain_text(${v})`;
     case 'expectVisible': return `expect(${L()}).to_be_visible()`;
     case 'expectUrl': return `expect(page).to_have_url(re.compile(re.escape(${v})))`;
+    case 'waitGone': return `${L()}.wait_for(state="hidden")`;
+    case 'waitLoad': return 'page.wait_for_load_state("load")';
     case 'note': return `# TODO: ${comment(step.value ?? '')}`;
   }
 }
@@ -303,6 +312,8 @@ function pwJavaStep(step: TestStep): string {
     case 'expectVisible': return `assertThat(${L()}).isVisible();`;
     // Playwright sends the pattern text to JavaScript, which does not know Pattern.quote's \\Q...\\E.
     case 'expectUrl': return `assertThat(page).hasURL(Pattern.compile(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'waitGone': return `${L()}.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.HIDDEN));`;
+    case 'waitLoad': return 'page.waitForLoadState(LoadState.LOAD);';
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
   }
 }
@@ -320,6 +331,8 @@ function pwCsStep(step: TestStep): string {
     case 'expectText': return `await Expect(${L()}).ToContainTextAsync(${v});`;
     case 'expectVisible': return `await Expect(${L()}).ToBeVisibleAsync();`;
     case 'expectUrl': return `await Expect(_page).ToHaveURLAsync(new Regex(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'waitGone': return `await ${L()}.WaitForAsync(new() { State = WaitForSelectorState.Hidden });`;
+    case 'waitLoad': return 'await _page.WaitForLoadStateAsync(LoadState.Load);';
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
   }
 }
@@ -418,11 +431,110 @@ function seStep(lang: SeLang, step: TestStep): string {
     case 'expectText': return check(name('hasText', 'has_text', 'HasText', 'hasText', 'text_present?'), by(), v);
     case 'expectVisible': return check(name('isVisible', 'is_visible', 'IsVisible', 'isVisible', 'visible?'), by());
     case 'expectUrl': return check(name('urlContains', 'url_contains', 'UrlContains', 'urlContains', 'url_contains?'), v);
+    case 'waitGone': return call(name('waitUntilGone', 'wait_until_gone', 'WaitUntilGone', 'waitUntilGone', 'wait_until_gone'), by()) + end;
+    case 'waitLoad': return call(name('waitForPageLoad', 'wait_for_page_load', 'WaitForPageLoad', 'waitForPageLoad', 'wait_for_page_load')) + end;
     case 'note': return `${lang === 'py' || lang === 'rb' ? '#' : '//'} TODO: ${comment(step.value ?? '')}`;
   }
 }
 
 // ---------- Helper files ----------
+
+/** The wait methods of StepsPage, also added to a StepsPage made by an older version. */
+const helperWaits = {
+  seleniumJava: `
+  /** Waits until the element is hidden or removed, such as a loading spinner. */
+  public void waitUntilGone(By locator) {
+    wait.until(ExpectedConditions.invisibilityOfElementLocated(locator));
+  }
+
+  /** Waits until the browser has loaded the page. */
+  public void waitForPageLoad() {
+    wait.until(d -> "complete".equals(((org.openqa.selenium.JavascriptExecutor) d).executeScript("return document.readyState")));
+  }
+`,
+  seleniumPython: `
+    def wait_until_gone(self, locator: Locator) -> None:
+        """Waits until the element is hidden or removed, such as a loading spinner."""
+        self.wait.until(EC.invisibility_of_element_located(locator))
+
+    def wait_for_page_load(self) -> None:
+        """Waits until the browser has loaded the page."""
+        self.wait.until(lambda d: d.execute_script("return document.readyState") == "complete")
+`,
+  seleniumCsharp: `
+    /// <summary>Waits until the element is hidden or removed, such as a loading spinner.</summary>
+    public void WaitUntilGone(By locator) => Wait.Until(d =>
+    {
+        try
+        {
+            return d.FindElements(locator).All(e => !e.Displayed);
+        }
+        catch (StaleElementReferenceException)
+        {
+            return true;
+        }
+    });
+
+    /// <summary>Waits until the browser has loaded the page.</summary>
+    public void WaitForPageLoad() =>
+        Wait.Until(d => ((IJavaScriptExecutor)d).ExecuteScript("return document.readyState")?.ToString() == "complete");
+`,
+  seleniumTs: `
+  /** Waits until the element is hidden or removed, such as a loading spinner. */
+  async waitUntilGone(locator: Locator) {
+    await this.driver.wait(async () => {
+      try {
+        for (const element of await this.driver.findElements(locator)) {
+          if (await element.isDisplayed())
+            return false;
+        }
+        return true;
+      } catch {
+        // The element was removed while it was checked.
+        return true;
+      }
+    }, this.timeout);
+  }
+
+  /** Waits until the browser has loaded the page. */
+  async waitForPageLoad() {
+    await this.driver.wait(async () => (await this.driver.executeScript('return document.readyState')) === 'complete', this.timeout);
+  }
+`,
+  seleniumRuby: `
+  # Waits until the element is hidden or removed, such as a loading spinner.
+  def wait_until_gone(locator)
+    @wait.until { @driver.find_elements(*locator).none?(&:displayed?) }
+  end
+
+  # Waits until the browser has loaded the page.
+  def wait_for_page_load
+    @wait.until { @driver.execute_script('return document.readyState') == 'complete' }
+  end
+`,
+  seleniumJs: `
+  /** Waits until the element is hidden or removed, such as a loading spinner. */
+  async waitUntilGone(locator) {
+    await this.driver.wait(async () => {
+      try {
+        for (const element of await this.driver.findElements(locator)) {
+          if (await element.isDisplayed())
+            return false;
+        }
+        return true;
+      } catch {
+        // The element was removed while it was checked.
+        return true;
+      }
+    }, this.timeout);
+  }
+
+  /** Waits until the browser has loaded the page. */
+  async waitForPageLoad() {
+    await this.driver.wait(async () => (await this.driver.executeScript('return document.readyState')) === 'complete', this.timeout);
+  }
+`,
+};
 
 const helpers = {
   seleniumJava: `package com.example.pages;
@@ -477,7 +589,7 @@ public class StepsPage extends BasePage {
   public boolean urlContains(String part) {
     return wait.until(ExpectedConditions.urlContains(part));
   }
-}
+${helperWaits.seleniumJava}}
 `,
   seleniumPython: `from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -508,7 +620,7 @@ class StepsPage(BasePage):
 
     def url_contains(self, part: str) -> bool:
         return self.wait.until(EC.url_contains(part))
-`,
+${helperWaits.seleniumPython}`,
   seleniumCsharp: `using OpenQA.Selenium;
 using OpenQA.Selenium.Support.UI;
 
@@ -553,7 +665,7 @@ public class StepsPage(IWebDriver driver) : BasePage(driver)
     public bool IsVisible(By locator) => Find(locator).Displayed;
 
     public bool UrlContains(string part) => Wait.Until(d => d.Url.Contains(part));
-}
+${helperWaits.seleniumCsharp}}
 `,
   seleniumTs: `import { Key, until, type Locator, type WebDriver } from 'selenium-webdriver';
 import { Select } from 'selenium-webdriver/lib/select';
@@ -603,7 +715,7 @@ export class StepsPage extends BasePage {
   async urlContains(part: string): Promise<boolean> {
     return this.driver.wait(until.urlContains(part), this.timeout);
   }
-}
+${helperWaits.seleniumTs}}
 `,
   seleniumJs: `const { Key, until } = require('selenium-webdriver');
 const { Select } = require('selenium-webdriver/lib/select');
@@ -649,7 +761,7 @@ class StepsPage extends BasePage {
   async urlContains(part) {
     return this.driver.wait(until.urlContains(part), this.timeout);
   }
-}
+${helperWaits.seleniumJs}}
 
 module.exports = { StepsPage };
 `,
@@ -677,7 +789,7 @@ class StepsPage < BasePage
   def url_contains?(part)
     @wait.until { @driver.current_url.include?(part) }
   end
-end
+${helperWaits.seleniumRuby}end
 `,
 };
 
@@ -747,10 +859,38 @@ Then('I see {string}', async ({ page }, target${type('string')}) => {
   await expect(locate(page, target)).toBeVisible();
 });
 
+${bddWaitSteps(ts).trimStart()}
 Then('the URL contains {string}', async ({ page }, part${type('string')}) => {
   await expect(page).toHaveURL(new RegExp(part.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
 });
 `;
+}
+
+/** The wait steps of the BDD step file, also added to a step file made by an older version. */
+function bddWaitSteps(ts: boolean): string {
+  const type = (t: string) => ts ? `: ${t}` : '';
+  return `
+When('I wait until {string} is gone', async ({ page }, target${type('string')}) => {
+  await locate(page, target).waitFor({ state: 'hidden' });
+});
+
+When('I wait for the page to load', async ({ page }) => {
+  await page.waitForLoadState('load');
+});
+`;
+}
+
+/**
+ * Adds methods to a helper file: before the closing brace of its class (a line with only "}"),
+ * before its last "end" (Ruby), or at the end of the file. Null when there is no such place.
+ */
+function addToHelper(text: string, snippet: string, at: 'class-end' | 'ruby-end' | 'file-end'): string | null {
+  if (at === 'file-end')
+    return `${text.replace(/\s*$/, '\n')}${snippet}`;
+  const close = [...text.matchAll(at === 'ruby-end' ? /^end[ \t]*$/gm : /^\}[ \t]*$/gm)].pop();
+  if (!close)
+    return null;
+  return `${text.slice(0, close.index).replace(/\s*$/, '\n')}${snippet}${text.slice(close.index)}`;
 }
 
 function gherkinStep(step: TestStep, first: boolean): string {
@@ -766,6 +906,8 @@ function gherkinStep(step: TestStep, first: boolean): string {
     case 'expectText': return step.target ? `Then I see ${v} in ${t}` : `Then I see the text ${v}`;
     case 'expectVisible': return `Then I see ${t}`;
     case 'expectUrl': return `Then the URL contains ${v}`;
+    case 'waitGone': return `And I wait until ${t} is gone`;
+    case 'waitLoad': return 'And I wait for the page to load';
     case 'note': return `# TODO: ${comment(step.value ?? '')}`;
   }
 }
@@ -775,10 +917,11 @@ function gherkinStep(step: TestStep, first: boolean): string {
 const keywordOf: Partial<Record<StepAction, string>> = {
   open: 'open', click: 'click', fill: 'type', select: 'select', check: 'check', press: 'press',
   expectText: 'verifyContains', expectVisible: 'verifyVisible', expectUrl: 'verifyUrl',
+  waitGone: 'waitUntilGone', waitLoad: 'waitForPageLoad',
 };
 
 /** The keywords that generated rows can use, as the keyword-driven template defines them. */
-export const generatedKeywords = ['open', 'type', 'click', 'select', 'check', 'press', 'verifyText', 'verifyContains', 'verifyVisible', 'verifyUrl'];
+export const generatedKeywords = ['open', 'type', 'click', 'select', 'check', 'press', 'verifyText', 'verifyContains', 'verifyVisible', 'verifyUrl', 'waitUntilGone', 'waitForPageLoad'];
 
 function elementDef(text: string): Record<string, string> {
   const t = parseTarget(text);
@@ -828,11 +971,28 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
   };
   const add = (path: string, content: string) => files.push({ path, content });
   /** A shared helper file: added once, never changed when the project already has it. */
-  const helper = (path: string, content: string) => {
-    if (existing(path) === null && !taken.has(path.toLowerCase())) {
+  const usesWaits = testCases.some(c => c.steps.some(s => s.action === 'waitGone' || s.action === 'waitLoad'));
+  /**
+   * A shared helper file: added once. When the project has it from an older version without the
+   * wait steps, and the new test cases use them, the waits are added to it.
+   */
+  const helper = (path: string, content: string, waits?: { has: RegExp, snippet: string, at: 'class-end' | 'ruby-end' | 'file-end' }) => {
+    if (taken.has(path.toLowerCase()))
+      return;
+    const current = existing(path);
+    if (current === null) {
       taken.add(path.toLowerCase());
       add(path, content);
+      return;
     }
+    if (!waits || !usesWaits || waits.has.test(current))
+      return;
+    const merged = addToHelper(current, waits.snippet, waits.at);
+    taken.add(path.toLowerCase());
+    if (merged === null)
+      notes.push(`${path} is from an older version and has no wait steps. Add them by hand:\n${waits.snippet.trim()}`);
+    else
+      add(path, merged);
   };
   const skipped = testCases.filter(hasNotes).length;
   if (skipped)
@@ -897,7 +1057,7 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
     }
 
     if (config.pattern === 'bdd') {
-      helper(`steps/common.steps.${ext}`, bddSteps(ts));
+      helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I wait until \{string\} is gone/, snippet: bddWaitSteps(ts), at: 'file-end' });
       for (const testCase of testCases) {
         const lines = [`Feature: ${comment(testCase.title)}`, '', ...(hasNotes(testCase) ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
         let first = true;
@@ -1004,6 +1164,8 @@ ${body}
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
       const usesRole = testCase.steps.some(s => s.target && parseTarget(s.target).by === 'role');
       const usesUrl = testCase.steps.some(s => s.action === 'expectUrl');
+      const usesGone = testCase.steps.some(s => s.action === 'waitGone');
+      const usesLoad = testCase.steps.some(s => s.action === 'waitLoad');
       const imports = [
         'import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;',
         '',
@@ -1013,7 +1175,10 @@ ${body}
         'import com.microsoft.playwright.BrowserContext;',
         'import com.microsoft.playwright.Page;',
         'import com.microsoft.playwright.Playwright;',
+        ...(usesGone ? ['import com.microsoft.playwright.Locator;'] : []),
         ...(usesRole ? ['import com.microsoft.playwright.options.AriaRole;'] : []),
+        ...(usesLoad ? ['import com.microsoft.playwright.options.LoadState;'] : []),
+        ...(usesGone ? ['import com.microsoft.playwright.options.WaitForSelectorState;'] : []),
         ...(usesUrl ? ['import java.util.regex.Pattern;'] : []),
         'import org.junit.jupiter.api.AfterAll;',
         'import org.junit.jupiter.api.AfterEach;',
@@ -1112,7 +1277,7 @@ ${testCase.steps.map(step => described(step, pwCsStep(step), '        ', '//')).
 
   // ---------- Selenium ----------
   if (config.language === 'java') {
-    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava);
+    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bwaitUntilGone\s*\(/, snippet: helperWaits.seleniumJava, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => `src/test/java/com/example/tests/${pascalOf(testCase.title)}${n}Test.java`);
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
@@ -1151,7 +1316,7 @@ ${testCase.steps.map(step => described(step, seStep('java', step), '    ', '//')
   }
 
   if (config.language === 'python') {
-    helper('pages/steps_page.py', helpers.seleniumPython);
+    helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef wait_until_gone\b/, snippet: helperWaits.seleniumPython, at: 'file-end' });
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${hasNotes(testCase) ? 'import pytest\n' : ''}${usesTarget(testCase) ? 'from selenium.webdriver.common.by import By\n' : ''}from selenium.webdriver.remote.webdriver import WebDriver
@@ -1168,7 +1333,7 @@ ${testCase.steps.map(step => described(step, seStep('py', step), '    ', '#')).j
   }
 
   if (config.language === 'csharp') {
-    helper('Pages/StepsPage.cs', helpers.seleniumCsharp);
+    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bWaitUntilGone\s*\(/, snippet: helperWaits.seleniumCsharp, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
       const className = path.slice('Tests/'.length, -'.cs'.length);
@@ -1207,7 +1372,7 @@ ${testCase.steps.map(step => described(step, seStep('cs', step), '        ', '//
   }
 
   if (node) {
-    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs);
+    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bwaitUntilGone\s*\(/, snippet: ts ? helperWaits.seleniumTs : helperWaits.seleniumJs, at: 'class-end' });
     for (const testCase of testCases) {
       const imports = ts
         ? `import assert from 'node:assert/strict';\nimport { ${usesTarget(testCase) ? 'By, ' : ''}type WebDriver } from 'selenium-webdriver';\nimport { StepsPage } from '../pages/StepsPage';\nimport { createDriver } from '../support/driverFactory';\nimport { BROWSERS } from '../support/settings';`
@@ -1235,7 +1400,7 @@ ${testCase.steps.map(step => described(step, seStep('js', step), '      ', '//')
   }
 
   // Ruby
-  helper('pages/steps_page.rb', helpers.seleniumRuby);
+  helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef wait_until_gone\b/, snippet: helperWaits.seleniumRuby, at: 'ruby-end' });
   for (const testCase of testCases) {
     add(free(n => `spec/${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`), `require_relative '../pages/steps_page'
 
@@ -1422,6 +1587,7 @@ function keywordStep(keyword: string, target: string, value: string): TestStep |
     open: 'open', goto: 'open', navigate: 'open', click: 'click', fill: 'fill', type: 'fill', select: 'select', check: 'check', tick: 'check',
     press: 'press', expecttext: 'expectText', verifytext: 'expectText', verifycontains: 'expectText', expectvisible: 'expectVisible',
     verifyvisible: 'expectVisible', expecturl: 'expectUrl', verifyurl: 'expectUrl', note: 'note',
+    waituntilgone: 'waitGone', waitgone: 'waitGone', waithidden: 'waitGone', waitforpageload: 'waitLoad', waitload: 'waitLoad', waitforload: 'waitLoad',
   };
   const action = map[keyword.toLowerCase().replace(/[\s_-]/g, '')];
   if (!action)
@@ -1443,7 +1609,8 @@ const q = (body: string) => `${quoted}(${body})${quoted}`;
  */
 export function parseStepText(text: string, expected = false): TestStep {
   const line = text.replace(/^\s*(?:step\s*)?\d+\s*[.):-]\s*/i, '').replace(/^\s*[-*•]\s*/, '').trim().replace(/\.$/, '');
-  const clean = (s: string) => s.trim().replace(/^the\s+/i, '').replace(/^["“”'‘’]|["“”'‘’]$/g, '').trim();
+  // Quotes are taken off only when they go around the whole name: "Loading" spinner keeps them.
+  const clean = (s: string) => s.trim().replace(/^the\s+/i, '').replace(/^["“”'‘’]([^"“”'‘’]*)["“”'‘’]$/, '$1').trim();
   let m: RegExpExecArray | null;
   if ((m = new RegExp(`^(?:open|go to|navigate to|visit|launch|browse to)\\s+(?:the\\s+)?${q('[^\\s]+')}$`, 'i').exec(line)) && /^(https?:\/\/|\/|\.{0,2}\/?[\w-]+\.\w+)/.test(m[1]))
     return { action: 'open', value: clean(m[1]) };
@@ -1453,6 +1620,10 @@ export function parseStepText(text: string, expected = false): TestStep {
     return { action: 'select', target: `label:${clean(m[2])}`, value: clean(m[1]) };
   if ((m = new RegExp(`^(?:check|tick|select)\\s+(?:the\\s+)?${q('.+?')}\\s+(?:checkbox|check box|option)$`, 'i').exec(line)))
     return { action: 'check', target: `label:${clean(m[1])}` };
+  if (/^wait\s+(?:for\s+(?:the\s+)?page\s+to\s+(?:fully\s+)?load|until\s+(?:the\s+)?page\s+(?:is\s+)?(?:fully\s+)?load(?:s|ed))$/i.test(line))
+    return { action: 'waitLoad' };
+  if ((m = new RegExp(`^wait\\s+(?:until|for|till)\\s+(?:the\\s+)?(.+?)\\s+(?:to\\s+)?(?:disappears?|is\\s+gone|goes\\s+away|is\\s+hidden|be\\s+hidden|vanish(?:es)?|is\\s+closed|closes?)$`, 'i').exec(line)))
+    return { action: 'waitGone', target: `text:${clean(m[1])}` };
   if ((m = /^(?:press|hit)\s+(?:the\s+)?(enter|tab|escape|esc|space|backspace|delete)(?:\s+key)?$/i.exec(line)))
     return { action: 'press', value: { esc: 'Escape', space: 'Space' }[m[1].toLowerCase()] ?? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() };
   if ((m = new RegExp(`^(?:click|tap|press|select)\\s+(?:on\\s+)?(?:the\\s+)?${q('.+?')}(?:\\s+(button|link|tab|menu item|checkbox))?$`, 'i').exec(line)) && !expected) {

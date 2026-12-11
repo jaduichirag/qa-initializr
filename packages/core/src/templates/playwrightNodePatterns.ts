@@ -462,6 +462,13 @@ export const keywords: Record<string, Action> = {
   verifyUrl: async (page, _target, value) => {
     await expect(page).toHaveURL(new RegExp(value.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
   },
+  // Waits up to the test's time limit, as a loading spinner can take longer than an expect.
+  waitUntilGone: async (page, target) => {
+    await element(page, target).waitFor({ state: 'hidden' });
+  },
+  waitForPageLoad: async (page) => {
+    await page.waitForLoadState('load');
+  },
   // A step that still needs a keyword: the test is skipped until the row is replaced.
   note: async () => {
     test.fixme(true, 'This test case has notes that still need a keyword.');
@@ -579,6 +586,13 @@ const keywords = {
   verifyUrl: async (page, _target, value) => {
     await expect(page).toHaveURL(new RegExp(value.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
   },
+  // Waits up to the test's time limit, as a loading spinner can take longer than an expect.
+  waitUntilGone: async (page, target) => {
+    await element(page, target).waitFor({ state: 'hidden' });
+  },
+  waitForPageLoad: async (page) => {
+    await page.waitForLoadState('load');
+  },
   // A step that still needs a keyword: the test is skipped until the row is replaced.
   note: async () => {
     test.fixme(true, 'This test case has notes that still need a keyword.');
@@ -645,7 +659,7 @@ Tests are tables, not code. Each CSV file in \`test-cases/\` is one test, and ea
 | verifyText | login.message | You are logged in. |
 
 - \`object-repository/locators.json\` gives each element a name, such as \`login.username\`, and says how to find it.
-- \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible and verifyUrl. Add your own there.
+- \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible, verifyUrl, waitUntilGone and waitForPageLoad. Add your own there.
 - \`tests/keywords.spec.${ext}\` runs every table.
 
 To add a test, copy a CSV file in \`test-cases/\` and change the rows. You can edit it in Excel.

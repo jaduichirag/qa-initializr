@@ -3,9 +3,11 @@
     "title": "Log in with the right password",
     "steps": [
       { "action": "open", "value": "login.html" },
+      { "action": "waitLoad" },
       { "action": "fill", "target": "label:Username", "value": "demo" },
       { "action": "fill", "target": "label:Password", "value": "demo123" },
       { "action": "click", "target": "role:button:Log in" },
+      { "action": "waitGone", "target": "css:.loading-spinner" },
       { "action": "expectText", "target": "role:status", "value": "You are logged in." },
       { "action": "expectVisible", "target": "role:heading:Demo login" },
       { "action": "expectUrl", "value": "login.html" }

@@ -131,7 +131,8 @@ describe('test cases', () => {
     assert.deepEqual(repo['wrong-password-is-rejected.inputNamePassword'], { css: "xpath=//input[@name='password']" });
     const rows = file(plan, 'test-cases/log-in-with-the-right-password.csv')!.split('\n');
     assert.equal(rows[0], 'keyword,target,value,description');
-    assert.equal(rows[2], 'type,log-in-with-the-right-password.username,demo,"Fill the ""Username"" field with ""demo"""');
+    assert.equal(rows[2], 'waitForPageLoad,,,Wait for the page to load');
+    assert.equal(rows[3], 'type,log-in-with-the-right-password.username,demo,"Fill the ""Username"" field with ""demo"""');
     assert.match(file(plan, 'test-cases/remember-me-keeps-the-user-logged-in.csv')!, /^note,,,"TODO: Tick/m);
     const actions = file(plan, 'keywords/actions.ts')!;
     for (const keyword of ['select', 'check', 'press', 'verifyContains', 'verifyUrl', 'note'])
@@ -145,7 +146,7 @@ describe('test cases', () => {
   it('tells an older keyword-driven project which keywords it lacks', () => {
     const { notes } = testCaseFiles(defaultConfigFor('playwright-typescript', 'keyword-driven'), combo('playwright-typescript'), demo,
       p => p === 'keywords/actions.ts' ? 'open: async, type: async, click: async' : null);
-    assert.match(notes.join('\n'), /does not have these keywords yet: verifyContains, verifyVisible, verifyUrl, press/);
+    assert.match(notes.join('\n'), /does not have these keywords yet: waitForPageLoad, waitUntilGone, verifyContains, verifyVisible, verifyUrl, press/);
   });
 
   it('writes Gherkin features with shared steps', () => {
@@ -154,9 +155,11 @@ describe('test cases', () => {
 
   Scenario: Log in with the right password
     Given I open "login.html"
+    And I wait for the page to load
     When I fill "label:Username" with "demo"
     And I fill "label:Password" with "demo123"
     And I click "role:button:Log in"
+    And I wait until "css:.loading-spinner" is gone
     Then I see "You are logged in." in "role:status"
     And I see "role:heading:Demo login"
     And the URL contains "login.html"
@@ -186,6 +189,58 @@ describe('test cases', () => {
     const ts = file(planWith('selenium-typescript', 'pom'), 'tests/remember-me-keeps-the-user-logged-in.spec.ts')!;
     assert.match(ts, /it\.skip\(/);
     assert.ok(!ts.includes('By'), 'no unused import');
+  });
+
+  it('writes the wait steps in every language', () => {
+    const source = (id: string, pattern = 'pom') => planWith(id, pattern).files.map(f => f.content).join('\n');
+    const expected: Record<string, RegExp[]> = {
+      'playwright-typescript': [/await page\.locator\('\.loading-spinner'\)\.waitFor\(\{ state: 'hidden' \}\);/, /await page\.waitForLoadState\('load'\);/],
+      'playwright-python': [/page\.locator\("\.loading-spinner"\)\.wait_for\(state="hidden"\)/, /page\.wait_for_load_state\("load"\)/],
+      'playwright-java': [/\.waitFor\(new Locator\.WaitForOptions\(\)\.setState\(WaitForSelectorState\.HIDDEN\)\);/, /page\.waitForLoadState\(LoadState\.LOAD\);/,
+        /import com\.microsoft\.playwright\.Locator;/, /import com\.microsoft\.playwright\.options\.LoadState;/, /import com\.microsoft\.playwright\.options\.WaitForSelectorState;/],
+      'playwright-csharp': [/\.WaitForAsync\(new\(\) \{ State = WaitForSelectorState\.Hidden \}\);/, /await _page\.WaitForLoadStateAsync\(LoadState\.Load\);/],
+      'selenium-java': [/steps\.waitUntilGone\(By\.cssSelector\("\.loading-spinner"\)\);/, /steps\.waitForPageLoad\(\);/, /invisibilityOfElementLocated/],
+      'selenium-python': [/steps\.wait_until_gone\(\(By\.CSS_SELECTOR, "\.loading-spinner"\)\)/, /steps\.wait_for_page_load\(\)/, /def wait_until_gone/],
+      'selenium-csharp': [/steps\.WaitUntilGone\(By\.CssSelector\("\.loading-spinner"\)\);/, /steps\.WaitForPageLoad\(\);/, /public void WaitUntilGone/],
+      'selenium-javascript': [/await steps\.waitUntilGone\(By\.css\('\.loading-spinner'\)\);/, /await steps\.waitForPageLoad\(\);/, /async waitUntilGone\(locator\)/],
+      'selenium-typescript': [/async waitUntilGone\(locator: Locator\)/],
+      'selenium-ruby': [/steps\.wait_until_gone\(\[:css, '\.loading-spinner'\]\)/, /steps\.wait_for_page_load/, /def wait_until_gone/],
+    };
+    for (const [id, patterns] of Object.entries(expected)) {
+      const code = source(id);
+      for (const pattern of patterns)
+        assert.match(code, pattern, `${id}: ${pattern}`);
+    }
+    const keywords = planWith('playwright-typescript', 'keyword-driven');
+    assert.match(file(keywords, 'test-cases/log-in-with-the-right-password.csv')!, /^waitForPageLoad,,,/m);
+    assert.match(file(keywords, 'test-cases/log-in-with-the-right-password.csv')!, /^waitUntilGone,log-in-with-the-right-password\.loadingSpinner,,/m);
+    assert.match(file(keywords, 'keywords/actions.ts')!, /waitUntilGone: async/);
+    assert.match(file(planWith('playwright-javascript', 'bdd'), 'steps/common.steps.js')!, /When\('I wait until \{string\} is gone'/);
+  });
+
+  it('adds the wait steps to helpers from an older version', () => {
+    const cases: TestCase[] = [{ title: 'Spinner', steps: [{ action: 'open', value: 'x.html' }, { action: 'waitGone', target: '#spinner' }] }];
+    const older: Record<string, [string, string, RegExp]> = {
+      'selenium-java': ['src/test/java/com/example/pages/StepsPage.java', 'package x;\n\npublic class StepsPage extends BasePage {\n  public void a() {\n  }\n}\n', /public void a\(\) \{\n  \}\n\n  \/\*\* Waits until[\s\S]*waitForPageLoad[\s\S]*\n  \}\n\}\n$/],
+      'selenium-python': ['pages/steps_page.py', 'class StepsPage(BasePage):\n    def a(self):\n        pass\n', /pass\n\n    def wait_until_gone[\s\S]*== "complete"\)\n$/],
+      'selenium-ruby': ['pages/steps_page.rb', "class StepsPage < BasePage\n  def a\n  end\nend\n", /  def a\n  end\n\n  # Waits until[\s\S]*'complete' \}\n  end\nend\n$/],
+      'selenium-javascript': ['pages/StepsPage.js', 'class StepsPage extends BasePage {\n  async a() {}\n}\n\nmodule.exports = { StepsPage };\n', /async a\(\) \{\}\n\n  \/\*\* Waits until[\s\S]*this\.timeout\);\n  \}\n\}\n\nmodule\.exports = \{ StepsPage \};\n$/],
+    };
+    for (const [id, [helperPath, content, after]] of Object.entries(older)) {
+      const { files, notes } = testCaseFiles(defaultConfigFor(id, 'pom'), combo(id), cases, p => p === helperPath ? content : null);
+      assert.match(files.find(f => f.path === helperPath)?.content ?? '', after, id);
+      assert.deepEqual(notes, [], id);
+    }
+    // Test cases without waits leave an older helper alone, and one that has them is not changed again.
+    const plain: TestCase[] = [{ title: 'Plain', steps: [{ action: 'open', value: 'x.html' }] }];
+    assert.ok(!testCaseFiles(defaultConfigFor('selenium-python', 'pom'), combo('selenium-python'), plain, p => p === 'pages/steps_page.py' ? 'class StepsPage: pass\n' : null).files.some(f => f.path === 'pages/steps_page.py'));
+    const current = planWith('selenium-python', 'pom').files.find(f => f.path === 'pages/steps_page.py')!.content;
+    assert.ok(!testCaseFiles(defaultConfigFor('selenium-python', 'pom'), combo('selenium-python'), cases, p => p === 'pages/steps_page.py' ? current : null).files.some(f => f.path === 'pages/steps_page.py'));
+    // A helper with no place to add them gets a note instead.
+    const { notes } = testCaseFiles(defaultConfigFor('selenium-csharp', 'pom'), combo('selenium-csharp'), cases, p => p === 'Pages/StepsPage.cs' ? 'class StepsPage {}' : null);
+    assert.match(notes.join('\n'), /Pages\/StepsPage\.cs is from an older version[\s\S]*WaitUntilGone/);
+    const bdd = testCaseFiles(defaultConfigFor('playwright-typescript', 'bdd'), combo('playwright-typescript'), cases, p => p === 'steps/common.steps.ts' ? "Given('x', () => {});\n" : null);
+    assert.match(bdd.files.find(f => f.path === 'steps/common.steps.ts')!.content, /^Given\('x', \(\) => \{\}\);\n\nWhen\('I wait until \{string\} is gone'/);
   });
 
   it('every combo and pattern gets a test file for each test case', () => {
@@ -218,6 +273,13 @@ describe('importing test cases', () => {
     assert.deepEqual(parseCsv('﻿a,b\r\n"x, ""y""","1\n2"\n\n'), [['a', 'b'], ['x, "y"', '1\n2']]);
     assert.deepEqual(parseCsv('a;b\n1;2'), [['a', 'b'], ['1', '2']]);
     assert.deepEqual(parseCsv('a\tb\n1\t2'), [['a', 'b'], ['1', '2']]);
+  });
+
+  it('understands written wait steps', () => {
+    assert.deepEqual(parseStepText('Wait until the "Loading" spinner disappears'), { action: 'waitGone', target: 'text:"Loading" spinner' });
+    assert.deepEqual(parseStepText('Wait for "Please wait" to disappear'), { action: 'waitGone', target: 'text:Please wait' });
+    assert.deepEqual(parseStepText('3. Wait for the page to load.'), { action: 'waitLoad' });
+    assert.deepEqual(parseStepText('Wait 5 seconds'), { action: 'note', value: 'Wait 5 seconds' });
   });
 
   it('understands written steps', () => {

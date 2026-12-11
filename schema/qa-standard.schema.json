@@ -179,6 +179,8 @@
                     "expectText",
                     "expectVisible",
                     "expectUrl",
+                    "waitGone",
+                    "waitLoad",
                     "note"
                   ]
                 },

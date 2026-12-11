@@ -35,12 +35,12 @@ export function writeProject(plan: ProjectPlan, parentDir: string, projectName: 
  * Runs one command in the project folder and sends its output to `onOutput`.
  * Resolves with the exit code.
  */
-export function runCommand(command: PlannedCommand, cwd: string, onOutput: (text: string) => void): Promise<number> {
+export function runCommand(command: PlannedCommand, cwd: string, onOutput: (text: string) => void, env: Record<string, string> = {}): Promise<number> {
   return new Promise(resolve => {
     onOutput(`\n$ ${commandLine(command)}\n`);
     // On Windows, npm, npx and mvn are .cmd files, which need a shell. The arguments come
     // from our own plan, never from free text, and none of them contains spaces or quotes.
-    const options = { cwd, env: { ...process.env, FORCE_COLOR: '0' } };
+    const options = { cwd, env: { ...process.env, FORCE_COLOR: '0', ...env } };
     const child = process.platform === 'win32'
       ? spawn(commandLine(command), { ...options, shell: true })
       : spawn(command.command, command.args, options);
@@ -101,7 +101,7 @@ export function notReadyReason(config: ProjectConfig, dir: string): string | und
 }
 
 /** Runs the setup commands, then the tests. Stops at the first command that fails. */
-export async function runSetup(plan: ProjectPlan, cwd: string, runTests: boolean, onOutput: (text: string) => void): Promise<boolean> {
+export async function runSetup(plan: ProjectPlan, cwd: string, runTests: boolean, onOutput: (text: string) => void, env: Record<string, string> = {}): Promise<boolean> {
   const commands = runTests ? [...plan.setupCommands, plan.testCommand] : plan.setupCommands;
   for (const command of commands) {
     // Keep the end of this command's output, to explain a failure.
@@ -109,7 +109,7 @@ export async function runSetup(plan: ProjectPlan, cwd: string, runTests: boolean
     const code = await runCommand(command, cwd, text => {
       output = (output + text).slice(-200_000);
       onOutput(text);
-    });
+    }, env);
     if (code !== 0) {
       onOutput(`\n"${command.label}" failed with exit code ${code}.\n`);
       const hint = failureHint(command, output);

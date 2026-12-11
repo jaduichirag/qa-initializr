@@ -11,7 +11,9 @@ import { notReadyReason, ProjectError, runSetup, writeProject } from './project.
 import type { Combo, Framework, ProjectConfig, ProjectPlan } from './types.ts';
 import { getVersions, isValidRange, satisfies } from './versions.ts';
 import { FolderError, listFolders, makeFolder } from './folders.ts';
-import { scanProject } from './scan.ts';
+import { parseResults, runnerOf, type TestResults } from './results.ts';
+import { onPath, scanProject } from './scan.ts';
+import { spawn } from 'node:child_process';
 import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addTestCases, listProjectFiles, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
@@ -141,11 +143,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     done: boolean;
     ok: boolean;
     listeners: Set<http.ServerResponse>;
+    /** For test runs: the runner, so the counts can be read from the output. */
+    runner?: TestResults['runner'];
+    results?: TestResults | null;
   }
   const jobs = new Map<string, Job>();
   const streamHeaders = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
-  async function streamJob(res: http.ServerResponse, dir: string, title: string, work: (write: (text: string) => void) => Promise<boolean>) {
+  async function streamJob(res: http.ServerResponse, dir: string, title: string, work: (write: (text: string) => void) => Promise<boolean>, runner?: TestResults['runner']) {
     const running = [...jobs.values()].find(j => !j.done && j.dir === dir);
     if (running)
       throw new HttpError(409, `"${running.title}" is still running in this folder. Wait for it to finish, then try again.`);
@@ -154,7 +159,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (old.done && Date.now() - old.startedAt > 30 * 60_000)
         jobs.delete(old.id);
     }
-    const job: Job = { id: randomBytes(8).toString('hex'), dir, title, startedAt: Date.now(), output: '', done: false, ok: false, listeners: new Set([res]) };
+    const job: Job = { id: randomBytes(8).toString('hex'), dir, title, startedAt: Date.now(), output: '', done: false, ok: false, listeners: new Set([res]), runner };
     jobs.set(job.id, job);
     res.writeHead(200, { ...streamHeaders, 'x-qa-job': job.id });
     res.on('close', () => job.listeners.delete(res));
@@ -170,6 +175,12 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       job.ok = false;
     }
     job.done = true;
+    // The counts of a test run, as one line the page reads.
+    if (runner) {
+      job.results = parseResults(job.output, runner);
+      if (job.results)
+        write(`\n[qa-initializr] results ${JSON.stringify(job.results)}\n`);
+    }
     const end = job.ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n';
     job.output += end;
     for (const listener of job.listeners)
@@ -191,11 +202,12 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         parentDir: process.cwd(),
         patterns: patternOrder.map(id => ({ id, ...patternInfo[id] })),
         stepActions,
+        hasCode: onPath('code'),
       });
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/jobs') {
-      sendJson(res, 200, { jobs: [...jobs.values()].map(j => ({ id: j.id, dir: j.dir, title: j.title, startedAt: j.startedAt, done: j.done, ok: j.ok })) });
+      sendJson(res, 200, { jobs: [...jobs.values()].map(j => ({ id: j.id, dir: j.dir, title: j.title, startedAt: j.startedAt, done: j.done, ok: j.ok, results: j.results ?? null })) });
       return;
     }
     if (url.pathname === '/api/jobs/attach') {
@@ -304,7 +316,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       const hasTests = config.samples || !!config.testCases?.length;
       const runTests = body.runTests === true && hasTests;
       await streamJob(res, projectDir, `${runTests ? 'Installing and testing' : 'Installing'} ${path.basename(projectDir)}`,
-          write => runSetup(plan, projectDir, runTests, write));
+          write => runSetup(plan, projectDir, runTests, write), runTests ? runnerOf(combo) : undefined);
       return;
     }
     throw new HttpError(404, 'Not found.');
@@ -348,6 +360,121 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     throw new HttpError(400, 'Create or open the project first.');
   }
 
+  /**
+   * The test command with the choices from the Project home: one Playwright project (browser) and
+   * a visible browser. Generated projects read HEADLESS; Playwright Test and pytest-playwright
+   * take --headed.
+   */
+  function testRun(project: { combo: Combo, plan: ProjectPlan }, body: Record<string, any>) {
+    const base = project.plan.testCommand;
+    const args = [...base.args];
+    const env: Record<string, string> = {};
+    const extra: string[] = [];
+    const headed = body.headed === true;
+    const browser = typeof body.browser === 'string' && /^[A-Za-z0-9._-]{1,40}$/.test(body.browser) ? body.browser : '';
+    const node = project.combo.framework === 'playwright' && ['typescript', 'javascript'].includes(project.combo.language);
+    if (node) {
+      if (browser)
+        extra.push(`--project=${browser}`);
+      if (headed)
+        extra.push('--headed');
+      // "npm test" passes what comes after "--" to playwright test.
+      if (extra.length)
+        args.push(...(base.command === 'npm' ? ['--', ...extra] : extra));
+    } else if (project.combo.framework === 'playwright' && project.combo.language === 'python') {
+      if (headed)
+        args.push('--headed');
+    }
+    if (headed)
+      env.HEADLESS = 'false';
+    const label = [browser && ` in ${browser}`, headed && ', browser shown'].filter(Boolean).join('');
+    return { command: { ...base, args }, env, label };
+  }
+
+  /** Opens the project folder in the file manager, or in VS Code. Only for known projects. */
+  function openOnComputer(dir: string, app: 'folder' | 'code') {
+    if (app === 'code' && !onPath('code'))
+      throw new HttpError(400, 'VS Code was not found. Install it, or add "code" to the PATH (in VS Code: Shell Command: Install \'code\' command in PATH).');
+    const [command, args] = app === 'code'
+      ? ['code', [dir]]
+      : process.platform === 'win32' ? ['explorer.exe', [dir]] : process.platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]];
+    // The folder is a full path that this server created or opened; no shell reads it, except
+    // code.cmd on Windows, which needs one, so the path is quoted there.
+    const child = process.platform === 'win32' && app === 'code'
+      ? spawn(`code "${dir.replace(/"/g, '')}"`, { shell: true, detached: true, stdio: 'ignore' })
+      : spawn(command as string, args as string[], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {});
+    child.unref();
+  }
+
+  /**
+   * Reports that a run leaves behind, served from /report/<key>/ so a new tab can show them. The
+   * key is random and only known to the page that asked; the report can only read files under its
+   * own folder.
+   */
+  const reports = new Map<string, string>();
+  const reportPlaces = [
+    { label: 'Playwright HTML report', dir: 'playwright-report', file: 'index.html' },
+    { label: 'Allure report', dir: 'allure-report', file: 'index.html' },
+    { label: 'pytest-html report', dir: 'reports', file: 'report.html' },
+    { label: 'HTML report', dir: 'reports', file: 'index.html' },
+    { label: 'Extent report', dir: 'reports', file: 'ExtentReport.html' },
+    { label: 'Extent report', dir: 'test-output', file: 'ExtentReport.html' },
+    { label: 'Surefire report', dir: path.join('target', 'reports'), file: 'surefire.html' },
+    { label: 'Surefire report', dir: path.join('target', 'site'), file: 'surefire-report.html' },
+  ];
+
+  function findReport(dir: string) {
+    let newest: { label: string, folder: string, file: string, time: number } | null = null;
+    for (const place of reportPlaces) {
+      const file = path.join(dir, place.dir, place.file);
+      try {
+        const time = fs.statSync(file).mtimeMs;
+        if (!newest || time > newest.time)
+          newest = { label: place.label, folder: path.join(dir, place.dir), file: place.file, time };
+      } catch {
+        // Not there.
+      }
+    }
+    if (!newest)
+      return null;
+    let key = [...reports].find(([, folder]) => folder === newest.folder)?.[0];
+    if (!key) {
+      key = randomBytes(16).toString('hex');
+      reports.set(key, newest.folder);
+    }
+    return { label: newest.label, url: `/report/${key}/${newest.file}`, updatedAt: newest.time };
+  }
+
+  const reportTypes: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webm': 'video/webm',
+    '.zip': 'application/zip', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
+  };
+
+  function serveReport(res: http.ServerResponse, pathname: string) {
+    const match = /^\/report\/([0-9a-f]{32})\/(.+)$/.exec(pathname);
+    const folder = match && reports.get(match[1]);
+    if (!folder)
+      throw new HttpError(404, 'This report is no longer known. Open it again from the page.');
+    const relative = decodeURIComponent(match[2]);
+    const file = path.resolve(folder, relative);
+    if (!file.startsWith(folder + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile())
+      throw new HttpError(404, 'Not found.');
+    const real = fs.realpathSync(file);
+    if (!real.startsWith(fs.realpathSync(folder) + path.sep))
+      throw new HttpError(404, 'Not found.');
+    res.writeHead(200, {
+      'content-type': reportTypes[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      // The report's own scripts run, but in a sandbox without this tool's origin, so they cannot
+      // call the tool's API.
+      'content-security-policy': 'sandbox allow-scripts allow-popups allow-downloads allow-modals',
+    });
+    fs.createReadStream(real).pipe(res);
+  }
+
   async function handleProject(pathname: string, body: Record<string, any>, res: http.ServerResponse) {
     try {
       if (pathname === '/api/testcases/parse') {
@@ -377,14 +504,24 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       }
       if (pathname === '/api/project/test') {
         // Only the test command: the packages were installed when the project was set up.
-        await streamJob(res, project.dir, `Testing ${path.basename(project.dir)}`, async write => {
+        const { command, env, label } = testRun(project, body);
+        await streamJob(res, project.dir, `Testing ${path.basename(project.dir)}${label}`, async write => {
           const reason = notReadyReason(project.config, project.dir);
           if (reason) {
             write(`Hint: ${reason}\n`);
             return false;
           }
-          return runSetup({ ...project.plan, setupCommands: [] }, project.dir, true, write);
-        });
+          return runSetup({ ...project.plan, setupCommands: [], testCommand: command }, project.dir, true, write, env);
+        }, runnerOf(project.combo));
+        return;
+      }
+      if (pathname === '/api/project/open') {
+        openOnComputer(project.dir, body.app === 'code' ? 'code' : 'folder');
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (pathname === '/api/project/report') {
+        sendJson(res, 200, { report: findReport(project.dir) });
         return;
       }
     } catch (error) {
@@ -466,7 +603,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (pathname === '/api/import/run') {
       const { dir, project } = importedProject(body.projectDir);
       await streamJob(res, dir, `${body.runTests === true ? 'Installing and testing' : 'Installing'} ${path.basename(dir)}`,
-          write => runSetup(importedPlan(project, dir), dir, body.runTests === true, write));
+          write => runSetup(importedPlan(project, dir), dir, body.runTests === true, write), body.runTests === true ? runnerOf(project.combo) : undefined);
       return;
     }
     throw new HttpError(404, 'Not found.');
@@ -500,6 +637,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         const url = new URL(req.url ?? '/', `http://${host}`);
         if (url.pathname.startsWith('/api/'))
           await handleApi(req, res, url);
+        else if (url.pathname.startsWith('/report/'))
+          serveReport(res, url.pathname);
         else
           serveStatic(res, url.pathname);
       } catch (error) {

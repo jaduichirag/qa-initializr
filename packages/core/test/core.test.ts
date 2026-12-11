@@ -790,6 +790,54 @@ describe('runs that outlive the page', () => {
   });
 });
 
+describe('project home', () => {
+  it('runs tests with the chosen options, reads the results and serves the report', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-home-'));
+    const dir = path.join(parent, 'home-tests');
+    fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'node_modules'));
+    fs.mkdirSync(path.join(dir, 'playwright-report', 'data'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'playwright-report', 'index.html'), '<h1>report</h1>');
+    fs.writeFileSync(path.join(dir, 'playwright-report', 'data', 'shot.png'), 'png');
+    fs.writeFileSync(path.join(parent, 'secret.txt'), 'secret');
+    fs.writeFileSync(path.join(dir, 'playwright.config.ts'), "export default { projects: [{ name: 'chromium' }, { name: 'firefox' }] };");
+    fs.writeFileSync(path.join(dir, 'tests', 'a.spec.ts'), '');
+    fs.writeFileSync(path.join(dir, 'print.js'), "console.log('HEADLESS=' + process.env.HEADLESS, 'ARGS=' + process.argv.slice(2).join(' ')); console.log('  2 passed (1.0s)');");
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'node print.js' }, devDependencies: { '@playwright/test': '1.50.0' } }));
+    const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const post = (pathname: string, body: object) => request(`${url.origin}${pathname}`, { method: 'POST', headers, body });
+      assert.equal((await post('/api/import/local', { dir })).status, 200);
+
+      const run = await post('/api/project/test', { projectDir: dir, browser: 'firefox', headed: true });
+      assert.match(run.body, /HEADLESS=false ARGS=--project=firefox --headed/);
+      const results = JSON.parse(/\[qa-initializr\] results (.+)/.exec(run.body)![1]);
+      assert.equal(results.passed, 2);
+      assert.equal(results.duration, '1.0s');
+      // A browser name that could carry shell text is left out.
+      const odd = await post('/api/project/test', { projectDir: dir, browser: 'x & calc' });
+      assert.match(odd.body, /HEADLESS=undefined ARGS=\s/);
+
+      const { report } = JSON.parse((await post('/api/project/report', { projectDir: dir })).body);
+      assert.equal(report.label, 'Playwright HTML report');
+      const page = await request(`${url.origin}${report.url}`);
+      assert.equal(page.status, 200);
+      assert.equal(page.body, '<h1>report</h1>');
+      const base = report.url.replace(/index\.html$/, '');
+      assert.equal((await request(`${url.origin}${base}data/shot.png`)).status, 200);
+      for (const bad of ['..%2F..%2Fsecret.txt', '%2E%2E/%2E%2E/secret.txt', 'missing.html'])
+        assert.equal((await request(`${url.origin}${base}${bad}`)).status, 404, bad);
+      assert.equal((await request(`${url.origin}/report/${'0'.repeat(32)}/index.html`)).status, 404);
+      assert.equal((await post('/api/project/report', { projectDir: parent })).status, 400);
+    } finally {
+      await server.close();
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('project files and test cases', () => {
   it('lets the page edit files and add test cases only in opened projects', async () => {
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-files-'));

@@ -946,10 +946,15 @@ async function createProject(install) {
     if (!install) {
       progress.finish(true, `Created the ${frameworkLabel}`);
       setStatus(`Created ${projectDir}`, 'ok');
+      await openHome(projectDir, { quiet: true }).catch(() => {});
       return;
     }
     progress.reach(1);
-    const { ok, hint } = await streamCommands('/api/run', { config: planConfig(), projectDir, runTests }, commands, 1);
+    const at = Date.now();
+    const { ok, hint, results } = await streamCommands('/api/run', { config: planConfig(), projectDir, runTests }, commands, 1);
+    if (runTests)
+      recordRun(projectDir, { at, ok, results, browser: '', headed: false, install: true });
+    await openHome(projectDir, { quiet: true }).catch(() => {});
     if (ok) {
       progress.finish(true, runTests ? 'Your framework is ready, and the tests passed' : 'Your framework is ready');
       setStatus(`Ready: ${projectDir}`, 'ok');
@@ -971,6 +976,8 @@ async function createProject(install) {
 function showGitPanel(on) {
   // A message from the other view does not apply any more.
   showBanner('');
+  if (on && document.body.classList.contains('home-mode'))
+    showHome(false);
   if (!on)
     selectTab('files');
   $('form').classList.toggle('importing', on);
@@ -1029,6 +1036,9 @@ async function openLocalProject() {
     $('git-result').replaceChildren(...result.projects.map(renderFound));
     state.openedRepo = result.repoDir;
     saveDraftSoon();
+    // One project: go straight to its home. Several: the list stays, each with its own button.
+    if (result.projects.length === 1)
+      openHome(result.projects[0]);
   } catch (error) {
     progress.finish(false, 'The folder could not be opened');
     showBanner(error.message);
@@ -1062,7 +1072,15 @@ async function streamCommands(pathname, body, commands, firstStep) {
         progress.reach(index + firstStep);
     }
   }
-  return { ok: all.includes('[qa-initializr] success'), hint: all.match(/^Hint: (.+)$/m)?.[1] };
+  let results = null;
+  const line = all.match(/^\[qa-initializr\] results (.+)$/m);
+  if (line) {
+    try {
+      results = JSON.parse(line[1]);
+    } catch {}
+    output.textContent = output.textContent.replace(/\n?\[qa-initializr\] results .+\n/, '\n');
+  }
+  return { ok: all.includes('[qa-initializr] success'), hint: all.match(/^Hint: (.+)$/m)?.[1], results };
 }
 
 async function importFromGit() {
@@ -1105,6 +1123,9 @@ async function importFromGit() {
     $('git-result').replaceChildren(...result.projects.map(renderFound));
     state.openedRepo = result.repoDir;
     saveDraftSoon();
+    // One project: go straight to its home. Several: the list stays, each with its own button.
+    if (result.projects.length === 1)
+      openHome(result.projects[0]);
   } catch (error) {
     progress.finish(false, 'The import did not work');
     showBanner(error.message);
@@ -1139,12 +1160,13 @@ function renderFound(project) {
               el('td', {}, el('span', { class: `state ${p.status}` }, statusLabel[p.status]),
                   p.major ? el('span', { class: 'state major', title: 'A new major version can need changes to your code.' }, 'major') : null))))),
       el('div', { class: 'git-actions' },
-          outdated.length ? el('button', { type: 'button', class: 'primary', onclick: () => updateImported(project, card) },
+          el('button', { type: 'button', class: 'primary', onclick: () => openHome(project) }, 'Open project home'),
+          outdated.length ? el('button', { type: 'button', class: 'ghost', onclick: () => updateImported(project, card) },
               `Update ${outdated.length} package${outdated.length === 1 ? '' : 's'} to newest`)
             : project.packages.some(p => p.status === 'updated') ? el('span', { class: 'state updated' }, 'Updated: install to apply')
             : el('span', { class: 'state up-to-date' }, 'All packages are up to date'),
-          project.scan?.installed ? el('button', { type: 'button', class: 'primary', title: `Runs ${project.testCommand.line}, without installing first`, onclick: () => runTestsOnly(project.dir, project.config.projectName, project.testCommand.line) }, 'Run tests') : null,
-          el('button', { type: 'button', class: project.scan && !project.scan.installed && !outdated.length ? 'primary' : 'ghost', onclick: () => runImported(project) }, 'Install and run tests'),
+          project.scan?.installed ? el('button', { type: 'button', class: 'ghost', title: `Runs ${project.testCommand.line}, without installing first`, onclick: () => runTestsOnly(project.dir, project.config.projectName, project.testCommand.line) }, 'Run tests') : null,
+          el('button', { type: 'button', class: 'ghost', onclick: () => runImported(project) }, 'Install and run tests'),
           el('button', { type: 'button', class: 'ghost', onclick: () => toggleProjectCases(project, card) }, 'Add test cases'),
           el('button', { type: 'button', class: 'ghost', onclick: () => {
             setWorkspace(project.dir, project.config.projectName);
@@ -1200,7 +1222,11 @@ async function runTestsOnly(dir, label, testCommand) {
   progress.start(`Testing ${label}`, [{ label: 'Running the tests', hint: testCommand }]);
   progress.reach(0);
   try {
-    const { ok, hint } = await streamCommands('/api/project/test', { projectDir: dir }, [{ line: testCommand }], 0);
+    const at = Date.now();
+    const { ok, hint, results } = await streamCommands('/api/project/test', { projectDir: dir }, [{ line: testCommand }], 0);
+    recordRun(dir, { at, ok, results, browser: '', headed: false, install: false });
+    if (state.home?.project.dir === dir)
+      renderHome();
     progress.finish(ok, ok ? 'The tests passed' : 'Some tests failed, or the tests could not run. The output below says why.', hint);
     setStatus(ok ? 'The tests passed.' : 'The tests did not pass. See the output.', ok ? 'ok' : 'error');
   } catch (error) {
@@ -1234,7 +1260,9 @@ async function runImported(project) {
   progress.start(`Setting up ${project.config.projectName}`, commands.map(c => c === project.testCommand ? { label: 'Running the tests' } : stepLabel(c)));
   progress.reach(0);
   try {
-    const { ok, hint } = await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0);
+    const at = Date.now();
+    const { ok, hint, results } = await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0);
+    recordRun(project.dir, { at, ok, results, browser: '', headed: false, install: true });
     progress.finish(ok, ok ? 'Installed, and the tests passed' : 'A step failed. The output below says why.', hint);
     setStatus(ok ? `Ready: ${project.dir}` : 'A command failed. See the output.', ok ? 'ok' : 'error');
   } catch (error) {
@@ -1249,6 +1277,327 @@ function useInForm(project) {
   showGitPanel(false);
   selectCombo(project.comboId, { ...project.config, standard: undefined });
   setStatus(`Loaded the choices of ${project.config.projectName}. Export config saves them as qa-standard.json.`, 'ok');
+}
+
+// ---------- Project home ----------
+
+/*
+ * After a project is created or opened, the left side becomes its home: run the tests, see the
+ * results and the report, set the address of the app, add test cases and edit files.
+ */
+
+/** Test runs of each project in this tab, newest first: { at, ok, results, browser, headed, install }. */
+state.runs = {};
+
+function recordRun(dir, run) {
+  const list = state.runs[dir] ?? [];
+  // Keep it small: the last 15 runs, with at most 20 failures each.
+  list.unshift({ ...run, results: run.results ? { ...run.results, failures: run.results.failures.slice(0, 20) } : null });
+  state.runs[dir] = list.slice(0, 15);
+  saveDraftSoon();
+}
+
+function showHome(on) {
+  if (on && document.body.classList.contains('importing'))
+    showGitPanel(false);
+  $('form').classList.toggle('home-mode', on);
+  document.body.classList.toggle('home-mode', on);
+  $('home-panel').hidden = !on;
+  if (!on)
+    state.home = null;
+  $('form').scrollTop = 0;
+  saveDraftSoon();
+}
+
+/** Opens the home of a project: from what the server said about it, or from its folder. */
+async function openHome(projectOrDir, { quiet = false } = {}) {
+  let project = projectOrDir;
+  if (typeof projectOrDir === 'string') {
+    const result = await (await api('/api/import/local', { dir: projectOrDir })).json();
+    project = result.projects.find(p => samePath(p.dir, projectOrDir)) ?? result.projects[0];
+    if (!project)
+      throw new Error(`No Playwright or Selenium test project was found in ${projectOrDir}.`);
+  }
+  const keepCases = state.home?.project.dir === project.dir ? state.home.card.casesArea : null;
+  const keep = state.home?.project.dir === project.dir ? state.home : {};
+  state.home = { project, report: null, env: null, browser: keep.browser ?? '', headed: keep.headed ?? false, card: { casesArea: keepCases, rerender: renderHome } };
+  showHome(true);
+  renderHome();
+  if (state.workspace?.dir !== project.dir)
+    setWorkspace(project.dir, project.config.projectName, undefined, true);
+  if (!quiet)
+    setStatus(`Opened the home of ${project.config.projectName}.`, 'ok');
+  loadHomeExtras();
+}
+
+const samePath = (a, b) => a.replace(/[\\/]+$/, '').toLowerCase() === b.replace(/[\\/]+$/, '').toLowerCase();
+
+/** The report and the .env file are read after the home is shown, so it opens at once. */
+async function loadHomeExtras() {
+  const home = state.home;
+  try {
+    home.report = (await (await api('/api/project/report', { projectDir: home.project.dir })).json()).report;
+  } catch {
+    home.report = null;
+  }
+  home.env = await readEnv(home.project);
+  if (state.home === home)
+    renderHome();
+}
+
+/** Reads BASE_URL from .env, or from .env.example when there is no .env yet. */
+async function readEnv(project) {
+  const read = async path => {
+    try {
+      return (await (await api('/api/project/file', { projectDir: project.dir, path })).json()).content;
+    } catch {
+      return null;
+    }
+  };
+  const env = await read('.env');
+  const example = env === null ? await read('.env.example') : null;
+  const text = env ?? example;
+  if (text === null)
+    return null;
+  const baseUrl = /^\s*BASE_URL\s*=\s*["']?([^"'#\r\n]*)/m.exec(text)?.[1].trim() ?? '';
+  return { exists: env !== null, text, baseUrl };
+}
+
+async function saveBaseUrl(input, button) {
+  const home = state.home;
+  const value = input.value.trim();
+  if (!/^(https?:\/\/|file:\/\/)\S+$/.test(value)) {
+    showBanner('Enter the full address of your app, such as https://staging.example.com/.');
+    input.focus();
+    return;
+  }
+  const line = `BASE_URL=${value}`;
+  const text = home.env?.text ?? '';
+  const content = /^\s*BASE_URL\s*=.*$/m.test(text) ? text.replace(/^\s*BASE_URL\s*=.*$/m, line) : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${line}\n`;
+  button.disabled = true;
+  try {
+    await api('/api/project/save', { projectDir: home.project.dir, path: '.env', content, create: !home.env?.exists });
+    home.env = { exists: true, text: content, baseUrl: value };
+    showBanner('');
+    setStatus(`Saved BASE_URL in ${home.project.dir}${home.project.dir.includes('\\') ? '\\' : '/'}.env. The next run tests ${value}.`, 'ok');
+    if (state.workspace?.dir === home.project.dir)
+      loadWorkspaceFiles();
+    renderHome();
+  } catch (error) {
+    showBanner(error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/** Runs the tests from the home, with the browser and "show the browser" choices. */
+async function runFromHome(install) {
+  const { project } = state.home;
+  const browser = $('home-browser')?.value || '';
+  const headed = !!$('home-headed')?.checked;
+  setBusy(true);
+  selectTab('output');
+  $('output').textContent = '';
+  const commands = install ? [...project.setupCommands, project.testCommand] : [project.testCommand];
+  progress.start(`${install ? 'Installing and testing' : 'Testing'} ${project.config.projectName}${browser ? ` in ${browser}` : ''}`,
+      commands.map(c => c === project.testCommand ? { label: 'Running the tests', hint: c.line } : stepLabel(c)));
+  progress.reach(0);
+  const at = Date.now();
+  try {
+    const { ok, hint, results } = install
+      ? await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0)
+      : await streamCommands('/api/project/test', { projectDir: project.dir, browser, headed }, commands, 0);
+    progress.finish(ok, resultTitle(ok, results), hint);
+    setStatus(resultTitle(ok, results), ok ? 'ok' : 'error');
+    recordRun(project.dir, { at, ok, results, browser, headed, install, seconds: Math.round((Date.now() - at) / 1000) });
+  } catch (error) {
+    progress.finish(false, 'Could not run the tests');
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
+  // Installing changes what the scan sees; a run can leave a new report.
+  if (state.home?.project.dir === project.dir) {
+    if (install)
+      await openHome(project.dir, { quiet: true }).catch(() => {});
+    else
+      loadHomeExtras();
+    renderHome();
+  }
+}
+
+function resultTitle(ok, results) {
+  if (!results)
+    return ok ? 'The tests passed' : 'The tests did not pass, or could not run. The output says why.';
+  const parts = [`${results.passed} passed`, results.failed ? `${results.failed} failed` : '', results.flaky ? `${results.flaky} flaky` : '', results.skipped ? `${results.skipped} skipped` : ''].filter(Boolean);
+  return `${parts.join(', ')}${results.duration ? ` in ${results.duration}` : ''}`;
+}
+
+async function updateFromHome() {
+  setBusy(true);
+  try {
+    const result = await (await api('/api/import/update', { projectDir: state.home.project.dir })).json();
+    selectTab('output');
+    $('output').textContent = `Updated ${state.home.project.dir}\n${result.changes.map(c => `  ${c}`).join('\n') || '  Nothing to change.'}\n${result.manual.length ? `To do by hand:\n${result.manual.map(m => `  ${m}`).join('\n')}\n` : ''}`;
+    state.home.project = result.project;
+    renderHome();
+    setStatus(`Updated ${result.changes.length} package${result.changes.length === 1 ? '' : 's'}. Click Install and run tests to use them.`, 'ok');
+  } catch (error) {
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function openOnComputer(app) {
+  try {
+    await api('/api/project/open', { projectDir: state.home.project.dir, app });
+    setStatus(app === 'code' ? 'Opening the project in VS Code…' : 'Opening the folder…', 'ok');
+  } catch (error) {
+    showBanner(error.message);
+  }
+}
+
+async function copyCommands(button) {
+  const { project } = state.home;
+  const text = [`cd "${project.dir}"`, ...project.setupCommands.map(c => c.line), project.testCommand.line].join('\n');
+  await navigator.clipboard.writeText(text);
+  button.textContent = 'Copied';
+  setTimeout(() => button.textContent = 'Copy the commands', 1200);
+}
+
+function packageTable(project) {
+  const statusLabel = { 'up-to-date': 'up to date', 'outdated': 'update available', 'updated': 'updated, install next', 'missing': 'missing', 'unknown': 'version unclear' };
+  return el('table', { class: 'pkg-table' },
+      el('thead', {}, el('tr', {}, el('th', {}, 'Package'), el('th', {}, 'Project uses'), el('th', {}, 'Newest'), el('th', {}, ''))),
+      el('tbody', {}, project.packages.map(p => el('tr', {},
+          el('td', {}, breakableName(p.name)),
+          el('td', {}, p.current ?? (p.spec || '-')),
+          el('td', {}, p.latest ?? '-'),
+          el('td', {}, el('span', { class: `state ${p.status}` }, statusLabel[p.status]),
+              p.major ? el('span', { class: 'state major', title: 'A new major version can need changes to your code.' }, 'major') : null)))));
+}
+
+function timeAgo(at) {
+  const seconds = Math.round((Date.now() - at) / 1000);
+  if (seconds < 60)
+    return 'just now';
+  if (seconds < 3600)
+    return `${Math.round(seconds / 60)} min ago`;
+  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function renderHome() {
+  const home = state.home;
+  if (!home)
+    return;
+  const { project } = home;
+  const combo = state.catalog.combos.find(c => c.id === project.comboId);
+  const pattern = state.catalog.patterns.find(p => p.id === project.config.pattern);
+  const scan = project.scan;
+  const runs = state.runs[project.dir] ?? [];
+  const last = runs[0];
+  const outdated = project.packages.filter(p => p.status === 'outdated' || (p.status === 'missing' && p.required));
+  const node = combo.framework === 'playwright' && ['typescript', 'javascript'].includes(combo.language);
+  const canHead = combo.framework === 'selenium' || node || combo.language === 'python' || ['java', 'csharp'].includes(combo.language);
+  const missingTools = scan.tools.filter(t => !t.found);
+  const tests = scan.tests.scenarioCount ? `${scan.tests.scenarioCount} scenarios` : `${scan.tests.testCount} test${scan.tests.testCount === 1 ? '' : 's'}`;
+  const fileName = (path) => path.split(/[\\/]/).pop();
+
+  const head = el('div', { class: 'home-head' },
+      el('div', { class: 'home-title' },
+          el('p', { class: 'eyebrow' }, 'Project home'),
+          el('h2', { id: 'home-title' }, project.config.projectName || fileName(project.dir)),
+          el('p', { class: 'muted small-text' }, `${combo.framework === 'playwright' ? 'Playwright' : 'Selenium'} · ${combo.languageLabel} · ${pattern?.label ?? project.config.pattern} · ${tests}`),
+          el('p', { class: 'home-path', title: project.dir }, el('code', {}, project.dir))),
+      el('div', { class: 'home-head-actions' },
+          el('button', { type: 'button', class: 'ghost small-button', onclick: () => openOnComputer('folder') }, 'Open folder'),
+          state.catalog.hasCode ? el('button', { type: 'button', class: 'ghost small-button', onclick: () => openOnComputer('code') }, 'Open in VS Code') : null,
+          el('button', { type: 'button', class: 'ghost small-button', title: 'Back to the setup form, to create another project', onclick: () => showHome(false) }, 'New project')));
+
+  const browsers = node ? scan.browsers : [];
+  const runCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-run-title' },
+      el('h3', { id: 'home-run-title' }, 'Run the tests'),
+      el('p', { class: 'home-ready' },
+          el('span', { class: `state ${scan.installed ? 'up-to-date' : 'outdated'}` }, scan.installed ? 'ready' : 'install first'), ' ', scan.installedHint),
+      missingTools.length ? el('p', { class: 'trust' }, `Needs ${missingTools.map(t => t.name).join(' and ')} on this computer. Install it, open a new terminal and start the tool again.`) : null,
+      el('div', { class: 'home-run-options' },
+          browsers.length > 1 ? el('label', { class: 'field' }, el('span', {}, scan.browserKind === 'projects' ? 'Test project' : 'Browser'),
+              el('select', { id: 'home-browser', onchange: event => home.browser = event.target.value },
+                  el('option', { value: '' }, `All (${browsers.join(', ')})`),
+                  browsers.map(b => el('option', { value: b, selected: home.browser === b }, b)))) : null,
+          canHead ? el('label', { class: 'check' },
+              el('input', { type: 'checkbox', id: 'home-headed', checked: !!home.headed, onchange: event => home.headed = event.target.checked }),
+              ' Show the browser while the tests run') : null),
+      el('div', { class: 'git-actions' },
+          el('button', { type: 'button', class: scan.installed ? 'primary' : 'ghost', disabled: !scan.installed, title: scan.installed ? `Runs ${project.testCommand.line}` : 'Install the packages first', onclick: () => runFromHome(false) }, 'Run tests'),
+          el('button', { type: 'button', class: scan.installed ? 'ghost' : 'primary', onclick: () => runFromHome(true) }, scan.installed ? 'Install again and run' : 'Install and run tests')));
+
+  const resultsCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-results-title' },
+      el('h3', { id: 'home-results-title' }, 'Last run'),
+      last ? el('div', { class: `home-result ${last.ok ? 'ok' : 'failed'}` },
+          el('span', { class: 'home-result-icon', 'aria-hidden': 'true' }, last.ok ? '✓' : '✕'),
+          el('div', {},
+              el('strong', {}, resultTitle(last.ok, last.results)),
+              el('p', { class: 'muted small-text' }, `${timeAgo(last.at)}${last.browser ? ` · ${last.browser}` : ''}${last.headed ? ' · browser shown' : ''}${last.install ? ' · with install' : ''}`)))
+        : el('p', { class: 'muted small-text' }, 'No run yet in this tab. Click Run tests to see the results here.'),
+      last?.results?.failures.length ? el('div', { class: 'home-failures' },
+          el('h4', { class: 'found-sub' }, `Failed (${last.results.failed || last.results.failures.length})`),
+          el('ul', {}, last.results.failures.map(f => el('li', {}, el('code', {}, f.name), f.message ? el('span', { class: 'muted' }, f.message) : null)))) : null,
+      el('div', { class: 'git-actions' },
+          home.report ? el('button', { type: 'button', class: 'secondary', title: `Updated ${timeAgo(home.report.updatedAt)}`, onclick: () => window.open(home.report.url, '_blank', 'noopener') }, `Open the ${home.report.label}`) : null,
+          last ? el('button', { type: 'button', class: 'ghost', onclick: () => selectTab('output') }, 'Show the output') : null),
+      !home.report && last ? el('p', { class: 'muted small-text' }, 'No HTML report found yet. Playwright writes one to playwright-report; for others, turn on the HTML report or Allure feature when you create a project.') : null,
+      runs.length > 1 ? el('details', { class: 'scan-more' },
+          el('summary', {}, `Earlier runs (${runs.length - 1})`),
+          el('ul', { class: 'home-history' }, runs.slice(1).map(run => el('li', {},
+              el('span', { class: `state ${run.ok ? 'up-to-date' : 'missing'}` }, run.ok ? 'passed' : 'failed'), ' ',
+              resultTitle(run.ok, run.results), el('span', { class: 'muted' }, ` · ${timeAgo(run.at)}${run.browser ? ` · ${run.browser}` : ''}`))))) : null);
+
+  const envCard = home.env || scan.baseUrl ? el('section', { class: 'home-card', 'aria-labelledby': 'home-app-title' },
+      el('h3', { id: 'home-app-title' }, 'Your app'),
+      home.env ? (() => {
+        const input = el('input', { type: 'text', value: home.env.baseUrl, placeholder: 'https://staging.example.com/', spellcheck: 'false', 'aria-label': 'Base URL' });
+        const button = el('button', { type: 'button', class: 'secondary', onclick: () => saveBaseUrl(input, button) }, 'Save');
+        input.addEventListener('keydown', event => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            saveBaseUrl(input, button);
+          }
+        });
+        return [
+          el('p', { class: 'muted small-text' }, 'The address the tests open. It is saved as BASE_URL in the project\'s .env file, which stays on this computer (it is in .gitignore).'),
+          el('div', { class: 'path-input' }, input, button),
+          home.env.baseUrl ? null : el('p', { class: 'muted small-text' }, /demo-site/.test(home.env.text) ? 'Empty now, so the tests open the demo login page in demo-site/. Enter the address of your app to test it instead.' : 'Not set yet, so the tests use the default in the project settings.'),
+          home.env.exists ? null : el('p', { class: 'muted small-text' }, 'There is no .env yet; saving makes one from .env.example.'),
+        ];
+      })() : el('p', { class: 'small-text' }, 'The tests open ', el('code', {}, scan.baseUrl), el('span', { class: 'muted' }, `, set in ${scan.baseUrlFile}.`))) : null;
+
+  const nextCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-next-title' },
+      el('h3', { id: 'home-next-title' }, 'Next steps'),
+      el('div', { class: 'home-next' },
+          el('button', { type: 'button', class: 'ghost', onclick: () => toggleProjectCases(project, home.card) }, home.card.casesArea ? 'Close test cases' : 'Add test cases'),
+          el('button', { type: 'button', class: 'ghost', onclick: () => {
+            setWorkspace(project.dir, project.config.projectName);
+            selectTab('editor');
+          } }, 'Edit files'),
+          outdated.length ? el('button', { type: 'button', class: 'ghost', onclick: updateFromHome }, `Update ${outdated.length} package${outdated.length === 1 ? '' : 's'}`) : null,
+          (() => {
+            const button = el('button', { type: 'button', class: 'ghost', title: 'To run the project in your own terminal', onclick: () => copyCommands(button) }, 'Copy the commands');
+            return button;
+          })(),
+          el('button', { type: 'button', class: 'ghost', title: 'Load these choices into the setup form, for example to export them as a team standard', onclick: () => useInForm(project) }, 'Use as a team standard')),
+      home.card.casesArea ?? null);
+
+  const aboutCard = el('details', { class: 'home-card home-about' },
+      el('summary', {}, el('h3', {}, 'What is in this project')),
+      scanSummary(project),
+      el('h4', { class: 'found-sub' }, 'Main packages'),
+      packageTable(project),
+      project.notes.length ? el('ul', { class: 'muted small-text' }, project.notes.map(n => el('li', {}, n))) : null);
+
+  setChildren($('home-panel'), head, runCard, resultsCard, envCard, nextCard, aboutCard,
+      el('p', { class: 'trust' }, 'Running the tests runs this project\'s code on your computer. Do it only for projects you trust.'));
 }
 
 // ---------- Test cases ----------
@@ -1926,6 +2275,8 @@ function saveDraft() {
     parentDir: $('parent-dir').value,
     tab: state.tab,
     workspace: ws ? { dir: ws.dir, label: ws.label, path: ws.path } : null,
+    homeDir: state.home?.project.dir ?? null,
+    runs: state.runs,
     // The Open project view. The access token is never kept.
     open: document.body.classList.contains('importing') ? {
       source: state.source,
@@ -1967,8 +2318,12 @@ function restoreDraft() {
       setWorkspace(draft.workspace.dir, draft.workspace.label, draft.workspace.path ?? undefined, true);
     if (['files', 'commands', 'output', 'editor'].includes(draft.tab))
       selectTab(draft.workspace?.dir || draft.tab !== 'editor' ? draft.tab : 'files');
+    if (draft.runs && typeof draft.runs === 'object')
+      state.runs = draft.runs;
     if (draft.open)
       restoreOpenView(draft.open);
+    if (draft.homeDir)
+      openHome(draft.homeDir, { quiet: true }).catch(() => showHome(false));
     renderSummary();
     setStatus('Your choices from before the refresh are back.', 'ok');
     return true;

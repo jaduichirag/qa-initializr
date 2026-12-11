@@ -115,6 +115,19 @@ The scan only reads files; it runs nothing. Click a test file to open it in the 
 
 From there you can run the tests straight away (**Run tests**, shown when the packages are installed), install the project and run its tests, update the packages to the newest versions, add test cases, or load its choices into the form to export them as a team standard.
 
+### Project home
+
+After you create a project, or open one (a folder or repository with one project opens straight away; with several, click **Open project home** on the one you want), the left side becomes the home of that project:
+
+- **Open folder** and **Open in VS Code** (shown when the `code` command is installed), and **New project** to go back to the setup form.
+- **Run the tests**: shows whether the project is ready to run. For Playwright in TypeScript or JavaScript you can pick one browser (Playwright project) instead of all of them, and for every project you can tick **Show the browser while the tests run** (`--headed`, and `HEADLESS=false` for the generated Selenium projects). **Install and run tests** installs the packages first.
+- **Last run**: how many tests passed, failed, were flaky or skipped, how long it took, each failed test with its error, and **Open the HTML report** (Playwright, Allure, Extent or the Maven Surefire report, whichever the project wrote last). Earlier runs from the same browser tab are listed below it. The counts are read from the test output of Playwright, pytest, Maven, dotnet test, Mocha and RSpec.
+- **Your app**: the base URL the tests open. Saving writes `BASE_URL` to the project's `.env` file (made from `.env.example` when there is none), which is not committed.
+- **Next steps**: add test cases, edit files, update packages, copy the setup and test commands for your own terminal, or use the project as a team standard.
+- **What is in this project**: the scan described above, with the package table.
+
+The report opens from a private link that only works while the tool runs, in a sandbox, and only files inside the report folder can be read.
+
 From the command line, `--import` takes a link or a folder:
 
 ```

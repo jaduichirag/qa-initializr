@@ -9,5 +9,6 @@
     "type": "git",
     "url": "https://github.com/jaduichirag/qa-initializr.git",
     "directory": "packages/core"
-  }
+  },
+  "type": "module"
 }

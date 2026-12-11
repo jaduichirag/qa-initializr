@@ -1,7 +1,7 @@
 {
   "name": "selenium-initializr",
   "version": "0.0.0",
-  "description": "Set up a Selenium test project from a visual screen",
+  "description": "Visual setup tool for Selenium test projects, with a page object layout, version picker and shareable team config",
   "license": "MIT",
   "author": "Chirag Panchal",
   "private": true,
@@ -9,5 +9,23 @@
     "type": "git",
     "url": "https://github.com/jaduichirag/qa-initializr.git",
     "directory": "packages/selenium-initializr"
-  }
+  },
+  "type": "module",
+  "bin": {
+    "selenium-initializr": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "selenium",
+    "test-automation",
+    "scaffolding",
+    "page-object-model",
+    "qa",
+    "generator"
+  ]
 }

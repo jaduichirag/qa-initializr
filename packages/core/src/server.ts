@@ -1,0 +1,208 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { allPackages, combosFor } from './catalog.ts';
+import { defaultConfig, validateConfig } from './config.ts';
+import { buildPlan, commandLine } from './plan.ts';
+import { ProjectError, runSetup, writeProject } from './project.ts';
+import type { Framework } from './types.ts';
+import { getVersions } from './versions.ts';
+import { createZip } from './zip.ts';
+
+export interface ServerOptions {
+  framework: Framework;
+  uiDir: string;
+  port: number;
+  toolName: string;
+  toolVersion: string;
+}
+
+export interface RunningServer {
+  url: string;
+  close(): Promise<void>;
+}
+
+const staticTypes: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+};
+
+class HttpError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+async function readJson(req: http.IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 1_000_000)
+      throw new HttpError(413, 'The request is too large.');
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  } catch {
+    throw new HttpError(400, 'The request is not valid JSON.');
+  }
+}
+
+export function startServer(options: ServerOptions): Promise<RunningServer> {
+  const token = randomBytes(24).toString('hex');
+  const createdDirs = new Set<string>();
+  const combos = combosFor(options.framework);
+
+  function checkConfig(input: unknown) {
+    const result = validateConfig(input, options.framework);
+    if (!result.config || !result.combo)
+      throw new HttpError(400, result.errors.join('\n'));
+    return { config: result.config, combo: result.combo };
+  }
+
+  function tokenMatches(value: string | undefined): boolean {
+    if (!value || value.length !== token.length)
+      return false;
+    return timingSafeEqual(Buffer.from(value), Buffer.from(token));
+  }
+
+  async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+    if (!tokenMatches(req.headers['x-qa-token'] as string | undefined))
+      throw new HttpError(403, 'Missing or wrong token. Open the address that the tool printed.');
+
+    if (req.method === 'GET' && url.pathname === '/api/catalog') {
+      sendJson(res, 200, {
+        tool: { name: options.toolName, version: options.toolVersion },
+        framework: options.framework,
+        combos,
+        defaults: Object.fromEntries(combos.map(c => [c.id, defaultConfig(c)])),
+        parentDir: process.cwd(),
+      });
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/versions') {
+      const combo = combos.find(c => c.id === url.searchParams.get('combo'));
+      const def = combo && allPackages(combo).find(p => p.name === url.searchParams.get('package'));
+      if (!def)
+        throw new HttpError(404, 'Unknown package.');
+      sendJson(res, 200, await getVersions(def));
+      return;
+    }
+    if (req.method !== 'POST')
+      throw new HttpError(404, 'Not found.');
+
+    const body = await readJson(req);
+    if (url.pathname === '/api/validate') {
+      const result = validateConfig(body.config, options.framework);
+      sendJson(res, 200, { config: result.config ?? null, errors: result.errors });
+      return;
+    }
+    const { config, combo } = checkConfig(body.config);
+    const plan = buildPlan(config, combo);
+
+    if (url.pathname === '/api/plan') {
+      sendJson(res, 200, {
+        config,
+        files: plan.files,
+        setupCommands: plan.setupCommands.map(c => ({ label: c.label, line: commandLine(c) })),
+        testCommand: { label: plan.testCommand.label, line: commandLine(plan.testCommand) },
+      });
+      return;
+    }
+    if (url.pathname === '/api/zip') {
+      const zip = createZip(plan.files.map(f => ({ path: `${config.projectName}/${f.path}`, content: f.content })));
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename="${config.projectName}.zip"`,
+        'cache-control': 'no-store',
+      });
+      res.end(zip);
+      return;
+    }
+    if (url.pathname === '/api/create') {
+      if (typeof body.parentDir !== 'string' || !body.parentDir.trim())
+        throw new HttpError(400, 'Choose a folder for the project.');
+      try {
+        const projectDir = writeProject(plan, body.parentDir.trim(), config.projectName);
+        createdDirs.add(projectDir);
+        sendJson(res, 200, { projectDir });
+      } catch (error) {
+        if (error instanceof ProjectError)
+          throw new HttpError(400, error.message);
+        throw error;
+      }
+      return;
+    }
+    if (url.pathname === '/api/run') {
+      const projectDir = path.resolve(String(body.projectDir ?? ''));
+      // Only run commands in a project that this server created.
+      if (!createdDirs.has(projectDir))
+        throw new HttpError(400, 'Create the project first.');
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      const ok = await runSetup(plan, projectDir, body.runTests === true, text => res.write(text));
+      res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
+      return;
+    }
+    throw new HttpError(404, 'Not found.');
+  }
+
+  function serveStatic(res: http.ServerResponse, pathname: string) {
+    const name = pathname === '/' ? 'index.html' : pathname.slice(1);
+    if (!/^[a-z0-9-]+\.(html|js|css|svg)$/.test(name))
+      throw new HttpError(404, 'Not found.');
+    const file = path.join(options.uiDir, name);
+    if (!fs.existsSync(file))
+      throw new HttpError(404, 'Not found.');
+    res.writeHead(200, {
+      'content-type': staticTypes[path.extname(name)],
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
+    });
+    res.end(fs.readFileSync(file));
+  }
+
+  return new Promise((resolve, reject) => {
+    let port = 0;
+    const server = http.createServer(async (req, res) => {
+      try {
+        // Only answer requests addressed to this server, so other sites cannot reach it
+        // through a DNS rebinding attack.
+        const host = req.headers.host ?? '';
+        if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)
+          throw new HttpError(403, 'Unexpected host.');
+        const url = new URL(req.url ?? '/', `http://${host}`);
+        if (url.pathname.startsWith('/api/'))
+          await handleApi(req, res, url);
+        else
+          serveStatic(res, url.pathname);
+      } catch (error) {
+        const status = error instanceof HttpError ? error.status : 500;
+        const message = error instanceof Error ? error.message : String(error);
+        if (!res.headersSent)
+          sendJson(res, status, { error: message });
+        else
+          res.end(`\n${message}\n`);
+      }
+    });
+    server.on('error', reject);
+    server.listen(options.port, '127.0.0.1', () => {
+      port = (server.address() as { port: number }).port;
+      resolve({
+        url: `http://127.0.0.1:${port}/?token=${token}`,
+        close: () => new Promise<void>(done => server.close(() => done())),
+      });
+    });
+  });
+}

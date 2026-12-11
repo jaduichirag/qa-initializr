@@ -1,7 +1,7 @@
 {
   "name": "playwright-initializr",
   "version": "0.0.0",
-  "description": "Set up a Playwright test project from a visual screen",
+  "description": "Visual setup tool for Playwright test projects, with a page object layout, version picker and shareable team config",
   "license": "MIT",
   "author": "Chirag Panchal",
   "private": true,
@@ -9,5 +9,23 @@
     "type": "git",
     "url": "https://github.com/jaduichirag/qa-initializr.git",
     "directory": "packages/playwright-initializr"
-  }
+  },
+  "type": "module",
+  "bin": {
+    "playwright-initializr": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "playwright",
+    "test-automation",
+    "scaffolding",
+    "page-object-model",
+    "qa",
+    "generator"
+  ]
 }

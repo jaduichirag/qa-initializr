@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QA Initializr</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="favicon.svg" alt="" width="28" height="28">
+      <div>
+        <h1 id="tool-name">QA Initializr</h1>
+        <p class="muted" id="tool-subtitle">Set up a test project</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button type="button" class="ghost" id="import-button" title="Load a qa-standard.json file">Import config</button>
+      <button type="button" class="ghost" id="export-button" title="Save these choices as qa-standard.json">Export config</button>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <main class="layout">
+    <form id="form" class="panel form" autocomplete="off">
+      <section>
+        <h2><span class="step">1</span> Language</h2>
+        <div id="languages" class="cards" role="radiogroup" aria-label="Language"></div>
+      </section>
+
+      <section>
+        <h2><span class="step">2</span> Project</h2>
+        <div class="field-row">
+          <label class="field">
+            <span>Project name</span>
+            <input id="project-name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,99}" spellcheck="false">
+          </label>
+          <label class="field grow">
+            <span>Create it in this folder</span>
+            <input id="parent-dir" spellcheck="false">
+          </label>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="step">3</span> Packages and versions</h2>
+        <p class="muted small">Versions come live from the package registry. Required packages cannot be turned off.</p>
+        <div id="packages" class="package-list"></div>
+      </section>
+
+      <section>
+        <h2><span class="step">4</span> Features</h2>
+        <div id="features" class="toggles"></div>
+      </section>
+
+      <section>
+        <h2><span class="step">5</span> Browsers</h2>
+        <div id="browsers" class="chips" role="group" aria-label="Browsers"></div>
+      </section>
+    </form>
+
+    <section class="panel preview" aria-label="Preview">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-files" aria-selected="true" aria-controls="pane-files">Files <span class="count" id="file-count"></span></button>
+        <button type="button" role="tab" id="tab-commands" aria-selected="false" aria-controls="pane-commands">Commands</button>
+        <button type="button" role="tab" id="tab-output" aria-selected="false" aria-controls="pane-output">Output</button>
+      </div>
+
+      <div id="pane-files" role="tabpanel" aria-labelledby="tab-files" class="pane files-pane">
+        <nav id="tree" class="tree" aria-label="Project files"></nav>
+        <div class="viewer">
+          <div class="viewer-head"><span id="viewer-path"></span><button type="button" class="ghost small-button" id="copy-file">Copy</button></div>
+          <pre id="viewer"><code></code></pre>
+        </div>
+      </div>
+
+      <div id="pane-commands" role="tabpanel" aria-labelledby="tab-commands" class="pane" hidden>
+        <p class="muted small">These commands set up the project. The tool runs them for you when you click <strong>Create and install</strong>, or you can run them yourself.</p>
+        <ol id="commands" class="commands"></ol>
+      </div>
+
+      <div id="pane-output" role="tabpanel" aria-labelledby="tab-output" class="pane" hidden>
+        <pre id="output" class="output" aria-live="polite">Nothing has run yet.</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="actionbar">
+    <div id="status" class="muted" aria-live="polite"></div>
+    <div class="actions">
+      <button type="button" class="ghost" id="zip-button">Download zip</button>
+      <button type="button" class="secondary" id="create-button">Create files only</button>
+      <button type="button" class="primary" id="install-button">Create and install</button>
+      <label class="check"><input type="checkbox" id="run-tests" checked> Run sample tests</label>
+    </div>
+  </footer>
+</body>
+</html>

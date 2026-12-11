@@ -1,0 +1,64 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  # Creates each project with the built tool and runs its sample tests.
+  generated:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        project:
+          - { tool: playwright, language: typescript }
+          - { tool: playwright, language: javascript }
+          - { tool: playwright, language: python }
+          - { tool: selenium, language: python }
+          - { tool: selenium, language: java }
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.project.tool }}-${{ matrix.project.language }} (${{ matrix.os }})
+    env:
+      CI: true
+      HEADLESS: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        if: matrix.project.language == 'python'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        if: matrix.project.language == 'java'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - run: npm run build
+      - name: Create the project and run its tests
+        shell: bash
+        run: |
+          cli=packages/${{ matrix.project.tool }}-initializr/dist/cli.js
+          node $cli --example ${{ matrix.project.language }} > config.json
+          mkdir out
+          node $cli --config config.json --out out --test

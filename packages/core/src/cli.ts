@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util';
 import { combosFor, findCombo } from './catalog.ts';
 import { checkProject, updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, schemaUrl, validateConfig } from './config.ts';
+import { cloneRepo, detectProject, detectProjects, importedPlan, latestConfig, packageReport, parseGitUrl } from './import.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
 import { startServer } from './server.ts';
@@ -67,6 +68,10 @@ Usage:
       Check an existing project against a team standard. Exits with 1 when it breaks a rule.
   ${o.toolName} --update --preset <file or https URL> [--dir folder] [--dry-run]
       Change the versions of an existing project so it follows the standard.
+  ${o.toolName} --import <https Git URL> [--branch name] [--out folder] [--update] [--install] [--test] [--json]
+      Download a test project from GitHub, Azure Repos, GitLab or Bitbucket, find its framework,
+      language and design pattern, and compare its packages with the newest versions.
+      For a private repository, set the QA_GIT_TOKEN environment variable to a token that can read it.
 
 Options:
   --port <number>   Port for the setup page (default: a free port)
@@ -76,6 +81,8 @@ Options:
   --install         After creating the project, run its setup commands
   --test            After setting up, run the sample tests (implies --install)
   --dir <folder>    Project to check or update (default: the current folder)
+  --branch <name>   With --import, the branch to download (default: the repository's default)
+  --update          With --import, set every package to its newest version
   --json            With --check, print the findings as JSON
   --dry-run         With --update, show the changes without writing them
   -h, --help        Show this help
@@ -100,6 +107,8 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
         'check': { type: 'boolean' },
         'update': { type: 'boolean' },
         'dir': { type: 'string' },
+        'import': { type: 'string' },
+        'branch': { type: 'string' },
         'json': { type: 'boolean' },
         'dry-run': { type: 'boolean' },
         'help': { type: 'boolean', short: 'h' },
@@ -143,6 +152,9 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
       return 2;
     }
   }
+
+  if (values.import !== undefined)
+    return runImport(values.import, { branch: values.branch, out: values.out ?? '.', update: !!values.update, install: !!values.install || !!values.test, test: !!values.test, json: !!values.json });
 
   if (values.check || values.update) {
     if (!preset) {
@@ -263,4 +275,80 @@ function runUpdate(preset: ProjectConfig, dir: string, dryRun: boolean): number 
   if (result.changes.length && !dryRun)
     console.log(`\nNow run: ${result.installCommand}`);
   return result.manual.length ? 1 : 0;
+}
+
+interface ImportOptions {
+  branch?: string;
+  out: string;
+  update: boolean;
+  install: boolean;
+  test: boolean;
+  json: boolean;
+}
+
+async function runImport(link: string, options: ImportOptions): Promise<number> {
+  let source;
+  try {
+    source = parseGitUrl(link);
+  } catch (error) {
+    console.error((error as Error).message);
+    return 2;
+  }
+  const target = path.resolve(options.out, source.repoName);
+  const log = (text: string) => {
+    if (!options.json)
+      process.stdout.write(text);
+  };
+  try {
+    await cloneRepo(source, target, { branch: options.branch, token: process.env.QA_GIT_TOKEN }, log);
+  } catch (error) {
+    console.error((error as Error).message);
+    return 1;
+  }
+  let projects = detectProjects(target);
+  if (source.subdir)
+    projects = projects.filter(p => p.path === source.subdir || p.path.startsWith(source.subdir + '/'));
+  if (!projects.length) {
+    console.error(`No Playwright or Selenium test project found in ${target}.`);
+    return 1;
+  }
+  const results = [];
+  for (const project of projects) {
+    const dir = path.join(target, project.path);
+    let packages = await packageReport(project, dir);
+    let update;
+    if (options.update) {
+      update = updateProject(latestConfig(project, packages), project.combo, dir);
+      packages = await packageReport(detectProject(dir) ?? project, dir);
+    }
+    results.push({ path: project.path || '.', dir, combo: project.combo.id, pattern: project.config.pattern, notes: project.notes, packages, update });
+  }
+  if (options.json) {
+    console.log(JSON.stringify({ repoDir: target, projects: results }, null, 2));
+  } else {
+    for (const r of results) {
+      console.log(`\nFound ${r.combo} (${r.pattern}) in ${r.path}`);
+      for (const note of r.notes)
+        console.log(`  ${note}`);
+      for (const p of r.packages) {
+        const mark = p.status === 'up-to-date' ? 'ok      ' : p.status === 'outdated' ? 'update  ' : p.status === 'missing' ? 'missing ' : '?       ';
+        console.log(`  ${mark}${p.name} ${p.current ?? p.spec ?? '-'}${p.status === 'up-to-date' ? '' : ` -> ${p.latest}`}`);
+      }
+      if (r.update) {
+        for (const change of r.update.changes)
+          console.log(`  changed: ${change}`);
+        for (const manual of r.update.manual)
+          console.log(`  to do: ${manual}`);
+      }
+    }
+  }
+  if (options.install) {
+    const first = projects[0];
+    const dir = path.join(target, first.path);
+    if (projects.length > 1)
+      console.log(`\nSetting up the first project only: ${first.path || '.'}`);
+    const ok = await runSetup(importedPlan(first, dir), dir, options.test, text => process.stdout.write(text));
+    return ok ? 0 : 1;
+  }
+  return 0;
 }

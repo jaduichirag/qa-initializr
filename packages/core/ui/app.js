@@ -691,7 +691,7 @@ function exportConfig() {
 
 function setBusy(busy) {
   state.busy = busy;
-  for (const id of ['zip-button', 'create-button', 'install-button', 'import-button'])
+  for (const id of ['zip-button', 'create-button', 'install-button', 'import-button', 'git-button'])
     $(id).disabled = busy;
 }
 
@@ -787,6 +787,162 @@ async function createProject(install) {
   }
 }
 
+// ---------- Importing a project from Git ----------
+
+function showGitPanel(on) {
+  $('form').classList.toggle('importing', on);
+  document.body.classList.toggle('importing', on);
+  $('git-panel').hidden = !on;
+  if (on) {
+    if (!$('git-dir').value)
+      $('git-dir').value = $('parent-dir').value || state.catalog.parentDir;
+    $('git-url').focus();
+  }
+}
+
+/** Runs setup commands on the server and moves the checklist along as each one starts. */
+async function streamCommands(pathname, body, commands, firstStep) {
+  const output = $('output');
+  const response = await api(pathname, body);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let all = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done)
+      break;
+    all += value;
+    output.textContent += value;
+    output.parentElement.scrollTop = output.parentElement.scrollHeight;
+    for (const match of value.matchAll(/^\$ (.+)$/gm)) {
+      const index = commands.findIndex(c => c.line === match[1].trim());
+      if (index >= 0)
+        progress.reach(index + firstStep);
+    }
+  }
+  return all.includes('[qa-initializr] success');
+}
+
+async function importFromGit() {
+  const url = $('git-url').value.trim();
+  if (!url) {
+    showBanner('Paste the link of the repository.');
+    $('git-url').focus();
+    return;
+  }
+  showBanner('');
+  setBusy(true);
+  $('git-import').disabled = true;
+  selectTab('output');
+  $('output').textContent = '';
+  $('git-result').replaceChildren();
+  progress.start('Importing the project', [
+    { label: 'Downloading the repository', hint: 'only the newest commit' },
+    { label: 'Finding the framework, language and design pattern' },
+    { label: 'Comparing the packages with the newest versions' },
+  ]);
+  progress.reach(0);
+  const slowSteps = setTimeout(() => progress.reach(1), 2500);
+  try {
+    const result = await (await api('/api/import', {
+      url,
+      branch: $('git-branch').value.trim(),
+      token: $('git-token').value,
+      parentDir: $('git-dir').value.trim(),
+    })).json();
+    $('output').textContent = result.log;
+    if (!result.projects.length) {
+      progress.finish(false, 'No Playwright or Selenium test project found');
+      $('git-result').replaceChildren(el('p', { class: 'trust' },
+          `The repository was downloaded to ${result.repoDir}, but no folder in it has a Playwright or Selenium project. The tool looks for package.json, requirements.txt, pom.xml, a .csproj file or a Gemfile up to three folders deep.`));
+      setStatus('');
+      return;
+    }
+    progress.finish(true, `Found ${result.projects.length === 1 ? 'a test project' : `${result.projects.length} test projects`}`);
+    setStatus(`Imported into ${result.repoDir}`, 'ok');
+    $('git-result').replaceChildren(...result.projects.map(renderFound));
+  } catch (error) {
+    progress.finish(false, 'The import did not work');
+    showBanner(error.message);
+    setStatus('');
+  } finally {
+    clearTimeout(slowSteps);
+    // The token is used once; do not keep it in the page.
+    $('git-token').value = '';
+    $('git-import').disabled = false;
+    setBusy(false);
+  }
+}
+
+function renderFound(project) {
+  const combo = state.catalog.combos.find(c => c.id === project.comboId);
+  const pattern = state.catalog.patterns.find(p => p.id === project.config.pattern);
+  const card = el('div', { class: 'found' });
+  const statusLabel = { 'up-to-date': 'up to date', 'outdated': 'update available', 'updated': 'updated, install next', 'missing': 'missing', 'unknown': 'version unclear' };
+  const outdated = project.packages.filter(p => p.status === 'outdated' || (p.status === 'missing' && p.required));
+  const render = () => card.replaceChildren(
+      el('h3', {}, `${combo.framework === 'playwright' ? 'Playwright' : 'Selenium'} · ${combo.languageLabel} · ${pattern ? pattern.label : project.config.pattern}`),
+      el('p', { class: 'muted small' }, `Folder: ${project.dir}`),
+      project.notes.length ? el('ul', {}, project.notes.map(n => el('li', {}, n))) : null,
+      el('table', { class: 'pkg-table' },
+          el('thead', {}, el('tr', {}, el('th', {}, 'Package'), el('th', {}, 'Project uses'), el('th', {}, 'Newest'), el('th', {}, ''))),
+          el('tbody', {}, project.packages.map(p => el('tr', {},
+              el('td', {}, p.name),
+              el('td', {}, p.current ?? (p.spec || '-')),
+              el('td', {}, p.latest ?? '-'),
+              el('td', {}, el('span', { class: `state ${p.status}` }, statusLabel[p.status]),
+                  p.major ? el('span', { class: 'state major', title: 'A new major version can need changes to your code.' }, 'major') : null))))),
+      el('div', { class: 'git-actions' },
+          outdated.length ? el('button', { type: 'button', class: 'primary', onclick: () => updateImported(project, card) },
+              `Update ${outdated.length} package${outdated.length === 1 ? '' : 's'} to newest`)
+            : project.packages.some(p => p.status === 'updated') ? el('span', { class: 'state updated' }, 'Updated: install to apply')
+            : el('span', { class: 'state up-to-date' }, 'All packages are up to date'),
+          el('button', { type: 'button', class: 'ghost', onclick: () => runImported(project) }, 'Install and run tests'),
+          el('button', { type: 'button', class: 'ghost', title: 'Load these choices into the form, for example to export them as a team standard', onclick: () => useInForm(project) }, 'Use these choices in the form')),
+      el('p', { class: 'trust' }, 'Install and run tests runs this repository\'s code on your computer. Do it only for repositories you trust.'));
+  render();
+  return card;
+}
+
+async function updateImported(project, card) {
+  setBusy(true);
+  try {
+    const result = await (await api('/api/import/update', { projectDir: project.dir })).json();
+    selectTab('output');
+    $('output').textContent += `\nUpdated ${project.dir}\n${result.changes.map(c => `  ${c}`).join('\n') || '  Nothing to change.'}\n${result.manual.length ? `To do by hand:\n${result.manual.map(m => `  ${m}`).join('\n')}\n` : ''}Then run: ${result.installCommand}\n`;
+    card.replaceWith(renderFound(result.project));
+    setStatus(`Updated ${result.changes.length} package${result.changes.length === 1 ? '' : 's'}. Install and run tests to try them.`, 'ok');
+  } catch (error) {
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function runImported(project) {
+  setBusy(true);
+  selectTab('output');
+  $('output').textContent = '';
+  const commands = [...project.setupCommands, project.testCommand];
+  progress.start(`Setting up ${project.config.projectName}`, commands.map(c => c === project.testCommand ? { label: 'Running the tests' } : stepLabel(c)));
+  progress.reach(0);
+  try {
+    const ok = await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0);
+    progress.finish(ok, ok ? 'Installed, and the tests passed' : 'A step failed. The output below says why.');
+    setStatus(ok ? `Ready: ${project.dir}` : 'A command failed. See the output.', ok ? 'ok' : 'error');
+  } catch (error) {
+    progress.finish(false, 'Could not run the project');
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+function useInForm(project) {
+  showGitPanel(false);
+  selectCombo(project.comboId, { ...project.config, standard: undefined });
+  setStatus(`Loaded the choices of ${project.config.projectName}. Export config saves them as qa-standard.json.`, 'ok');
+}
+
 async function start() {
   try {
     state.catalog = await (await api('/api/catalog')).json();
@@ -814,6 +970,13 @@ async function start() {
       importConfig(file);
   });
   $('export-button').addEventListener('click', exportConfig);
+  $('git-button').addEventListener('click', () => showGitPanel(true));
+  $('git-close').addEventListener('click', () => showGitPanel(false));
+  $('git-import').addEventListener('click', importFromGit);
+  $('git-url').addEventListener('keydown', event => {
+    if (event.key === 'Enter')
+      importFromGit();
+  });
   $('zip-button').addEventListener('click', downloadZip);
   $('create-button').addEventListener('click', () => createProject(false));
   $('install-button').addEventListener('click', () => createProject(true));

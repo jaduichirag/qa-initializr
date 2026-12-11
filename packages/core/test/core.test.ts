@@ -560,3 +560,104 @@ describe('samples', () => {
     assert.ok(paths('bdd').includes('features/.gitkeep'));
   });
 });
+
+describe('import', async () => {
+  const { detectProjects, detectPattern, parseGitUrl, gitEnvironment, ImportError } = await import('../src/import.ts');
+
+  it('finds the framework, language and pattern of every generated project', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-detect-'));
+    try {
+      for (const combo of combos) {
+        for (const pattern of combo.patterns.map(p => p.id)) {
+          for (const samples of [true, false]) {
+            const config = validateConfig({ ...defaultConfig(combo), projectName: 'p', pattern, samples, extras: ['github-actions'] }).config!;
+            const dir = writeProject(buildPlan(config, combo), path.join(root, `${combo.id}-${pattern}-${samples}`), 'p');
+            const [found] = detectProjects(dir);
+            assert.ok(found, `${combo.id} ${pattern}: nothing found`);
+            assert.equal(found.combo.id, combo.id, `${combo.id} ${pattern}`);
+            assert.equal(found.config.pattern, pattern, `${combo.id} ${pattern} ${samples}`);
+            assert.equal(found.config.samples, samples);
+            assert.ok(found.config.extras.includes('github-actions'), `${combo.id}: CI not found`);
+            for (const pkg of combo.packages)
+              assert.equal(found.config.packages[pkg.name], config.packages[pkg.name], `${combo.id} ${pkg.name}`);
+          }
+        }
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('finds a test project in a subfolder of a repository', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-detect-'));
+    try {
+      fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ name: 'app', dependencies: { express: '5.0.0' } }));
+      const combo = combos.find(c => c.id === 'selenium-python')!;
+      writeProject(buildPlan(defaultConfig(combo), combo), path.join(root, 'qa'), 'e2e');
+      const found = detectProjects(root);
+      assert.equal(found.length, 1);
+      assert.equal(found[0].path, 'qa/e2e');
+      assert.equal(found[0].combo.id, 'selenium-python');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('guesses patterns from folders', () => {
+    assert.equal(detectPattern(['features/a.feature', 'steps/a.ts']).pattern, 'bdd');
+    assert.equal(detectPattern(['src/test/resources/features/login.feature']).pattern, 'bdd');
+    assert.equal(detectPattern(['pages/A.ts', 'keywords/k.ts', 'test-cases/a.csv']).pattern, 'hybrid');
+    assert.equal(detectPattern(['keywords/k.ts', 'test-cases/a.csv']).pattern, 'keyword-driven');
+    assert.equal(detectPattern(['testdata/users.json', 'tests/a.spec.ts']).pattern, 'data-driven');
+    assert.equal(detectPattern(['pages/A.ts', 'tests/a.spec.ts']).pattern, 'pom');
+  });
+
+  it('reads GitHub, GitLab, Azure Repos and Bitbucket links', () => {
+    assert.deepEqual(parseGitUrl('https://github.com/owner/repo'), { cloneUrl: 'https://github.com/owner/repo.git', provider: 'github', repoName: 'repo' });
+    assert.deepEqual(parseGitUrl('https://github.com/owner/repo.git'), { cloneUrl: 'https://github.com/owner/repo.git', provider: 'github', repoName: 'repo' });
+    assert.deepEqual(parseGitUrl('https://github.com/owner/repo/tree/develop/tests/e2e?x=1'),
+        { cloneUrl: 'https://github.com/owner/repo.git', provider: 'github', repoName: 'repo', branch: 'develop', subdir: 'tests/e2e' });
+    assert.deepEqual(parseGitUrl('https://gitlab.com/group/sub/repo/-/tree/main/qa'),
+        { cloneUrl: 'https://gitlab.com/group/sub/repo.git', provider: 'gitlab', repoName: 'repo', branch: 'main', subdir: 'qa' });
+    assert.deepEqual(parseGitUrl('https://org@dev.azure.com/org/My%20Project/_git/web-tests'),
+        { cloneUrl: 'https://dev.azure.com/org/My%20Project/_git/web-tests', provider: 'azure-devops', repoName: 'web-tests' });
+    assert.equal(parseGitUrl('https://org.visualstudio.com/Proj/_git/repo').provider, 'azure-devops');
+    assert.equal(parseGitUrl('https://bitbucket.org/team/repo/src/main/').cloneUrl, 'https://bitbucket.org/team/repo.git');
+  });
+
+  it('refuses links that are not plain https', () => {
+    for (const bad of ['git@github.com:o/r.git', 'ssh://github.com/o/r', 'file:///etc', 'http://github.com/o/r', 'ext::sh -c x', '--upload-pack=x', 'https://user:secret@github.com/o/r', 'https://github.com/o'])
+      assert.throws(() => parseGitUrl(bad), ImportError, bad);
+  });
+
+  it('passes the token to git only through the environment', () => {
+    const source = parseGitUrl('https://dev.azure.com/org/p/_git/r');
+    const env = gitEnvironment(source, 'secret-pat');
+    const header = Object.entries(env).find(([k, v]) => k.startsWith('GIT_CONFIG_VALUE') && v.startsWith('Authorization'))!;
+    assert.equal(Buffer.from(header[1].replace('Authorization: Basic ', ''), 'base64').toString(), 'token:secret-pat');
+    assert.equal(env.GIT_TERMINAL_PROMPT, '0');
+    assert.ok(Object.values(env).includes('never'));
+    assert.ok(!Object.values(gitEnvironment(source)).some(v => v.startsWith('Authorization')));
+  });
+});
+
+describe('import endpoints', () => {
+  it('refuse bad links and folders the server did not clone', async () => {
+    const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const post = (pathname: string, body: object) => request(`${url.origin}${pathname}`, { method: 'POST', headers, body });
+      for (const link of ['ssh://github.com/o/r', 'file:///C:/', 'https://user:pass@github.com/o/r', '--upload-pack=x']) {
+        const response = await post('/api/import', { url: link, parentDir: os.tmpdir() });
+        assert.equal(response.status, 400, link);
+      }
+      assert.equal((await post('/api/import', { url: 'https://github.com/o/r', parentDir: os.tmpdir(), folderName: '../x' })).status, 400);
+      assert.equal((await post('/api/import/run', { projectDir: os.tmpdir(), runTests: true })).status, 400);
+      assert.equal((await post('/api/import/update', { projectDir: os.tmpdir() })).status, 400);
+      assert.equal((await request(`${url.origin}/api/import`, { method: 'POST', body: { url: 'https://github.com/o/r' } })).status, 403);
+    } finally {
+      await server.close();
+    }
+  });
+});

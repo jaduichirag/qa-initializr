@@ -25,6 +25,7 @@
           <option value="selenium">Selenium</option>
         </select>
       </label>
+      <button type="button" class="ghost" id="git-button" title="Download an existing test project from GitHub, Azure Repos, GitLab or Bitbucket">Import from Git</button>
       <button type="button" class="ghost" id="import-button" title="Load a qa-standard.json file">Import config</button>
       <button type="button" class="ghost" id="export-button" title="Save these choices as qa-standard.json">Export config</button>
       <input type="file" id="import-file" accept=".json,application/json" hidden>
@@ -36,6 +37,36 @@
 
   <main class="layout">
     <form id="form" class="panel form" autocomplete="off">
+      <section id="git-panel" class="git-panel" hidden aria-labelledby="git-title">
+        <div class="git-head">
+          <h2 id="git-title">Import a project from Git</h2>
+          <button type="button" class="ghost small-button" id="git-close">Back to new project</button>
+        </div>
+        <p class="muted small">Download an existing Playwright or Selenium project from GitHub, Azure Repos, GitLab or Bitbucket. The tool finds its framework, language and design pattern, and compares its packages with the newest versions.</p>
+        <label class="field">
+          <span>Repository link</span>
+          <input id="git-url" spellcheck="false" placeholder="https://github.com/owner/repo or https://dev.azure.com/org/project/_git/repo">
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>Branch (optional)</span>
+            <input id="git-branch" spellcheck="false" placeholder="default branch">
+          </label>
+          <label class="field grow">
+            <span>Download it into this folder</span>
+            <input id="git-dir" spellcheck="false">
+          </label>
+        </div>
+        <label class="field">
+          <span>Access token (only for private repositories)</span>
+          <input id="git-token" type="password" autocomplete="off" spellcheck="false" placeholder="GitHub, Azure DevOps, GitLab or Bitbucket token with read access">
+        </label>
+        <p class="muted small">The token is given to git for this one download. It is not saved in the project, in the config or anywhere else.</p>
+        <div class="git-actions">
+          <button type="button" class="primary" id="git-import">Import</button>
+        </div>
+        <div id="git-result" class="git-result"></div>
+      </section>
       <section>
         <h2><span class="step">1</span> Language</h2>
         <div id="languages" class="cards" role="radiogroup" aria-label="Language"></div>

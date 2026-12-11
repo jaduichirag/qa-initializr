@@ -73,7 +73,7 @@ button.ghost { background: transparent; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-input:not([type]), input[type=text], select {
+input:not([type]), input[type=text], input[type=password], select {
   border: 1px solid var(--border);
   background: var(--panel);
   border-radius: 8px;
@@ -125,6 +125,27 @@ button.link { border: none; background: none; padding: 0; margin-left: 6px; colo
 }
 
 .form { padding: 18px; overflow: auto; }
+.form.importing > section:not(#git-panel) { display: none; }
+.git-panel { display: flex; flex-direction: column; gap: 12px; }
+.git-panel[hidden] { display: none; }
+.git-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.git-head h2 { margin: 0; }
+.git-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.git-result { display: flex; flex-direction: column; gap: 14px; }
+.found { border: 1px solid var(--border); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.found h3 { margin: 0; font-size: 15px; }
+.found ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.pkg-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pkg-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+.pkg-table td { padding: 5px 6px; border-bottom: 1px solid var(--border); font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; }
+.pkg-table td:last-child { font-family: inherit; }
+.state { display: inline-block; white-space: nowrap; border-radius: 999px; padding: 0 8px; font-size: 11.5px; font-weight: 600; }
+.state.up-to-date { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.state.outdated { background: var(--accent-soft); color: var(--accent); }
+.state.updated { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.state.major { background: var(--danger-soft); color: var(--danger); margin-left: 4px; }
+.state.missing, .state.unknown { background: var(--danger-soft); color: var(--danger); }
+.trust { font-size: 12.5px; color: var(--muted); border-left: 3px solid var(--accent); padding-left: 10px; }
 .form section + section { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
 
 .step {
@@ -330,3 +351,6 @@ button.link { border: none; background: none; padding: 0; margin-left: 6px; colo
 }
 
 .check:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
+
+/* While importing, the buttons for a new project do not apply. */
+body.importing #zip-button, body.importing #create-button, body.importing #install-button, body.importing label:has(#run-tests) { display: none; }

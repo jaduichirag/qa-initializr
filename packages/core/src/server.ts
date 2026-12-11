@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { allPackages, combos as allCombos, findCombo, patternInfo, patternOrder } from './catalog.ts';
+import { updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from './config.ts';
+import { cloneRepo, detectProject, detectProjects, ImportError, importedPlan, latestConfig, packageReport, parseGitUrl, type DetectedProject } from './import.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
 import type { Framework, ProjectConfig } from './types.ts';
@@ -64,6 +66,8 @@ async function readJson(req: http.IncomingMessage): Promise<any> {
 export function startServer(options: ServerOptions): Promise<RunningServer> {
   const token = randomBytes(24).toString('hex');
   const createdDirs = new Set<string>();
+  /** Test projects found in repositories that this server cloned, by folder. */
+  const importedProjects = new Map<string, DetectedProject>();
   const preset = options.preset;
   // A preset is made for one language, so only that language is offered.
   // Both frameworks are offered, the tool's own first, so the page can switch between them.
@@ -124,6 +128,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       throw new HttpError(404, 'Not found.');
 
     const body = await readJson(req);
+    if (url.pathname.startsWith('/api/import')) {
+      await handleImport(url.pathname, body, res);
+      return;
+    }
     if (url.pathname === '/api/validate') {
       const result = validateConfig(body.config);
       sendJson(res, 200, { config: result.config ?? null, errors: result.errors });
@@ -173,6 +181,91 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       // An empty framework has no tests to run.
       const ok = await runSetup(plan, projectDir, body.runTests === true && config.samples, text => res.write(text));
+      res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
+      return;
+    }
+    throw new HttpError(404, 'Not found.');
+  }
+
+  /** Describes a found test project for the page, with its package versions. */
+  async function describeProject(project: DetectedProject, dir: string) {
+    const plan = importedPlan(project, dir);
+    return {
+      path: project.path,
+      dir,
+      comboId: project.combo.id,
+      config: project.config,
+      notes: project.notes,
+      packages: await packageReport(project, dir),
+      setupCommands: plan.setupCommands.map(c => ({ label: c.label, line: commandLine(c) })),
+      testCommand: { label: plan.testCommand.label, line: commandLine(plan.testCommand) },
+    };
+  }
+
+  function importedProject(value: unknown): { dir: string, project: DetectedProject } {
+    const dir = path.resolve(String(value ?? ''));
+    const project = importedProjects.get(dir);
+    // Only work on folders that this server cloned.
+    if (!project)
+      throw new HttpError(400, 'Import the project first.');
+    return { dir, project };
+  }
+
+  async function handleImport(pathname: string, body: Record<string, any>, res: http.ServerResponse) {
+    if (pathname === '/api/import') {
+      if (typeof body.parentDir !== 'string' || !body.parentDir.trim())
+        throw new HttpError(400, 'Choose a folder to put the project in.');
+      let source;
+      try {
+        source = parseGitUrl(String(body.url ?? ''));
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message);
+      }
+      const folderName = typeof body.folderName === 'string' && body.folderName.trim() ? body.folderName.trim() : source.repoName;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(folderName))
+        throw new HttpError(400, 'The folder name may use only letters, digits, ".", "_" and "-".');
+      const target = path.resolve(body.parentDir.trim(), folderName);
+      const existed = fs.existsSync(target);
+      let log = '';
+      try {
+        await cloneRepo(source, target, {
+          branch: typeof body.branch === 'string' ? body.branch.trim() : undefined,
+          token: typeof body.token === 'string' ? body.token : undefined,
+        }, text => log += text);
+      } catch (error) {
+        // Remove a half-cloned folder, but only one that this call created.
+        if (!existed && fs.existsSync(target))
+          fs.rmSync(target, { recursive: true, force: true });
+        if (error instanceof ImportError)
+          throw new HttpError(400, error.message);
+        throw error;
+      }
+      let projects = detectProjects(target);
+      if (source.subdir)
+        projects = projects.filter(p => p.path === source.subdir || p.path.startsWith(source.subdir + '/'));
+      const described = [];
+      for (const project of projects) {
+        const dir = path.join(target, project.path);
+        importedProjects.set(dir, project);
+        described.push(await describeProject(project, dir));
+      }
+      sendJson(res, 200, { repoDir: target, log, projects: described });
+      return;
+    }
+    if (pathname === '/api/import/update') {
+      const { dir, project } = importedProject(body.projectDir);
+      const report = await packageReport(project, dir);
+      const result = updateProject(latestConfig(project, report), project.combo, dir);
+      // Read the project again so the page shows the new versions.
+      const fresh = detectProject(dir) ?? project;
+      importedProjects.set(dir, { ...fresh, path: project.path });
+      sendJson(res, 200, { ...result, project: await describeProject({ ...fresh, path: project.path }, dir) });
+      return;
+    }
+    if (pathname === '/api/import/run') {
+      const { dir, project } = importedProject(body.projectDir);
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      const ok = await runSetup(importedPlan(project, dir), dir, body.runTests === true, text => res.write(text));
       res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
       return;
     }

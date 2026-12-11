@@ -205,5 +205,6 @@ jobs:
           case "${{ matrix.project.language }}" in
             typescript) npx tsc --noEmit ;;
             python) .venv/bin/python -c "import conftest, pages.base_page" ;;
-            ruby) bundle exec ruby -e "require_relative 'spec/spec_helper'" ;;
+            # No specs yet: rspec loads spec_helper and its support files, and passes with 0 examples.
+            ruby) bundle exec rspec ;;
           esac

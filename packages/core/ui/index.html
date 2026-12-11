@@ -105,13 +105,21 @@
       </div>
 
       <div id="pane-output" role="tabpanel" aria-labelledby="tab-output" class="pane" hidden>
-        <pre id="output" class="output" aria-live="polite">Nothing has run yet.</pre>
+        <div id="progress" class="progress" hidden>
+          <div class="progress-head">
+            <span id="progress-spinner" class="spinner" aria-hidden="true"></span>
+            <strong id="progress-title"></strong>
+            <span id="progress-time" class="muted small"></span>
+          </div>
+          <ol id="progress-steps" class="steps"></ol>
+        </div>
+        <pre id="output" class="output" aria-live="off">Nothing has run yet.</pre>
       </div>
     </section>
   </main>
 
   <footer class="actionbar">
-    <div id="status" class="muted" aria-live="polite"></div>
+    <div id="status" class="muted" aria-live="polite"><span id="status-spinner" class="spinner" aria-hidden="true" hidden></span><span id="status-text"></span></div>
     <div class="actions">
       <button type="button" class="ghost" id="zip-button">Download zip</button>
       <button type="button" class="secondary" id="create-button">Create files only</button>

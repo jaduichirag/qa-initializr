@@ -113,8 +113,77 @@ function showBanner(message, kind = 'error') {
 }
 
 function setStatus(message, kind = '') {
-  $('status').textContent = message;
+  $('status-text').textContent = message;
   $('status').className = kind;
+  $('status-spinner').hidden = kind !== 'busy';
+}
+
+/** The checklist in the Output tab that shows what is happening while a project is created. */
+const progress = {
+  steps: [],
+  timer: null,
+  started: 0,
+
+  start(title, steps) {
+    this.steps = steps.map(step => ({ ...step, state: 'pending' }));
+    this.started = Date.now();
+    $('progress').hidden = false;
+    $('progress').classList.remove('done');
+    $('progress-title').textContent = title;
+    clearInterval(this.timer);
+    this.timer = setInterval(() => this.renderTime(), 1000);
+    this.renderTime();
+    this.render();
+  },
+
+  /** Marks the steps before `index` as done and `index` as running. */
+  reach(index) {
+    this.steps.forEach((step, i) => {
+      if (i < index)
+        step.state = 'done';
+      else if (i === index)
+        step.state = 'active';
+    });
+    this.render();
+    const step = this.steps[index];
+    if (step)
+      setStatus(`${step.label}...`, 'busy');
+  },
+
+  finish(ok, title) {
+    clearInterval(this.timer);
+    this.renderTime();
+    for (const step of this.steps) {
+      if (step.state === 'active')
+        step.state = ok ? 'done' : 'failed';
+      else if (ok && step.state === 'pending')
+        step.state = 'done';
+    }
+    $('progress').classList.add('done');
+    $('progress-title').textContent = title;
+    this.render();
+  },
+
+  renderTime() {
+    const seconds = Math.round((Date.now() - this.started) / 1000);
+    $('progress-time').textContent = seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  },
+
+  render() {
+    $('progress-steps').replaceChildren(...this.steps.map(step => el('li', { class: step.state },
+        el('span', {}, step.label), step.hint ? el('span', { class: 'step-hint' }, step.hint) : null)));
+  },
+};
+
+/** A friendly name for a setup command, from its plan label and command line. */
+function stepLabel(command) {
+  if (/playwright install/.test(command.line))
+    return { label: 'Downloading browsers', hint: 'the first time can take a few minutes' };
+  if (/venv/.test(command.line))
+    return { label: 'Creating a Python virtual environment' };
+  if (/npm install|pip install|bundle install|dotnet build|mvn .*test-compile/.test(command.line))
+    return { label: 'Installing packages', hint: command.line.split(' ').slice(0, 2).join(' ') };
+  return { label: command.label };
 }
 
 function download(name, blob) {
@@ -642,18 +711,29 @@ async function createProject(install) {
     return;
   setBusy(true);
   const output = $('output');
+  const pattern = state.catalog.patterns.find(p => p.id === (state.config.pattern || 'pom'));
+  const frameworkLabel = `${state.combo.languageLabel} ${pattern ? pattern.label : ''} framework`;
+  const runTests = install && $('run-tests').checked;
+  const commands = install && state.plan ? [...state.plan.setupCommands, ...(runTests ? [state.plan.testCommand] : [])] : [];
+  const steps = [
+    { label: `Creating the ${frameworkLabel}`, hint: `${state.plan ? state.plan.files.length : ''} files and folders` },
+    ...commands.map(c => c === state.plan.testCommand ? { label: 'Running the sample tests' } : stepLabel(c)),
+  ];
+  selectTab('output');
+  output.textContent = '';
+  progress.start(`Setting up ${state.config.projectName}`, steps);
+  progress.reach(0);
   try {
     const { projectDir } = await (await api('/api/create', { config: state.config, parentDir: $('parent-dir').value })).json();
     state.projectDir = projectDir;
     output.textContent = `Created ${projectDir}\n`;
-    setStatus(`Created ${projectDir}`, 'ok');
     if (!install) {
-      selectTab('commands');
+      progress.finish(true, `Created the ${frameworkLabel}`);
+      setStatus(`Created ${projectDir}`, 'ok');
       return;
     }
-    selectTab('output');
-    setStatus('Installing... this can take a few minutes.');
-    const response = await api('/api/run', { config: state.config, projectDir, runTests: $('run-tests').checked });
+    progress.reach(1);
+    const response = await api('/api/run', { config: state.config, projectDir, runTests });
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let all = '';
     for (;;) {
@@ -662,13 +742,23 @@ async function createProject(install) {
         break;
       all += value;
       output.textContent += value;
+      // Each command starts with a "$ command" line; move the checklist along.
+      for (const match of value.matchAll(/^\$ (.+)$/gm)) {
+        const index = commands.findIndex(c => c.line === match[1].trim());
+        if (index >= 0)
+          progress.reach(index + 1);
+      }
       output.parentElement.scrollTop = output.parentElement.scrollHeight;
     }
-    if (all.includes('[qa-initializr] success'))
+    if (all.includes('[qa-initializr] success')) {
+      progress.finish(true, runTests ? 'Your framework is ready, and the sample tests passed' : 'Your framework is ready');
       setStatus(`Ready: ${projectDir}`, 'ok');
-    else
+    } else {
+      progress.finish(false, 'A step failed. The output below says why.');
       setStatus('A setup command failed. See the output.', 'error');
+    }
   } catch (error) {
+    progress.finish(false, 'Could not create the project');
     showBanner(error.message);
     setStatus('');
   } finally {

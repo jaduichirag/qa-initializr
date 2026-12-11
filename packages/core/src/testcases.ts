@@ -626,15 +626,39 @@ const isDialog = (action: StepAction) => action === 'acceptAlert' || action === 
  */
 export function dialogsFirst(steps: TestStep[]): TestStep[] {
   const out: TestStep[] = [];
+  let count = 0;
   steps.forEach((step, k) => {
     const before = steps[k - 1]?.action;
     // Only the alert right after a step moves: a second one is for a later alert, as in Selenium.
-    if (isDialog(step.action) && before && !isDialog(before) && !opensBlock(before) && before !== 'else' && before !== 'end' && before !== 'note')
+    if (isDialog(step.action) && before && !isDialog(before) && !opensBlock(before) && before !== 'else' && before !== 'end' && before !== 'note') {
       out.splice(out.length - 1, 0, step);
-    else
+      // The step that opens the alert waits until it was handled, so that the next alert
+      // handler is not set while this alert is still to come (an alert can open a little later).
+      const id = `alert${++count}`;
+      dialogIds.set(step, id);
+      dialogOpeners.set(steps[k - 1], id);
+    } else {
       out.push(step);
+    }
   });
   return out;
+}
+
+/** For a moved alert step: the name of its variable. For the step that opens it: the same name. */
+const dialogIds = new WeakMap<TestStep, string>();
+const dialogOpeners = new WeakMap<TestStep, string>();
+
+/** After the step that opens an alert: wait until the alert was handled. */
+function dialogWait(lang: 'js' | 'py' | 'java' | 'cs', step: TestStep): string {
+  const id = dialogOpeners.get(step);
+  if (!id)
+    return '';
+  switch (lang) {
+    case 'js': return `\nawait ${id};`;
+    case 'py': return `\nfor _ in range(300):\n    if ${id}:\n        break\n    page.wait_for_timeout(100)\nassert ${id}, "The alert did not open"`;
+    case 'java': return `\nfor (int waited = 0; waited < 300 && !${id}[0]; waited++)\n  page.waitForTimeout(100);\nif (!${id}[0])\n  throw new AssertionError("The alert did not open");`;
+    case 'cs': return `\nfor (var waited = 0; waited < 300 && !${id}; waited++)\n    await _page.WaitForTimeoutAsync(100);\nif (!${id})\n    throw new Exception("The alert did not open");`;
+  }
 }
 
 /** A step's code in a test.step, named after the step. A step that is only a comment stays as it is. */
@@ -692,8 +716,12 @@ function pwJsStep(step: TestStep, scope?: Scope, page = 'page', root = page): st
     case 'goForward': return `await ${page}.goForward();`;
     case 'reload': return `await ${page}.reload();`;
     // Set before the step that opens the alert (see dialogsFirst).
-    case 'acceptAlert': return `${page}.once('dialog', dialog => dialog.accept(${step.value ? v : ''}));`;
-    case 'dismissAlert': return `${page}.once('dialog', dialog => dialog.dismiss());`;
+    case 'acceptAlert':
+    case 'dismissAlert': {
+      const handle = step.action === 'acceptAlert' ? `dialog.accept(${step.value ? v : ''})` : 'dialog.dismiss()';
+      const id = dialogIds.get(step);
+      return id ? `const ${id} = ${page}.waitForEvent('dialog').then(dialog => ${handle});` : `${page}.once('dialog', dialog => ${handle});`;
+    }
     case 'switchFrame': return `// ${comment(describeStep(step))}: the steps after this one look inside it.`;
     case 'switchPage': return `// ${comment(describeStep(step))}: the steps after this one look at the page again.`;
     case 'switchTab': return `await expect.poll(() => ${page}.context().pages().length).toBeGreaterThan(1);\n${page} = ${page}.context().pages()[${page}.context().pages().length - 1];\nawait ${page}.waitForLoadState();`;
@@ -770,8 +798,12 @@ function pwPyStep(step: TestStep, scope?: Scope, root = 'page'): string {
     case 'goBack': return 'page.go_back()';
     case 'goForward': return 'page.go_forward()';
     case 'reload': return 'page.reload()';
-    case 'acceptAlert': return `page.once("dialog", lambda dialog: dialog.accept(${step.value ? v : ''}))`;
-    case 'dismissAlert': return 'page.once("dialog", lambda dialog: dialog.dismiss())';
+    case 'acceptAlert':
+    case 'dismissAlert': {
+      const handle = step.action === 'acceptAlert' ? `dialog.accept(${step.value ? v : ''})` : 'dialog.dismiss()';
+      const id = dialogIds.get(step);
+      return id ? `${id} = []\npage.once("dialog", lambda dialog: ${id}.append(${handle}))` : `page.once("dialog", lambda dialog: ${handle})`;
+    }
     case 'switchFrame': return `# ${comment(describeStep(step))}: the steps after this one look inside it.`;
     case 'switchPage': return `# ${comment(describeStep(step))}: the steps after this one look at the page again.`;
     case 'switchTab': return `for _ in range(100):\n    if len(page.context.pages) > 1:\n        break\n    page.wait_for_timeout(100)\npage = page.context.pages[-1]\npage.wait_for_load_state()`;
@@ -826,8 +858,12 @@ function pwJavaStep(step: TestStep, scope?: Scope, root = 'page'): string {
     case 'goForward': return 'page.goForward();';
     case 'reload': return 'page.reload();';
     // Lambdas in Java can only use variables that do not change, so the text is the text as written.
-    case 'acceptAlert': return `page.onceDialog(dialog -> dialog.accept(${step.value ? dq(step.value) : ''}));`;
-    case 'dismissAlert': return 'page.onceDialog(dialog -> dialog.dismiss());';
+    case 'acceptAlert':
+    case 'dismissAlert': {
+      const handle = step.action === 'acceptAlert' ? `dialog.accept(${step.value ? dq(step.value) : ''})` : 'dialog.dismiss()';
+      const id = dialogIds.get(step);
+      return id ? `boolean[] ${id} = { false };\npage.onceDialog(dialog -> {\n  ${handle};\n  ${id}[0] = true;\n});` : `page.onceDialog(dialog -> ${handle});`;
+    }
     case 'switchFrame': return `// ${comment(describeStep(step))}: the steps after this one look inside it.`;
     case 'switchPage': return `// ${comment(describeStep(step))}: the steps after this one look at the page again.`;
     case 'switchTab': return 'for (int t = 0; t < 100 && page.context().pages().size() < 2; t++)\n  page.waitForTimeout(100);\npage = page.context().pages().get(page.context().pages().size() - 1);\npage.waitForLoadState();';
@@ -885,7 +921,8 @@ function pwCsStep(step: TestStep, scope?: Scope, root = '_page', index = 0): str
     case 'dismissAlert': {
       const name = `HandleAlert${index + 1}`;
       const handle = step.action === 'acceptAlert' ? `dialog.AcceptAsync(${step.value ? v : ''})` : 'dialog.DismissAsync()';
-      return `void ${name}(object? sender, IDialog dialog)\n{\n    _page.Dialog -= ${name};\n    _ = ${handle};\n}\n_page.Dialog += ${name};`;
+      const id = dialogIds.get(step);
+      return `${id ? `var ${id} = false;\n` : ''}void ${name}(object? sender, IDialog dialog)\n{\n    _page.Dialog -= ${name};\n    _ = ${handle};${id ? `\n    ${id} = true;` : ''}\n}\n_page.Dialog += ${name};`;
     }
     case 'switchFrame': return `// ${comment(describeStep(step))}: the steps after this one look inside it.`;
     case 'switchPage': return `// ${comment(describeStep(step))}: the steps after this one look at the page again.`;
@@ -1858,7 +1895,8 @@ const helperExtras = {
 
   /** The steps after this look inside the frame, until switchToPage. */
   async switchToFrame(locator: Locator) {
-    await this.driver.wait(until.ableToSwitchToFrame(locator), this.timeout);
+    const frame = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.wait(until.ableToSwitchToFrame(frame), this.timeout);
   }
 
   async switchToPage() {
@@ -2312,7 +2350,8 @@ const helperExtras = {
 
   /** The steps after this look inside the frame, until switchToPage. */
   async switchToFrame(locator) {
-    await this.driver.wait(until.ableToSwitchToFrame(locator), this.timeout);
+    const frame = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.wait(until.ableToSwitchToFrame(frame), this.timeout);
   }
 
   async switchToPage() {
@@ -3183,12 +3222,15 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
           condition: pwCondition('js', 'page', roots),
           step: (step, scope, k) => {
             const field = fieldOf.get(step);
-            const code = field ? pwJsStep({ ...step, value: '\u0000' }, undefined, 'page', roots[k]).replace(js('\u0000'), `row.${field}`) : pwJsStep(step, scope, 'page', roots[k]);
+            const copy = { ...step, value: '\u0000' };
+            if (dialogIds.has(step))
+              dialogIds.set(copy, dialogIds.get(step)!);
+            const code = field ? pwJsStep(copy, undefined, 'page', roots[k]).replace(js('\u0000'), `row.${field}`) : pwJsStep(step, scope, 'page', roots[k]);
             // The step name shows the value of this row, not the value the test case was written with.
             const name = field
               ? '`' + describeStep({ ...step, value: '\u0000' }).replace(/[`\\]|\$\{/g, m => `\\${m}`).replace('\u0000', `\${row.${field}}`) + '`'
               : textExpr('js', describeStep(step), scope);
-            return step.action === 'note' ? code : inTestStep(name, code);
+            return step.action === 'note' || dialogIds.has(step) ? code : inTestStep(name, code) + dialogWait('js', step);
           },
         }, '    ');
         const type = ts ? `\n\ninterface Row {\n${Object.keys(row).map(k => `  ${k}: string;`).join('\n')}\n}` : '';
@@ -3218,9 +3260,10 @@ ${body}
         lang: 'js',
         condition: pwCondition('js', 'page', roots),
         // A step inside a loop has the loop's value in its name: Fill in ... with "red".
-        step: (step, scope, k) => step.action === 'note'
+        // An alert handler stays out of test.step, for the step that opens the alert to wait for it.
+        step: (step, scope, k) => step.action === 'note' || dialogIds.has(step)
           ? pwJsStep(step, scope)
-          : inTestStep(textExpr('js', describeStep(step), scope), pwJsStep(step, scope, 'page', roots[k])),
+          : inTestStep(textExpr('js', describeStep(step), scope), pwJsStep(step, scope, 'page', roots[k])) + dialogWait('js', step),
       }, '  ');
       const imports = ts ? `import { test, expect } from '@playwright/test';` : `const { test, expect } = require('@playwright/test');`;
       add(free(n => `tests/${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`), `${imports}
@@ -3239,7 +3282,7 @@ ${body}
       const usesRe = testCase.steps.some(s => ['expectUrl', 'expectTitle', 'waitUrl', 'waitTitle'].includes(s.action));
       const steps = dialogsFirst(testCase.steps);
       const roots = pwRoots(steps, 'py', 'page');
-      const body = writeSteps(steps, { lang: 'py', condition: pwCondition('py', 'page', roots), step: (step, scope, k) => commented(step, pwPyStep(step, scope, roots[k]), '#') }, '    ');
+      const body = writeSteps(steps, { lang: 'py', condition: pwCondition('py', 'page', roots), step: (step, scope, k) => commented(step, pwPyStep(step, scope, roots[k]), '#') + dialogWait('py', step) }, '    ');
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
 
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(page: Page) -> None:
@@ -3320,7 +3363,7 @@ ${hasNotes(testCase) ? `\n  @Disabled(${dq(needsCodeReason)})` : ''}
     browser = BrowserFactory.launch(playwright, browserName);
     context = browser.newContext(new Browser.NewContextOptions().setBaseURL(Settings.baseUrl()));
     Page page = context.newPage();
-${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots), step: (step, scope, k) => commented(step, pwJavaStep(step, scope, roots[k]), '//') }, '    ')}
+${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots), step: (step, scope, k) => commented(step, pwJavaStep(step, scope, roots[k]), '//') + dialogWait('java', step) }, '    ')}
   }
 }
 `);
@@ -3367,7 +3410,7 @@ public class ${className}(string browserName)
     [Test(Description = ${dq(testCase.title)})]${hasNotes(testCase) ? `\n    [Ignore(${dq(needsCodeReason)})]` : ''}
     public async Task ${pascalOf(testCase.title)}()
     {
-${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), step: (step, scope, k) => commented(step, pwCsStep(step, scope, roots[k], k), '//') }, '        ')}
+${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), step: (step, scope, k) => commented(step, pwCsStep(step, scope, roots[k], k), '//') + dialogWait('cs', step) }, '        ')}
     }
 }
 `);

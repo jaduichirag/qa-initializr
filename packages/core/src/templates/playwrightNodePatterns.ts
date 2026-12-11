@@ -545,12 +545,12 @@ export const keywords: Record<string, Action> = {
     await page.reload();
   },
   // Playwright handles an alert with a handler set before the step that opens it,
-  // so this row comes before the row that opens the alert.
+  // so this row comes before the row that opens the alert. That row waits for the alert.
   acceptAlert: async (page, _target, value) => {
-    page.once('dialog', dialog => value ? dialog.accept(value) : dialog.accept());
+    pendingAlert = page.waitForEvent('dialog').then(dialog => value ? dialog.accept(value) : dialog.accept());
   },
   dismissAlert: async (page) => {
-    page.once('dialog', dialog => dialog.dismiss());
+    pendingAlert = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
   },
   runScript: async (page, _target, value) => {
     await page.evaluate(value);
@@ -564,11 +564,20 @@ export const keywords: Record<string, Action> = {
   },
 };
 
+/** The alert that an Accept alert or Dismiss alert row is waiting for. */
+let pendingAlert: Promise<unknown> | undefined;
+
 export async function runStep(page: Page, step: Step) {
   const action = keywords[step.keyword];
   if (!action)
     throw new Error(\`Unknown keyword "\${step.keyword}". Known keywords: \${Object.keys(keywords).join(', ')}.\`);
   await action(page, step.target, step.value);
+  // The row after an alert row opens the alert: wait until it was handled.
+  if (pendingAlert && !/^(accept|dismiss)Alert$/.test(step.keyword)) {
+    const alert = pendingAlert;
+    pendingAlert = undefined;
+    await alert;
+  }
 }
 `;
     files['keywords/testCases.ts'] = `import fs from 'node:fs';
@@ -758,12 +767,12 @@ const keywords = {
     await page.reload();
   },
   // Playwright handles an alert with a handler set before the step that opens it,
-  // so this row comes before the row that opens the alert.
+  // so this row comes before the row that opens the alert. That row waits for the alert.
   acceptAlert: async (page, _target, value) => {
-    page.once('dialog', dialog => value ? dialog.accept(value) : dialog.accept());
+    pendingAlert = page.waitForEvent('dialog').then(dialog => value ? dialog.accept(value) : dialog.accept());
   },
   dismissAlert: async (page) => {
-    page.once('dialog', dialog => dialog.dismiss());
+    pendingAlert = page.waitForEvent('dialog').then(dialog => dialog.dismiss());
   },
   runScript: async (page, _target, value) => {
     await page.evaluate(value);
@@ -787,7 +796,16 @@ async function runStep(page, step) {
   if (!action)
     throw new Error(\`Unknown keyword "\${step.keyword}". Known keywords: \${Object.keys(keywords).join(', ')}.\`);
   await action(page, step.target, step.value);
+  // The row after an alert row opens the alert: wait until it was handled.
+  if (pendingAlert && !/^(accept|dismiss)Alert$/.test(step.keyword)) {
+    const alert = pendingAlert;
+    pendingAlert = undefined;
+    await alert;
+  }
 }
+
+/** The alert that an Accept alert or Dismiss alert row is waiting for. */
+let pendingAlert;
 
 module.exports = { keywords, runStep };
 `;

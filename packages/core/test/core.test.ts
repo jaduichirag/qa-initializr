@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { allPackages, combos } from '../src/catalog.ts';
-import { checkProject, updateProject } from '../src/check.ts';
+import { checkProject, installHint, updateProject } from '../src/check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import { ProjectError, writeProject } from '../src/project.ts';
@@ -441,5 +441,18 @@ describe('check and update existing projects', () => {
     assert.equal(versionFromSpec('>=1.0 <2'), null);
     assert.equal(versionFromSpec('latest'), null);
     assert.equal(versionFromSpec('4.*'), null);
+  });
+});
+
+describe('install hint after an update', () => {
+  it('reinstalls the browsers for Playwright in Node.js and Python only', () => {
+    const hint = (id: string) => {
+      const combo = combos.find(c => c.id === id)!;
+      return installHint(combo, { ...defaultConfig(combo), browsers: combo.id.startsWith('playwright') ? ['chromium', 'webkit'] : ['chrome'] });
+    };
+    assert.equal(hint('playwright-typescript'), 'npm install && npx playwright install chromium webkit');
+    assert.equal(hint('playwright-python'), 'python -m pip install -r requirements.txt && python -m playwright install chromium webkit');
+    assert.equal(hint('playwright-java'), 'mvn -B test-compile');
+    assert.equal(hint('selenium-javascript'), 'npm install');
   });
 });

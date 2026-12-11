@@ -28,13 +28,28 @@ const manifestFile: Record<Registry, string> = {
   'rubygems': 'Gemfile',
 };
 
-export const installHint: Record<Registry, string> = {
+const installCommands: Record<Registry, string> = {
   'npm': 'npm install',
   'pypi': 'python -m pip install -r requirements.txt',
   'maven': 'mvn -B test-compile',
   'nuget': 'dotnet restore',
   'rubygems': 'bundle install',
 };
+
+/**
+ * The commands to run after an update. Each Playwright version needs its own browser builds,
+ * so Playwright for Node.js and Python must install them again. Java and C# do it on the next run.
+ */
+export function installHint(combo: Combo, config: ProjectConfig): string {
+  const install = installCommands[registryOf(combo)];
+  if (combo.framework !== 'playwright')
+    return install;
+  if (combo.language === 'typescript' || combo.language === 'javascript')
+    return `${install} && npx playwright install ${config.browsers.join(' ')}`;
+  if (combo.language === 'python')
+    return `${install} && python -m playwright install ${config.browsers.join(' ')}`;
+  return install;
+}
 
 export function registryOf(combo: Combo): Registry {
   return combo.packages[0].registry;
@@ -136,7 +151,7 @@ export interface UpdateResult {
 export function updateProject(standardConfig: ProjectConfig, combo: Combo, dir: string, dryRun = false): UpdateResult {
   const registry = registryOf(combo);
   const { findings, found } = checkProject(standardConfig, combo, dir);
-  const result: UpdateResult = { changes: [], manual: [], installCommand: installHint[registry] };
+  const result: UpdateResult = { changes: [], manual: [], installCommand: installHint(combo, standardConfig) };
   if (!found) {
     result.manual.push(...findings.map(f => f.message));
     return result;

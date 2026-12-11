@@ -1,0 +1,56 @@
+# playwright-initializr
+
+Set up a Playwright test project from a visual page in your browser: pick a language and a design pattern, choose package versions, preview every file and command, then create it.
+
+```
+npx playwright-initializr
+```
+
+Needs Node.js 20 or newer.
+
+## Languages
+
+| Language | Runner |
+|---|---|
+| TypeScript, JavaScript | Playwright Test |
+| Python | pytest |
+| Java | JUnit 5 + Maven |
+| C# | NUnit + .NET |
+
+## Design patterns
+
+| Pattern | What you get |
+|---|---|
+| Page Object Model | `pages/` with one class per page, `tests/` that use them |
+| Data-driven | `test-data/` with JSON and CSV rows, one test per row |
+| Keyword-driven | CSV keyword tables, an object repository and keyword functions |
+| Hybrid | page objects + business keywords + test data + CSV test cases |
+| BDD (Gherkin) | `features/*.feature` and step definitions, run with playwright-bdd |
+
+All five patterns are available for TypeScript and JavaScript; the other languages have Page Object Model.
+
+## What else it does
+
+- **Live versions** from npm, PyPI, Maven Central and NuGet, with the newest chosen by default.
+- **Empty framework or samples:** start blank, or add a demo site and sample tests that pass right away.
+- **Extras,** depending on the language: reports, Allure, parallel runs, retries, `.env` config, GitHub Actions and Azure Pipelines files.
+- **Team standards:** export `qa-standard.json`, lock choices and version ranges, and check projects in CI.
+- **Import from Git:** download a project from GitHub, Azure Repos, GitLab or Bitbucket, see which packages are out of date, update them and run the tests.
+
+## Without the browser
+
+```
+npx playwright-initializr --example typescript > qa-standard.json
+npx playwright-initializr --config qa-standard.json --out . --test
+npx playwright-initializr --check --preset qa-standard.json
+npx playwright-initializr --import https://github.com/owner/repo --update --test
+npx playwright-initializr --help
+```
+
+The setup page runs on `127.0.0.1` only, and every request needs a random token from the printed address.
+
+For Selenium projects, use [selenium-initializr](https://www.npmjs.com/package/selenium-initializr).
+
+Full documentation: https://github.com/jaduichirag/qa-initializr
+
+License: MIT

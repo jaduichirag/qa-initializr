@@ -147,7 +147,19 @@ npm test
 npm run build
 ```
 
-CI creates every project with the built tool on Linux, Windows and macOS and runs its sample tests.
+CI creates every project with the built tool on Linux, Windows and macOS and runs its sample tests. It also packs both tools as npm would publish them, installs the packages in an empty folder on Node 20, 22 and 24, and creates projects with them.
+
+## Publishing to npm
+
+Both tools are published as separate packages; `packages/core` is bundled into each one and is not published. Each package's README is its npm page.
+
+```
+npm login
+npm publish --workspace packages/playwright-initializr
+npm publish --workspace packages/selenium-initializr
+```
+
+Before each publish, npm builds both tools and runs the tests. To see exactly what would be uploaded, add `--dry-run`. For a new release, raise `version` in both `packages/*-initializr/package.json` files first.
 
 ## Repository layout
 

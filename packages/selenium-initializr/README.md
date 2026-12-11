@@ -1,0 +1,47 @@
+# selenium-initializr
+
+Set up a Selenium WebDriver test project from a visual page in your browser: pick a language, choose package versions, preview every file and command, then create it.
+
+```
+npx selenium-initializr
+```
+
+Needs Node.js 20 or newer.
+
+## Languages
+
+| Language | Runner |
+|---|---|
+| Java | JUnit 5 + Maven |
+| Python | pytest |
+| C# | NUnit + .NET |
+| JavaScript, TypeScript | Mocha |
+| Ruby | RSpec |
+
+Every project uses the Page Object Model: a `pages/` folder with a base page, a driver setup for Chrome, Firefox and Edge, and tests that use the pages. More design patterns are coming.
+
+## What else it does
+
+- **Live versions** from Maven Central, PyPI, NuGet, npm and RubyGems, with the newest chosen by default.
+- **Empty framework or samples:** start blank, or add a demo site and sample tests that pass right away.
+- **Extras,** depending on the language: reports, Allure, parallel runs, retries, `.env` config, GitHub Actions and Azure Pipelines files.
+- **Team standards:** export `qa-standard.json`, lock choices and version ranges, and check projects in CI.
+- **Import from Git:** download a project from GitHub, Azure Repos, GitLab or Bitbucket, see which packages are out of date, update them and run the tests.
+
+## Without the browser
+
+```
+npx selenium-initializr --example java > qa-standard.json
+npx selenium-initializr --config qa-standard.json --out . --test
+npx selenium-initializr --check --preset qa-standard.json
+npx selenium-initializr --import https://github.com/owner/repo --update --test
+npx selenium-initializr --help
+```
+
+The setup page runs on `127.0.0.1` only, and every request needs a random token from the printed address.
+
+For Playwright projects, use [playwright-initializr](https://www.npmjs.com/package/playwright-initializr).
+
+Full documentation: https://github.com/jaduichirag/qa-initializr
+
+License: MIT

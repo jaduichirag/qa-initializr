@@ -208,3 +208,58 @@ jobs:
             # No specs yet: rspec loads spec_helper and its support files, and passes with 0 examples.
             ruby) bundle exec rspec ;;
           esac
+
+  # Packs both tools as npm would publish them, installs the packages in an empty
+  # folder and creates projects with them, on every supported Node version.
+  npm-package:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 20 }
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 24 }
+          - { os: windows-latest, node: 24 }
+    name: npm package (${{ matrix.os }}, node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - name: Pack
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          for tool in playwright selenium; do
+            (cd packages/$tool-initializr && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/pack")
+          done
+          ls -l "$RUNNER_TEMP/pack"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the packages and create projects
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/user" && cd "$RUNNER_TEMP/user"
+          npm init -y > /dev/null
+          npm install "$RUNNER_TEMP"/pack/*.tgz
+          want=$(cd "$GITHUB_WORKSPACE/packages/playwright-initializr" && node -p "require('./package.json').version")
+          test "$(npx playwright-initializr --version)" = "$want"
+          npx selenium-initializr --version
+          npx playwright-initializr --example typescript | node -e "
+            let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
+              const c = JSON.parse(s); c.pattern = 'bdd'; c.projectName = 'pw-bdd';
+              require('fs').writeFileSync('pw.json', JSON.stringify(c));
+            });"
+          npx selenium-initializr --example javascript | node -e "
+            let s = ''; process.stdin.on('data', d => s += d).on('end', () => {
+              const c = JSON.parse(s); c.projectName = 'se-js';
+              require('fs').writeFileSync('se.json', JSON.stringify(c));
+            });"
+          npx playwright-initializr --config pw.json --out . --test
+          npx selenium-initializr --config se.json --out . --test

@@ -1,13 +1,16 @@
 {
   "name": "selenium-initializr",
-  "version": "0.0.0",
-  "description": "Visual setup tool for Selenium test projects, with a page object layout, version picker and shareable team config",
+  "version": "0.3.0",
+  "description": "Visual setup tool for Selenium test projects in Java, Python, C#, JavaScript, TypeScript and Ruby: page object layout, live package versions, team standards and Git import",
   "license": "MIT",
   "author": "Chirag Panchal",
-  "private": true,
+  "homepage": "https://github.com/jaduichirag/qa-initializr#readme",
+  "bugs": {
+    "url": "https://github.com/jaduichirag/qa-initializr/issues"
+  },
   "repository": {
     "type": "git",
-    "url": "https://github.com/jaduichirag/qa-initializr.git",
+    "url": "git+https://github.com/jaduichirag/qa-initializr.git",
     "directory": "packages/selenium-initializr"
   },
   "type": "module",
@@ -15,17 +18,23 @@
     "selenium-initializr": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
+  "scripts": {
+    "prepublishOnly": "npm --prefix ../.. run build && npm --prefix ../.. test"
+  },
   "engines": {
     "node": ">=20"
   },
   "keywords": [
     "selenium",
+    "selenium-webdriver",
     "test-automation",
+    "test-framework",
     "scaffolding",
+    "generator",
     "page-object-model",
-    "qa",
-    "generator"
+    "qa"
   ]
 }

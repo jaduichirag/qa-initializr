@@ -1,0 +1,13 @@
+{
+  "name": "playwright-initializr",
+  "version": "0.0.0",
+  "description": "Set up a Playwright test project from a visual screen",
+  "license": "MIT",
+  "author": "Chirag Panchal",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jaduichirag/qa-initializr.git",
+    "directory": "packages/playwright-initializr"
+  }
+}

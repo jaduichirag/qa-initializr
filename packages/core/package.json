@@ -1,0 +1,13 @@
+{
+  "name": "@qa-initializr/core",
+  "version": "0.0.0",
+  "description": "Shared engine for playwright-initializr and selenium-initializr",
+  "license": "MIT",
+  "author": "Chirag Panchal",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jaduichirag/qa-initializr.git",
+    "directory": "packages/core"
+  }
+}

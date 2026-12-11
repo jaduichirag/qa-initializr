@@ -1,0 +1,13 @@
+{
+  "name": "qa-initializr-monorepo",
+  "private": true,
+  "description": "Visual setup tool for Playwright and Selenium test projects",
+  "license": "MIT",
+  "author": "Chirag Panchal",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}

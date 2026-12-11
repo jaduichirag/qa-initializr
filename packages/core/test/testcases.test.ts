@@ -40,6 +40,16 @@ describe('test cases', () => {
     assert.doesNotMatch(source('selenium-csharp'), /SelectElement/);
   });
 
+  it('keeps Windows paths in comments from breaking Java', () => {
+    const combo = combos.find(c => c.id === 'selenium-java')!;
+    const cases = [{ title: 'Upload', steps: [{ action: 'fill' as const, target: '#file', value: 'C:\\users\\new\\\\unit' }] }];
+    const java = buildPlan({ ...defaultConfig(combo), testCases: cases }, combo).files.find(f => f.path.endsWith('UploadTest.java'))!.content;
+    // Java reads \u as a Unicode escape anywhere; in front of a u there must be an even number of backslashes.
+    for (const line of java.split('\n').filter(l => l.trim().startsWith('//')))
+      for (const match of line.matchAll(/(\\+)u/g))
+        assert.equal(match[1].length % 2, 0, line);
+  });
+
   it('reads targets', () => {
     assert.deepEqual(parseTarget('label:Username'), { by: 'label', value: 'Username' });
     assert.deepEqual(parseTarget('role:button:Log in: now'), { by: 'role', role: 'button', value: 'Log in: now' });

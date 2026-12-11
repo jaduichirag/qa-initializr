@@ -976,6 +976,7 @@ function showGitPanel(on) {
   $('form').classList.toggle('importing', on);
   document.body.classList.toggle('importing', on);
   $('git-panel').hidden = !on;
+  saveDraftSoon();
   if (on) {
     if (!$('git-dir').value)
       $('git-dir').value = $('parent-dir').value || state.catalog.parentDir;
@@ -990,6 +991,7 @@ function selectSource(source) {
     button.setAttribute('aria-checked', String(button.dataset.source === source));
   $('git-source').hidden = source !== 'git';
   $('local-source').hidden = source !== 'local';
+  saveDraftSoon();
   $(source === 'git' ? 'git-url' : 'local-dir').focus();
 }
 
@@ -1025,6 +1027,8 @@ async function openLocalProject() {
     progress.finish(true, `Found ${result.projects.length === 1 ? 'a test project' : `${result.projects.length} test projects`}`);
     setStatus(`Opened ${result.repoDir}`, 'ok');
     $('git-result').replaceChildren(...result.projects.map(renderFound));
+    state.openedRepo = result.repoDir;
+    saveDraftSoon();
   } catch (error) {
     progress.finish(false, 'The folder could not be opened');
     showBanner(error.message);
@@ -1099,6 +1103,8 @@ async function importFromGit() {
     progress.finish(true, `Found ${result.projects.length === 1 ? 'a test project' : `${result.projects.length} test projects`}`);
     setStatus(`Imported into ${result.repoDir}`, 'ok');
     $('git-result').replaceChildren(...result.projects.map(renderFound));
+    state.openedRepo = result.repoDir;
+    saveDraftSoon();
   } catch (error) {
     progress.finish(false, 'The import did not work');
     showBanner(error.message);
@@ -1652,7 +1658,16 @@ async function loadWorkspaceFiles(openPath, quiet = false) {
       showBanner(error.message);
       return;
     }
-    // After a restart the tool no longer knows the project: show the empty editor again.
+    // After a restart the tool no longer knows the project: open its folder again, once.
+    if (!ws.reopened) {
+      ws.reopened = true;
+      try {
+        await api('/api/import/local', { dir: ws.dir });
+        return loadWorkspaceFiles(openPath, true);
+      } catch {
+        // Not a test project any more, or the folder is gone.
+      }
+    }
     state.workspace = null;
     $('editor').hidden = true;
     $('editor-empty').hidden = false;
@@ -1911,6 +1926,15 @@ function saveDraft() {
     parentDir: $('parent-dir').value,
     tab: state.tab,
     workspace: ws ? { dir: ws.dir, label: ws.label, path: ws.path } : null,
+    // The Open project view. The access token is never kept.
+    open: document.body.classList.contains('importing') ? {
+      source: state.source,
+      localDir: $('local-dir').value,
+      gitUrl: $('git-url').value,
+      gitBranch: $('git-branch').value,
+      gitDir: $('git-dir').value,
+      repoDir: state.openedRepo ?? null,
+    } : null,
   };
   try {
     sessionStorage.setItem(draftKey, JSON.stringify(draft));
@@ -1943,12 +1967,68 @@ function restoreDraft() {
       setWorkspace(draft.workspace.dir, draft.workspace.label, draft.workspace.path ?? undefined, true);
     if (['files', 'commands', 'output', 'editor'].includes(draft.tab))
       selectTab(draft.workspace?.dir || draft.tab !== 'editor' ? draft.tab : 'files');
+    if (draft.open)
+      restoreOpenView(draft.open);
     renderSummary();
     setStatus('Your choices from before the refresh are back.', 'ok');
     return true;
   } catch {
     sessionStorage.removeItem(draftKey);
     return false;
+  }
+}
+
+/**
+ * A run (install or tests) keeps going on the computer when the page is refreshed. Show its
+ * output again, so nobody starts the same run a second time.
+ */
+async function attachRunningJob() {
+  let jobs;
+  try {
+    ({ jobs } = await (await api('/api/jobs')).json());
+  } catch {
+    return;
+  }
+  const job = jobs.filter(j => !j.done).sort((a, b) => b.startedAt - a.startedAt)[0];
+  if (!job)
+    return;
+  setBusy(true);
+  selectTab('output');
+  $('output').textContent = '';
+  progress.start(`Still running: ${job.title}`, [{ label: job.title, hint: job.dir }]);
+  progress.reach(0);
+  setStatus(`${job.title} was still running, so its output is shown again.`, 'busy');
+  try {
+    const { ok, hint } = await streamCommands('/api/jobs/attach', { id: job.id }, [], 0);
+    progress.finish(ok, ok ? `${job.title}: done` : `${job.title}: failed. The output below says why.`, hint);
+    setStatus(ok ? `${job.title}: done.` : `${job.title}: failed. See the output.`, ok ? 'ok' : 'error');
+  } catch (error) {
+    progress.finish(false, 'Could not show the run');
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+/** Shows the Open project view again, with the project that was open (read again from its folder). */
+async function restoreOpenView(open) {
+  $('local-dir').value = open.localDir ?? '';
+  $('git-url').value = open.gitUrl ?? '';
+  $('git-branch').value = open.gitBranch ?? '';
+  $('git-dir').value = open.gitDir ?? '';
+  state.source = open.source === 'local' ? 'local' : 'git';
+  showGitPanel(true);
+  if (!open.repoDir)
+    return;
+  try {
+    // The repository was downloaded already, so it is opened from its folder, not downloaded again.
+    const result = await (await api('/api/import/local', { dir: open.repoDir })).json();
+    if (result.projects.length) {
+      $('git-result').replaceChildren(...result.projects.map(renderFound));
+      state.openedRepo = result.repoDir;
+    }
+  } catch {
+    // The folder was moved or deleted: the empty view is shown.
   }
 }
 
@@ -2036,11 +2116,14 @@ async function start() {
   }, true);
 
   addEventListener('pagehide', saveDraft);
+  for (const id of ['local-dir', 'git-url', 'git-branch', 'git-dir'])
+    $(id).addEventListener('input', saveDraftSoon);
   $('start-over').addEventListener('click', startOver);
   if (state.catalog.preset)
     selectCombo(state.catalog.combos[0].id, state.catalog.preset, state.catalog.preset.standard ? 'server' : 'none');
   else if (!restoreDraft())
     selectCombo(state.catalog.combos[0].id);
+  attachRunningJob();
 }
 
 start();

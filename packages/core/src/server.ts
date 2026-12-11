@@ -127,6 +127,56 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     return timingSafeEqual(Buffer.from(value), Buffer.from(token));
   }
 
+  /**
+   * Commands that run in a project folder (install, tests). They keep running when the page is
+   * refreshed or closed, so the page can attach to them again, and a second run in the same folder
+   * is refused while one is going.
+   */
+  interface Job {
+    id: string;
+    dir: string;
+    title: string;
+    startedAt: number;
+    output: string;
+    done: boolean;
+    ok: boolean;
+    listeners: Set<http.ServerResponse>;
+  }
+  const jobs = new Map<string, Job>();
+  const streamHeaders = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+
+  async function streamJob(res: http.ServerResponse, dir: string, title: string, work: (write: (text: string) => void) => Promise<boolean>) {
+    const running = [...jobs.values()].find(j => !j.done && j.dir === dir);
+    if (running)
+      throw new HttpError(409, `"${running.title}" is still running in this folder. Wait for it to finish, then try again.`);
+    // Finished jobs are kept a while for a page that attaches late; drop the old ones.
+    for (const old of jobs.values()) {
+      if (old.done && Date.now() - old.startedAt > 30 * 60_000)
+        jobs.delete(old.id);
+    }
+    const job: Job = { id: randomBytes(8).toString('hex'), dir, title, startedAt: Date.now(), output: '', done: false, ok: false, listeners: new Set([res]) };
+    jobs.set(job.id, job);
+    res.writeHead(200, { ...streamHeaders, 'x-qa-job': job.id });
+    res.on('close', () => job.listeners.delete(res));
+    const write = (text: string) => {
+      job.output = (job.output + text).slice(-500_000);
+      for (const listener of job.listeners)
+        listener.write(text);
+    };
+    try {
+      job.ok = await work(write);
+    } catch (error) {
+      write(`\n${(error as Error).message}\n`);
+      job.ok = false;
+    }
+    job.done = true;
+    const end = job.ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n';
+    job.output += end;
+    for (const listener of job.listeners)
+      listener.end(end);
+    job.listeners.clear();
+  }
+
   async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
     if (!tokenMatches(req.headers['x-qa-token'] as string | undefined))
       throw new HttpError(403, 'Missing or wrong token. Open the address that the tool printed.');
@@ -142,6 +192,24 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         patterns: patternOrder.map(id => ({ id, ...patternInfo[id] })),
         stepActions,
       });
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/jobs') {
+      sendJson(res, 200, { jobs: [...jobs.values()].map(j => ({ id: j.id, dir: j.dir, title: j.title, startedAt: j.startedAt, done: j.done, ok: j.ok })) });
+      return;
+    }
+    if (url.pathname === '/api/jobs/attach') {
+      const job = jobs.get(String((await readJson(req)).id ?? ''));
+      if (!job)
+        throw new HttpError(404, 'That run is no longer known. It may have ended before the tool restarted.');
+      res.writeHead(200, { ...streamHeaders, 'x-qa-job': job.id });
+      if (job.done) {
+        res.end(job.output);
+        return;
+      }
+      res.write(job.output);
+      job.listeners.add(res);
+      res.on('close', () => job.listeners.delete(res));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/versions') {
@@ -232,11 +300,11 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       // Only run commands in a project that this server created.
       if (!createdProjects.has(projectDir))
         throw new HttpError(400, 'Create the project first.');
-      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
       // An empty framework without test cases has no tests to run.
       const hasTests = config.samples || !!config.testCases?.length;
-      const ok = await runSetup(plan, projectDir, body.runTests === true && hasTests, text => res.write(text));
-      res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
+      const runTests = body.runTests === true && hasTests;
+      await streamJob(res, projectDir, `${runTests ? 'Installing and testing' : 'Installing'} ${path.basename(projectDir)}`,
+          write => runSetup(plan, projectDir, runTests, write));
       return;
     }
     throw new HttpError(404, 'Not found.');
@@ -309,14 +377,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       }
       if (pathname === '/api/project/test') {
         // Only the test command: the packages were installed when the project was set up.
-        res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-        const reason = notReadyReason(project.config, project.dir);
-        if (reason) {
-          res.end(`Hint: ${reason}\n\n[qa-initializr] failed\n`);
-          return;
-        }
-        const ok = await runSetup({ ...project.plan, setupCommands: [] }, project.dir, true, text => res.write(text));
-        res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
+        await streamJob(res, project.dir, `Testing ${path.basename(project.dir)}`, async write => {
+          const reason = notReadyReason(project.config, project.dir);
+          if (reason) {
+            write(`Hint: ${reason}\n`);
+            return false;
+          }
+          return runSetup({ ...project.plan, setupCommands: [] }, project.dir, true, write);
+        });
         return;
       }
     } catch (error) {
@@ -397,9 +465,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     }
     if (pathname === '/api/import/run') {
       const { dir, project } = importedProject(body.projectDir);
-      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
-      const ok = await runSetup(importedPlan(project, dir), dir, body.runTests === true, text => res.write(text));
-      res.end(ok ? '\n[qa-initializr] success\n' : '\n[qa-initializr] failed\n');
+      await streamJob(res, dir, `${body.runTests === true ? 'Installing and testing' : 'Installing'} ${path.basename(dir)}`,
+          write => runSetup(importedPlan(project, dir), dir, body.runTests === true, write));
       return;
     }
     throw new HttpError(404, 'Not found.');

@@ -744,6 +744,52 @@ describe('import endpoints', () => {
   });
 });
 
+describe('runs that outlive the page', () => {
+  it('refuses a second run in the same folder and lets a page attach again', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-jobs-'));
+    const dir = path.join(parent, 'slow-tests');
+    fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'node_modules'));
+    fs.writeFileSync(path.join(dir, 'playwright.config.ts'), 'export default {};');
+    fs.writeFileSync(path.join(dir, 'tests', 'a.spec.ts'), '');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({
+      scripts: { test: 'node -e "console.log(\'started\');setTimeout(()=>console.log(\'finished\'),1500)"' },
+      devDependencies: { '@playwright/test': '1.50.0' },
+    }));
+    const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const post = (pathname: string, body: object) => request(`${url.origin}${pathname}`, { method: 'POST', headers, body });
+      assert.equal((await post('/api/import/local', { dir })).status, 200);
+      const first = post('/api/project/test', { projectDir: dir });
+      // Wait until the run is listed.
+      let jobs: any[] = [];
+      for (let i = 0; i < 50 && !jobs.length; i++) {
+        await new Promise(r => setTimeout(r, 100));
+        jobs = JSON.parse((await request(`${url.origin}/api/jobs`, { headers })).body).jobs;
+      }
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0].done, false);
+      assert.equal(jobs[0].dir, dir);
+      const second = await post('/api/project/test', { projectDir: dir });
+      assert.equal(second.status, 409);
+      assert.match(JSON.parse(second.body).error, /still running/);
+      // A page that was refreshed attaches and gets the output from the start, then the end.
+      const attached = await post('/api/jobs/attach', { id: jobs[0].id });
+      assert.match(attached.body, /started[\s\S]*finished[\s\S]*\[qa-initializr\] success/);
+      assert.match((await first).body, /\[qa-initializr\] success/);
+      const after = JSON.parse((await request(`${url.origin}/api/jobs`, { headers })).body).jobs;
+      assert.equal(after[0].done, true);
+      assert.equal(after[0].ok, true);
+      assert.equal((await post('/api/jobs/attach', { id: 'nope' })).status, 404);
+    } finally {
+      await server.close();
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('project files and test cases', () => {
   it('lets the page edit files and add test cases only in opened projects', async () => {
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-files-'));

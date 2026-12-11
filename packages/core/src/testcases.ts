@@ -179,7 +179,10 @@ function gherkin(text: string): string {
   return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')}"`;
 }
 function comment(text: string): string {
-  return text.replace(/[\r\n]+/g, ' ').replace(/\*\//g, '* /');
+  return text.replace(/[\r\n]+/g, ' ').replace(/\*\//g, '* /')
+    // Java reads \u as a Unicode escape even in comments, so C:\users would not compile.
+    // An odd number of backslashes in front of the u stops that.
+    .replace(/(\\+)u/g, (_, slashes: string) => `${slashes}${slashes}u`);
 }
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');

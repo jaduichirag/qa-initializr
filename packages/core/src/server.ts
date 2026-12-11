@@ -24,6 +24,36 @@ export interface ServerOptions {
   toolVersion: string;
   /** A checked config to start from. Its standard, if it has one, is enforced. */
   preset?: ProjectConfig;
+  /**
+   * A file that keeps the token between starts, so a page that is open still works after a
+   * restart. Without it every start makes a new token.
+   */
+  tokenFile?: string;
+}
+
+const tokenPattern = /^[0-9a-f]{48}$/;
+
+/** The token from the token file, or a new one that is written to it (readable only by this user). */
+export function loadToken(tokenFile?: string): string {
+  if (tokenFile) {
+    try {
+      const saved = fs.readFileSync(tokenFile, 'utf8').trim();
+      if (tokenPattern.test(saved))
+        return saved;
+    } catch {
+      // No file yet: make one below.
+    }
+  }
+  const token = randomBytes(24).toString('hex');
+  if (tokenFile) {
+    try {
+      fs.mkdirSync(path.dirname(tokenFile), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(tokenFile, token + '\n', { mode: 0o600 });
+    } catch {
+      // Cannot save it: this start still works, the next one makes a new token.
+    }
+  }
+  return token;
 }
 
 export interface RunningServer {
@@ -68,7 +98,7 @@ async function readJson(req: http.IncomingMessage, limit = 1_000_000): Promise<a
 }
 
 export function startServer(options: ServerOptions): Promise<RunningServer> {
-  const token = randomBytes(24).toString('hex');
+  const token = loadToken(options.tokenFile);
   /** Projects that this server created, by folder. */
   const createdProjects = new Map<string, { config: ProjectConfig, combo: Combo }>();
   /** Test projects found in repositories that this server cloned, by folder. */

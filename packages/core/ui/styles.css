@@ -170,9 +170,11 @@ button.link { border: none; background: none; padding: 0; margin-left: 6px; colo
   flex-direction: column;
   gap: 2px;
   position: relative;
+  /* Room for the check mark of the chosen card, so it never covers the name. */
+  padding-right: 30px;
 }
 .card:hover:not(:disabled) { background: #fafafa; }
-.card strong { font-size: 14px; padding-right: 20px; }
+.card strong { font-size: 14px; overflow-wrap: anywhere; }
 .card span { font-size: 12px; color: var(--muted); }
 #languages { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
 .patterns { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
@@ -527,7 +529,7 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
   .topbar-actions { flex-wrap: wrap; width: 100%; }
   .framework-select { width: 100%; margin-right: 0; }
   .framework-select select { flex: 1; }
-  .topbar-actions > button { flex: 1; padding: 6px 6px; font-size: 13px; white-space: nowrap; }
+  .topbar-actions > button { flex: 1 1 calc(50% - 8px); padding: 6px 6px; font-size: 13px; white-space: nowrap; }
   .layout { padding: 10px; }
   .actionbar { padding: 8px 10px; }
   .actions { width: 100%; justify-content: stretch; }

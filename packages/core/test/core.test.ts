@@ -10,7 +10,7 @@ import { checkProject, installHint, updateProject } from '../src/check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import { failureHint, ProjectError, writeProject } from '../src/project.ts';
-import { startServer } from '../src/server.ts';
+import { startServer, loadToken } from '../src/server.ts';
 import { versionFromSpec } from '../src/manifest.ts';
 import { buildSchema } from '../src/schema.ts';
 import { onPath, scanProject } from '../src/scan.ts';
@@ -878,6 +878,25 @@ describe('project scan', () => {
       assert.equal(onPath('mytool', { PATH: dir, PATHEXT: '.EXE;.CMD' }, 'win32'), true);
       assert.equal(onPath('other', { PATH: dir }, 'linux'), true);
       assert.equal(onPath('missing', { PATH: dir }, 'linux'), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('token file', () => {
+  it('keeps the token between starts, and makes a new one when the file is bad', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-token-'));
+    try {
+      const file = path.join(dir, 'sub', 'token');
+      const first = loadToken(file);
+      assert.match(first, /^[0-9a-f]{48}$/);
+      assert.equal(loadToken(file), first);
+      fs.writeFileSync(file, 'not a token');
+      const second = loadToken(file);
+      assert.notEqual(second, first);
+      assert.equal(fs.readFileSync(file, 'utf8').trim(), second);
+      assert.notEqual(loadToken(), loadToken());
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

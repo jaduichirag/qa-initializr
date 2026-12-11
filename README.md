@@ -178,7 +178,7 @@ node packages/playwright-initializr/dist/cli.js
 node packages/selenium-initializr/dist/cli.js
 ```
 
-The tool starts a small server on `127.0.0.1` only and opens your browser. Every request needs a random token from the printed address, so other websites cannot use the server.
+The tool starts a small server on `127.0.0.1` only and opens your browser. Every request needs a random token from the printed address, so other websites cannot use the server. The token is kept in `~/.qa-initializr/token` (readable only by you), so a page that is open still works after you restart the tool; set `QA_INITIALIZR_NEW_TOKEN=1` to get a new token on each start, or delete the file to change it. Your choices on the page (and test cases you are writing) are kept in that browser tab, so a refresh does not lose them; **Start over** clears them.
 
 ## Planned features
 

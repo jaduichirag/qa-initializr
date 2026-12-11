@@ -27,6 +27,7 @@
       </label>
       <button type="button" class="ghost" id="git-button" title="Open an existing test project from Git or from a folder on this computer">Open project</button>
       <button type="button" class="ghost" id="import-button" title="Load a qa-standard.json file">Import config</button>
+      <button type="button" class="ghost" id="start-over" title="Clear your choices and test cases, and start from the defaults">Start over</button>
       <button type="button" class="ghost" id="export-button" title="Save these choices as qa-standard.json">Export config</button>
       <input type="file" id="import-file" accept=".json,application/json" hidden>
       <input type="file" id="testcase-file" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
@@ -39,7 +40,7 @@
     <p>When the tool starts, it prints an address like this in the terminal:</p>
     <pre id="needs-token-url">http://127.0.0.1:4317/?token=...</pre>
     <p>Open that address, with its <code>?token=</code> part. The token keeps other web pages from using the tool on your computer.</p>
-    <p class="muted">Each start of the tool prints a new address, so after a restart the old one stops working. To get one again, run <code>npx playwright-initializr</code> or <code>npx selenium-initializr</code>.</p>
+    <p class="muted">The address stays the same each time the tool starts on this computer, so you only need it once in this browser. If the tool is not running, start it with <code>npx playwright-initializr</code> or <code>npx selenium-initializr</code>.</p>
   </section>
   <div id="standard-banner" class="banner info" role="status" hidden></div>
 

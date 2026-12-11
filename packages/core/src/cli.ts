@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { combosFor, findCombo } from './catalog.ts';
@@ -212,7 +213,10 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
     console.error(`--port must be a number from 0 to 65535.`);
     return 2;
   }
-  const server = await startServer({ framework: o.framework, uiDir: o.uiDir, port, toolName: o.toolName, toolVersion: o.toolVersion, preset });
+  // The token is kept between starts, so an open page still works after a restart.
+  // QA_INITIALIZR_NEW_TOKEN=1 makes a new one each time.
+  const tokenFile = process.env.QA_INITIALIZR_NEW_TOKEN ? undefined : path.join(os.homedir(), '.qa-initializr', 'token');
+  const server = await startServer({ framework: o.framework, uiDir: o.uiDir, port, toolName: o.toolName, toolVersion: o.toolVersion, preset, tokenFile });
   console.log(`${o.toolName} is running at:\n\n  ${server.url}\n\nPress Ctrl+C to stop.`);
   if (!values['no-open'])
     openBrowser(server.url);

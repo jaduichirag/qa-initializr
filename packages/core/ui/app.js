@@ -749,6 +749,7 @@ let refreshTimer = 0;
 let refreshSeq = 0;
 function refresh() {
   renderForm();
+  saveDraftSoon();
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(async () => {
     const seq = ++refreshSeq;
@@ -885,6 +886,8 @@ function setBusy(busy) {
 }
 
 function selectTab(name) {
+  state.tab = name;
+  saveDraftSoon();
   for (const tab of ['files', 'commands', 'output', 'editor']) {
     $(`tab-${tab}`).setAttribute('aria-selected', String(tab === name));
     $(`pane-${tab}`).hidden = tab !== name;
@@ -1620,7 +1623,7 @@ function toggleProjectCases(project, card) {
 
 // ---------- Editor ----------
 
-function setWorkspace(dir, label, openPath) {
+function setWorkspace(dir, label, openPath, quiet = false) {
   if (state.workspace?.dir !== dir && state.workspace?.dirty && !confirm(`${state.workspace.path} has changes that are not saved. Leave them?`))
     return;
   state.workspace = { dir, label, files: [], path: null, original: '', dirty: false, truncated: false };
@@ -1628,10 +1631,11 @@ function setWorkspace(dir, label, openPath) {
   $('editor').hidden = false;
   $('editor-project').textContent = dir;
   $('editor-project').title = dir;
-  loadWorkspaceFiles(openPath);
+  loadWorkspaceFiles(openPath, quiet);
+  saveDraftSoon();
 }
 
-async function loadWorkspaceFiles(openPath) {
+async function loadWorkspaceFiles(openPath, quiet = false) {
   const ws = state.workspace;
   try {
     const result = await (await api('/api/project/files', { projectDir: ws.dir })).json();
@@ -1644,7 +1648,15 @@ async function loadWorkspaceFiles(openPath) {
     if (first && first !== ws.path)
       openEditorFile(first);
   } catch (error) {
-    showBanner(error.message);
+    if (!quiet) {
+      showBanner(error.message);
+      return;
+    }
+    // After a restart the tool no longer knows the project: show the empty editor again.
+    state.workspace = null;
+    $('editor').hidden = true;
+    $('editor-empty').hidden = false;
+    saveDraftSoon();
   }
 }
 
@@ -1670,6 +1682,7 @@ async function openEditorFile(path) {
   try {
     const { content } = await (await api('/api/project/file', { projectDir: ws.dir, path })).json();
     ws.path = path;
+    saveDraftSoon();
     ws.original = content;
     $('editor-text').value = content;
     $('editor-text').disabled = false;
@@ -1867,6 +1880,87 @@ function showNeedsToken() {
   $('needs-token').hidden = false;
 }
 
+// ---------- Keeping the form across a refresh ----------
+
+/*
+ * The choices are kept in this tab's session storage (like the token), so a refresh or a new
+ * address after a restart of the tool keeps them. They are not sent anywhere, and closing the
+ * tab forgets them.
+ */
+const draftKey = 'qa-draft';
+let draftTimer = 0;
+
+function saveDraftSoon() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraft, 300);
+}
+
+function saveDraft() {
+  clearTimeout(draftTimer);
+  if (!state.config || !state.combo || state.standardMode === 'server')
+    return;
+  const ws = state.workspace;
+  const draft = {
+    version: 1,
+    tool: state.catalog.tool.name,
+    comboId: state.combo.id,
+    config: state.config,
+    standardMode: state.standardMode,
+    standardDraft: state.draft,
+    customRanges: state.customRanges,
+    parentDir: $('parent-dir').value,
+    tab: state.tab,
+    workspace: ws ? { dir: ws.dir, label: ws.label, path: ws.path } : null,
+  };
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify(draft));
+  } catch {
+    // Storage full or turned off: the page still works, it only forgets on refresh.
+  }
+}
+
+/** Puts back the choices from before a refresh. Returns false when there is nothing to put back. */
+function restoreDraft() {
+  let draft;
+  try {
+    draft = JSON.parse(sessionStorage.getItem(draftKey) ?? 'null');
+  } catch {
+    draft = null;
+  }
+  if (!draft || draft.version !== 1 || draft.tool !== state.catalog.tool.name)
+    return false;
+  const combo = state.catalog.combos.find(c => c.id === draft.comboId);
+  if (!combo || !draft.config || typeof draft.config !== 'object')
+    return false;
+  try {
+    state.draft = { name: '', locked: [], policy: 'any', ...draft.standardDraft };
+    state.customRanges = draft.customRanges ?? {};
+    const mode = ['none', 'authored', 'imported'].includes(draft.standardMode) ? draft.standardMode : 'none';
+    selectCombo(combo.id, draft.config, mode);
+    if (draft.parentDir)
+      $('parent-dir').value = draft.parentDir;
+    if (draft.workspace?.dir)
+      setWorkspace(draft.workspace.dir, draft.workspace.label, draft.workspace.path ?? undefined, true);
+    if (['files', 'commands', 'output', 'editor'].includes(draft.tab))
+      selectTab(draft.workspace?.dir || draft.tab !== 'editor' ? draft.tab : 'files');
+    renderSummary();
+    setStatus('Your choices from before the refresh are back.', 'ok');
+    return true;
+  } catch {
+    sessionStorage.removeItem(draftKey);
+    return false;
+  }
+}
+
+/** Starts again from the defaults, for the Start over button. */
+function startOver() {
+  if (!confirm('Start over? Your choices and test cases on this page are cleared. Files you already created are not touched.'))
+    return;
+  sessionStorage.removeItem(draftKey);
+  addEventListener('pagehide', () => sessionStorage.removeItem(draftKey));
+  location.reload();
+}
+
 async function start() {
   try {
     state.catalog = await (await api('/api/catalog')).json();
@@ -1941,9 +2035,11 @@ async function start() {
       state.touchedVersions = true;
   }, true);
 
+  addEventListener('pagehide', saveDraft);
+  $('start-over').addEventListener('click', startOver);
   if (state.catalog.preset)
     selectCombo(state.catalog.combos[0].id, state.catalog.preset, state.catalog.preset.standard ? 'server' : 'none');
-  else
+  else if (!restoreDraft())
     selectCombo(state.catalog.combos[0].id);
 }
 

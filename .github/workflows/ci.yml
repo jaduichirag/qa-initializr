@@ -114,3 +114,35 @@ jobs:
           node $cli --example ${{ matrix.project.language }} > config.json
           mkdir out
           node $cli --config config.json --out out --test
+
+  patterns:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        language: [typescript, javascript]
+        pattern: [data-driven, keyword-driven, hybrid, bdd]
+    runs-on: ${{ matrix.os }}
+    name: playwright-${{ matrix.language }} ${{ matrix.pattern }} (${{ matrix.os }})
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - name: Create the project and run its tests
+        shell: bash
+        run: |
+          cli=packages/playwright-initializr/dist/cli.js
+          node $cli --example ${{ matrix.language }} \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern='${{ matrix.pattern }}';console.log(JSON.stringify(c))})" > config.json
+          mkdir out
+          node $cli --config config.json --out out --test
+      - name: Type-check
+        if: matrix.language == 'typescript'
+        shell: bash
+        run: cd out/* && npx tsc --noEmit

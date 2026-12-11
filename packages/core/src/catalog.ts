@@ -1,8 +1,36 @@
-import type { Combo, ExtraDef, Framework, PackageDef, Registry } from './types.ts';
+import type { Combo, ExtraDef, Framework, PackageDef, PatternDef, PatternId, Registry } from './types.ts';
 
 function pkg(registry: Registry, name: string, fallbackVersion: string, description: string, required = false): PackageDef {
   return { registry, name, fallbackVersion, description, required };
 }
+
+/** Every pattern, with a description that fits all languages. */
+export const patternInfo: Record<PatternId, { label: string, description: string }> = {
+  'pom': { label: 'Page Object Model', description: 'Each page of the app is a class with its locators and actions. Tests call these classes.' },
+  'data-driven': { label: 'Data-driven', description: 'One test runs once for each row of test data in JSON and CSV files.' },
+  'keyword-driven': { label: 'Keyword-driven', description: 'Tests are tables of keywords (open, type, click, verify) in CSV files, so people who do not code can write them.' },
+  'hybrid': { label: 'Hybrid', description: 'Page objects, test data and business keywords together, as in many company frameworks.' },
+  'bdd': { label: 'BDD (Gherkin)', description: 'Scenarios in plain English with Given, When and Then, backed by step code and page objects.' },
+};
+
+export const patternOrder: PatternId[] = ['pom', 'data-driven', 'keyword-driven', 'hybrid', 'bdd'];
+
+function pattern(id: PatternId, packages: PackageDef[] = []): PatternDef {
+  return { id, ...patternInfo[id], packages };
+}
+
+const pomOnly = (): PatternDef[] => [pattern('pom')];
+
+const playwrightNodePatterns = (): PatternDef[] => {
+  const csv = () => [pkg('npm', 'csv-parse', '7.0.3', 'Reads CSV files of test data or keywords', true)];
+  return [
+    pattern('pom'),
+    pattern('data-driven', csv()),
+    pattern('keyword-driven', csv()),
+    pattern('hybrid', csv()),
+    pattern('bdd', [pkg('npm', 'playwright-bdd', '9.2.1', 'Runs Gherkin feature files with Playwright Test', true)]),
+  ];
+};
 
 const ciExtras: ExtraDef[] = [
   { id: 'github-actions', label: 'GitHub Actions', description: 'A workflow that runs the tests on every push and pull request.', packages: [], defaultOn: true },
@@ -77,6 +105,7 @@ export const combos: Combo[] = [
       pkg('npm', 'typescript', '7.0.2', 'TypeScript type checking', true),
       pkg('npm', '@types/node', '26.6.12', 'Type definitions for Node.js', true),
     ],
+    patterns: playwrightNodePatterns(),
     extras: playwrightNodeExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -91,6 +120,7 @@ export const combos: Combo[] = [
     packages: [
       pkg('npm', '@playwright/test', '1.66.0', 'Playwright Test runner and browser automation', true),
     ],
+    patterns: playwrightNodePatterns(),
     extras: playwrightNodeExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -107,6 +137,7 @@ export const combos: Combo[] = [
       pkg('pypi', 'pytest-playwright', '0.10.0', 'pytest plugin with page and browser fixtures', true),
       pkg('pypi', 'playwright', '1.66.0', 'Browser automation', true),
     ],
+    patterns: pomOnly(),
     extras: pythonExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -122,6 +153,7 @@ export const combos: Combo[] = [
       pkg('maven', 'com.microsoft.playwright:playwright', '1.65.2', 'Browser automation; downloads its browsers on first run', true),
       ...mavenPlugins(),
     ],
+    patterns: pomOnly(),
     extras: javaExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -137,6 +169,7 @@ export const combos: Combo[] = [
       pkg('nuget', 'Microsoft.Playwright', '1.65.2', 'Browser automation', true),
       ...nunitPackages(),
     ],
+    patterns: pomOnly(),
     extras: csharpExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -152,6 +185,7 @@ export const combos: Combo[] = [
       pkg('maven', 'org.seleniumhq.selenium:selenium-java', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       ...mavenPlugins(),
     ],
+    patterns: pomOnly(),
     extras: javaExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -167,6 +201,7 @@ export const combos: Combo[] = [
       pkg('pypi', 'pytest', '9.2.0', 'Test runner', true),
       pkg('pypi', 'selenium', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
     ],
+    patterns: pomOnly(),
     extras: pythonExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -182,6 +217,7 @@ export const combos: Combo[] = [
       pkg('nuget', 'Selenium.WebDriver', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       ...nunitPackages(),
     ],
+    patterns: pomOnly(),
     extras: csharpExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -197,6 +233,7 @@ export const combos: Combo[] = [
       pkg('npm', 'selenium-webdriver', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       pkg('npm', 'mocha', '12.0.3', 'Test runner', true),
     ],
+    patterns: pomOnly(),
     extras: seleniumNodeExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -217,6 +254,7 @@ export const combos: Combo[] = [
       pkg('npm', '@types/selenium-webdriver', '4.35.7', 'Type definitions for selenium-webdriver', true),
       pkg('npm', '@types/node', '26.6.12', 'Type definitions for Node.js', true),
     ],
+    patterns: pomOnly(),
     extras: seleniumNodeExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -232,6 +270,7 @@ export const combos: Combo[] = [
       pkg('rubygems', 'selenium-webdriver', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       pkg('rubygems', 'rspec', '3.13.2', 'Test framework', true),
     ],
+    patterns: pomOnly(),
     extras: rubyExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -246,7 +285,13 @@ export function findCombo(framework: string, language: string, runner: string): 
   return combos.find(c => c.framework === framework && c.language === language && c.runner === runner);
 }
 
-/** Every package that the combo can install: the required ones and those of all extras. */
+/** Every package that the combo can install: the required ones and those of all patterns and extras. */
 export function allPackages(combo: Combo): PackageDef[] {
-  return [...combo.packages, ...combo.extras.flatMap(e => e.packages)];
+  const all = [...combo.packages, ...combo.patterns.flatMap(p => p.packages), ...combo.extras.flatMap(e => e.packages)];
+  return all.filter((p, i) => all.findIndex(q => q.name === p.name) === i);
+}
+
+/** The packages that are always on for a pattern: the combo's own and the pattern's. */
+export function basePackages(combo: Combo, pattern: PatternId): PackageDef[] {
+  return [...combo.packages, ...(combo.patterns.find(p => p.id === pattern)?.packages ?? [])];
 }

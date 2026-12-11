@@ -47,6 +47,16 @@
         "rspec"
       ]
     },
+    "pattern": {
+      "enum": [
+        "pom",
+        "data-driven",
+        "keyword-driven",
+        "hybrid",
+        "bdd"
+      ],
+      "description": "How the tests are organized. Default: pom (page objects)."
+    },
     "projectName": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
@@ -69,6 +79,7 @@
           "allure-playwright",
           "allure-pytest",
           "com.microsoft.playwright:playwright",
+          "csv-parse",
           "dotenv",
           "io.github.cdimascio:dotenv-java",
           "mocha",
@@ -77,6 +88,7 @@
           "org.junit.jupiter:junit-jupiter",
           "org.seleniumhq.selenium:selenium-java",
           "playwright",
+          "playwright-bdd",
           "pytest",
           "pytest-html",
           "pytest-playwright",
@@ -145,6 +157,7 @@
           "items": {
             "enum": [
               "language",
+              "pattern",
               "packages",
               "extras",
               "browsers"

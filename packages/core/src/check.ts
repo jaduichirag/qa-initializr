@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { basePackages } from './catalog.ts';
 import { attribute, findCsproj, gemLine, mavenEntries, normalizeName, packageReferencePattern, readManifest, requirementLine } from './manifest.ts';
 import type { ProjectManifest } from './manifest.ts';
 import type { Combo, ProjectConfig, Registry } from './types.ts';
@@ -68,7 +69,7 @@ function wantedPackages(standardConfig: ProjectConfig, combo: Combo): Wanted[] {
   return Object.entries(standardConfig.packages).map(([name, version]) => ({
     name,
     version,
-    required: combo.packages.some(p => p.name === name),
+    required: basePackages(combo, standardConfig.pattern).some(p => p.name === name),
     range: ranges[name],
   }));
 }

@@ -24,6 +24,17 @@ export interface ExtraDef {
   defaultOn: boolean;
 }
 
+export type PatternId = 'pom' | 'data-driven' | 'keyword-driven' | 'hybrid' | 'bdd';
+
+/** A way to organize the tests, such as page objects or BDD. */
+export interface PatternDef {
+  id: PatternId;
+  label: string;
+  description: string;
+  /** Packages that the pattern needs, such as a CSV reader or a BDD library. */
+  packages: PackageDef[];
+}
+
 /** One supported framework, language and test runner combination. */
 export interface Combo {
   id: string;
@@ -33,12 +44,14 @@ export interface Combo {
   runner: string;
   runnerLabel: string;
   packages: PackageDef[];
+  /** The design patterns this combination can create. Page objects come first. */
+  patterns: PatternDef[];
   extras: ExtraDef[];
   browsers: string[];
   defaultBrowsers: string[];
 }
 
-export type LockableField = 'language' | 'packages' | 'extras' | 'browsers';
+export type LockableField = 'language' | 'pattern' | 'packages' | 'extras' | 'browsers';
 
 /** Rules that a team lead adds to a config, so that a team uses the same setup. */
 export interface Standard {
@@ -59,6 +72,8 @@ export interface ProjectConfig {
   framework: Framework;
   language: Language;
   runner: string;
+  /** How the tests are organized. Configs without it use page objects. */
+  pattern: PatternId;
   projectName: string;
   /** Package name to version, for every package that is turned on. */
   packages: Record<string, string>;

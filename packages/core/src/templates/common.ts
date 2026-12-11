@@ -63,6 +63,35 @@ interface ReadmeParts {
   test: string;
   layout: string;
   baseUrlNote: string;
+  /** A section that explains the design pattern. Without it, the README explains page objects. */
+  pattern?: string;
+}
+
+/** Draws the folders and files of a project as a tree, leaving out CI and tool files. */
+export function layoutFromFiles(paths: string[]): string {
+  const root: Record<string, any> = {};
+  for (const path of paths) {
+    if (/^\.|README\.md$|\.gitignore$|azure-pipelines\.yml$/.test(path))
+      continue;
+    let node = root;
+    const parts = path.split('/');
+    parts.forEach((part, i) => {
+      node = node[i === parts.length - 1 ? part : part + '/'] ??= {};
+    });
+  }
+  const lines: string[] = [];
+  const walk = (node: Record<string, any>, indent: string) => {
+    const names = Object.keys(node).sort((a, b) => Number(b.endsWith('/')) - Number(a.endsWith('/')) || a.localeCompare(b));
+    // Files at the top level first, as people look for the config files there.
+    const ordered = indent ? names : [...names.filter(n => !n.endsWith('/')), ...names.filter(n => n.endsWith('/'))];
+    for (const name of ordered) {
+      lines.push(indent + name);
+      if (name.endsWith('/'))
+        walk(node[name], indent + '  ');
+    }
+  };
+  walk(root, '');
+  return lines.join('\n');
 }
 
 export function projectReadme(config: ProjectConfig, combo: Combo, parts: ReadmeParts): string {
@@ -93,10 +122,10 @@ ${parts.baseUrlNote}
 ${parts.layout.trim()}
 \`\`\`
 
-- The pages folder has one class for each page of the app (page object model). Tests use these classes and do not use locators directly.
+${parts.pattern ? '' : `- The pages folder has one class for each page of the app (page object model). Tests use these classes and do not use locators directly.
 - The tests folder has the tests.
-- \`demo-site/\` has the demo page. Delete it when your tests use your own app.
-${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}
+`}- \`demo-site/\` has the demo page. Delete it when your tests use your own app.
+${parts.pattern ? `\n${parts.pattern}` : ''}${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}
 ## Browsers
 
 ${config.browsers.join(', ')}

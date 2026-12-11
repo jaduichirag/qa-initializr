@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { allPackages, combos as allCombos, findCombo } from './catalog.ts';
+import { allPackages, combos as allCombos, findCombo, patternInfo, patternOrder } from './catalog.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from './config.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
@@ -100,6 +100,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         defaults: Object.fromEntries(combos.map(c => [c.id, preset ?? defaultConfig(c)])),
         preset: preset ?? null,
         parentDir: process.cwd(),
+        patterns: patternOrder.map(id => ({ id, ...patternInfo[id] })),
       });
       return;
     }

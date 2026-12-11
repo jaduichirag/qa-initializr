@@ -461,3 +461,60 @@ describe('install hint after an update', () => {
     assert.equal(hint('selenium-javascript'), 'npm install');
   });
 });
+
+describe('design patterns', () => {
+  const ts = combos.find(c => c.id === 'playwright-typescript')!;
+  const withPattern = (combo: typeof ts, pattern: string, extra: object = {}) =>
+    validateConfig({ ...defaultConfig(combo), packages: {}, pattern, ...extra });
+  const paths = (pattern: string, combo = ts) => buildPlan(withPattern(combo, pattern).config!, combo).files.map(f => f.path);
+
+  it('uses page objects when a config has no pattern', () => {
+    const { pattern, ...old } = defaultConfig(ts);
+    const result = validateConfig(old);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.config!.pattern, 'pom');
+  });
+
+  it('rejects unknown patterns and patterns a language does not have yet', () => {
+    assert.match(withPattern(ts, 'screenplay').errors.join(), /not available/);
+    const java = combos.find(c => c.id === 'selenium-java')!;
+    assert.match(withPattern(java, 'bdd').errors.join(), /not available for Java/);
+  });
+
+  it('adds the packages that a pattern needs', () => {
+    assert.ok(withPattern(ts, 'data-driven').config!.packages['csv-parse']);
+    assert.ok(withPattern(ts, 'bdd').config!.packages['playwright-bdd']);
+    assert.equal(withPattern(ts, 'pom').config!.packages['csv-parse'], undefined);
+  });
+
+  it('creates the folders of each pattern', () => {
+    assert.ok(paths('pom').includes('pages/LoginPage.ts'));
+    assert.ok(paths('data-driven').includes('test-data/login.csv'));
+    assert.ok(paths('data-driven').includes('utils/dataReader.ts'));
+    const keyword = paths('keyword-driven');
+    assert.ok(keyword.includes('object-repository/locators.json'));
+    assert.ok(keyword.includes('keywords/actions.ts'));
+    assert.ok(keyword.some(p => p.startsWith('test-cases/')));
+    assert.ok(!keyword.some(p => p.startsWith('pages/')));
+    const hybrid = paths('hybrid');
+    for (const p of ['pages/LoginPage.ts', 'keywords/businessKeywords.ts', 'test-data/users.json', 'test-cases/login.csv'])
+      assert.ok(hybrid.includes(p), p);
+    const bdd = paths('bdd');
+    assert.ok(bdd.includes('features/login.feature'));
+    assert.ok(bdd.includes('steps/login.steps.ts'));
+  });
+
+  it('runs bddgen before the tests in BDD projects', () => {
+    const files = buildPlan(withPattern(ts, 'bdd').config!, ts).files;
+    const pkg = JSON.parse(files.find(f => f.path === 'package.json')!.content);
+    assert.equal(pkg.scripts.test, 'bddgen && playwright test');
+    assert.match(files.find(f => f.path === 'playwright.config.ts')!.content, /defineBddConfig/);
+    assert.match(files.find(f => f.path === 'README.md')!.content, /features\/\n/);
+  });
+
+  it('can lock the pattern in a team standard', () => {
+    const preset = withPattern(ts, 'bdd', { standard: { name: 'Team', locked: ['pattern'], versionRanges: {} } }).config!;
+    assert.deepEqual(checkAgainstStandard(preset, { ...preset, pattern: 'bdd' }), []);
+    assert.match(checkAgainstStandard(preset, { ...preset, pattern: 'pom' }).join(), /design pattern/);
+  });
+});

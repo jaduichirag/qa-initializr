@@ -1,4 +1,4 @@
-import { combos } from './catalog.ts';
+import { combos, patternOrder } from './catalog.ts';
 import { lockableFields, schemaUrl } from './config.ts';
 
 const uniq = (values: string[]) => [...new Set(values)];
@@ -18,11 +18,12 @@ export function buildSchema() {
       framework: { enum: uniq(combos.map(c => c.framework)) },
       language: { enum: uniq(combos.map(c => c.language)) },
       runner: { enum: uniq(combos.map(c => c.runner)) },
+      pattern: { enum: patternOrder, description: 'How the tests are organized. Default: pom (page objects).' },
       projectName: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$' },
       packages: {
         type: 'object',
         description: 'Package name to exact version.',
-        propertyNames: { enum: uniq(combos.flatMap(c => [...c.packages, ...c.extras.flatMap(e => e.packages)]).map(p => p.name)).sort() },
+        propertyNames: { enum: uniq(combos.flatMap(c => [...c.packages, ...c.patterns.flatMap(p => p.packages), ...c.extras.flatMap(e => e.packages)]).map(p => p.name)).sort() },
         additionalProperties: { type: 'string', pattern: '^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$' },
       },
       extras: { type: 'array', uniqueItems: true, items: { enum: uniq(combos.flatMap(c => c.extras.map(e => e.id))).sort() } },

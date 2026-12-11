@@ -31,7 +31,7 @@ const state = {
   rangedVersions: {},
 };
 
-const lockLabels = { language: 'Language', packages: 'Package versions', extras: 'Packages and features on or off', browsers: 'Browsers' };
+const lockLabels = { language: 'Language', pattern: 'Design pattern', packages: 'Package versions', extras: 'Packages and features on or off', browsers: 'Browsers' };
 const policyLabels = {
   any: 'Any version',
   patch: 'Same minor version (~), patch updates allowed',
@@ -67,7 +67,7 @@ function updateStandard() {
       versionRanges[pkg] = rangeFor(policy, version);
     }
   }
-  state.config.standard = { name: name.trim(), locked: ['language', 'packages', 'extras', 'browsers'].filter(f => locked.includes(f)), versionRanges };
+  state.config.standard = { name: name.trim(), locked: ['language', 'pattern', 'packages', 'extras', 'browsers'].filter(f => locked.includes(f)), versionRanges };
 }
 
 async function api(path, body) {
@@ -185,11 +185,52 @@ function versionSelect(pkg, enabled) {
   return select;
 }
 
+/** The packages that the chosen pattern adds, such as a CSV reader or a BDD library. */
+function patternPackages() {
+  return state.combo.patterns.find(p => p.id === state.config.pattern)?.packages ?? [];
+}
+
+function renderPatterns() {
+  const supported = new Map(state.combo.patterns.map(p => [p.id, p]));
+  $('patterns').replaceChildren(...state.catalog.patterns.map(pattern => {
+    const available = supported.has(pattern.id);
+    return el('button', {
+      type: 'button',
+      class: 'card',
+      role: 'radio',
+      'aria-checked': String(pattern.id === state.config.pattern),
+      disabled: !available || (isLocked('pattern') && pattern.id !== state.config.pattern),
+      title: available ? pattern.description : `Coming soon for ${state.combo.languageLabel}`,
+      onclick: () => selectPattern(pattern.id),
+    }, el('strong', {}, pattern.label), el('span', {}, pattern.description), available ? null : el('em', {}, 'Coming soon for this language'));
+  }));
+}
+
+function selectPattern(id) {
+  state.config.pattern = id;
+  recomputePackages();
+  refresh();
+}
+
+/** Keeps the versions that were chosen, and gives a newly turned-on package its latest version. */
+function recomputePackages() {
+  const extras = new Set(state.config.extras);
+  const packages = {};
+  for (const pkg of [...state.combo.packages, ...patternPackages(), ...state.combo.extras.filter(e => extras.has(e.id)).flatMap(e => e.packages)])
+    packages[pkg.name] = state.config.packages[pkg.name] || state.versions[pkg.name]?.latest || pkg.fallbackVersion;
+  state.config.packages = packages;
+}
+
 function renderPackages() {
   const combo = state.combo;
   const rows = [];
   for (const pkg of combo.packages) {
     rows.push(packageRow(pkg, true, true, null));
+  }
+  const pattern = combo.patterns.find(p => p.id === state.config.pattern);
+  for (const pkg of patternPackages()) {
+    if (!combo.packages.some(p => p.name === pkg.name))
+      rows.push(packageRow(pkg, true, true, null, pattern.label));
   }
   for (const extra of combo.extras) {
     for (const pkg of extra.packages) {
@@ -200,7 +241,7 @@ function renderPackages() {
   $('packages').replaceChildren(...rows);
 }
 
-function packageRow(pkg, on, required, extra) {
+function packageRow(pkg, on, required, extra, requiredBy) {
   const info = state.versions[pkg.name];
   const range = state.config.standard && state.config.standard.versionRanges[pkg.name];
   const current = state.config.packages[pkg.name] || pkg.fallbackVersion;
@@ -209,7 +250,7 @@ function packageRow(pkg, on, required, extra) {
       switchControl(on, required || isLocked('extras'), `Install ${pkg.name}`, () => toggleExtra(extra.id)),
       el('div', {},
           el('div', { class: 'package-name' }, pkg.name,
-              required ? el('span', { class: 'badge' }, 'required') : el('span', { class: 'badge' }, extra.label),
+              required ? el('span', { class: 'badge' }, requiredBy ? `needed for ${requiredBy}` : 'required') : el('span', { class: 'badge' }, extra.label),
               on && outdated ? el('span', { class: 'badge warn', title: `Latest is ${info.latest}` }, 'not latest') : null,
               on && range ? el('span', { class: 'badge', title: 'Allowed by the team standard' }, range) : null),
           el('div', { class: 'package-desc' }, pkg.description)),
@@ -352,6 +393,7 @@ function renderForm() {
   updateStandard();
   renderHeader();
   renderLanguages();
+  renderPatterns();
   if (document.activeElement !== $('project-name'))
     $('project-name').value = state.config.projectName;
   renderPackages();
@@ -463,16 +505,12 @@ function toggleExtra(id) {
   else
     extras.add(id);
   state.config.extras = state.combo.extras.map(e => e.id).filter(e => extras.has(e));
-  // Keep a version that was chosen, and give a newly turned-on package its latest version.
-  const packages = {};
-  for (const pkg of [...state.combo.packages, ...state.combo.extras.filter(e => extras.has(e.id)).flatMap(e => e.packages)])
-    packages[pkg.name] = state.config.packages[pkg.name] || state.versions[pkg.name]?.latest || pkg.fallbackVersion;
-  state.config.packages = packages;
+  recomputePackages();
   refresh();
 }
 
 async function loadVersions(combo) {
-  const packages = [...combo.packages, ...combo.extras.flatMap(e => e.packages)];
+  const packages = [...combo.packages, ...combo.patterns.flatMap(p => p.packages), ...combo.extras.flatMap(e => e.packages)];
   await Promise.all(packages.map(async pkg => {
     if (state.versions[pkg.name])
       return;
@@ -508,7 +546,14 @@ function selectCombo(id, config, mode) {
   const projectName = state.config ? state.config.projectName : 'my-tests';
   state.combo = combo;
   state.framework = combo.framework;
+  const previousPattern = state.config?.pattern;
   state.config = config ? structuredClone(config) : { ...structuredClone(state.catalog.defaults[id]), projectName };
+  state.config.pattern ??= 'pom';
+  // Keep the design pattern when the new language has it too.
+  if (!config && previousPattern && combo.patterns.some(p => p.id === previousPattern) && !isLocked('pattern')) {
+    state.config.pattern = previousPattern;
+    recomputePackages();
+  }
   if (mode)
     state.standardMode = mode;
   else if (state.standardMode === 'imported')

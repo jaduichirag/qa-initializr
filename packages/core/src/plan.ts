@@ -29,7 +29,8 @@ export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platfor
         cmd('Install packages', 'npm', 'install'),
         cmd('Install browsers', 'npx', 'playwright', 'install', ...config.browsers),
       ],
-      testCommand: cmd('Run the tests', 'npx', 'playwright', 'test'),
+      // npm test runs "playwright test", and for BDD first turns the feature files into tests.
+      testCommand: cmd('Run the tests', 'npm', 'test'),
     };
   }
   if (config.language === 'python') {

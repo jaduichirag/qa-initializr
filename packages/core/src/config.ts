@@ -1,9 +1,9 @@
-import { findCombo } from './catalog.ts';
-import type { Combo, Framework, LockableField, ProjectConfig, Standard } from './types.ts';
+import { allPackages, basePackages, findCombo } from './catalog.ts';
+import type { Combo, Framework, LockableField, PatternId, ProjectConfig, Standard } from './types.ts';
 import { isValidRange, satisfies } from './versions.ts';
 
 export const schemaUrl = 'https://raw.githubusercontent.com/jaduichirag/qa-initializr/main/schema/qa-standard.schema.json';
-export const lockableFields: LockableField[] = ['language', 'packages', 'extras', 'browsers'];
+export const lockableFields: LockableField[] = ['language', 'pattern', 'packages', 'extras', 'browsers'];
 
 export const projectNamePattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 // Versions go into files such as pom.xml and requirements.txt, so allow only version characters.
@@ -16,6 +16,7 @@ export function defaultConfig(combo: Combo, projectName = 'my-tests'): ProjectCo
     framework: combo.framework,
     language: combo.language,
     runner: combo.runner,
+    pattern: 'pom',
     projectName,
     packages: {},
     extras,
@@ -24,14 +25,15 @@ export function defaultConfig(combo: Combo, projectName = 'my-tests'): ProjectCo
   return normalizePackages(combo, config);
 }
 
-/** The packages that are turned on: the required ones and those of the extras that are on. */
-export function activePackages(combo: Combo, extras: string[]) {
-  return [...combo.packages, ...combo.extras.filter(e => extras.includes(e.id)).flatMap(e => e.packages)];
+/** The packages that are turned on: the required ones, the pattern's, and those of the extras that are on. */
+export function activePackages(combo: Combo, extras: string[], pattern: PatternId = 'pom') {
+  const all = [...basePackages(combo, pattern), ...combo.extras.filter(e => extras.includes(e.id)).flatMap(e => e.packages)];
+  return all.filter((p, i) => all.findIndex(q => q.name === p.name) === i);
 }
 
 function normalizePackages(combo: Combo, config: ProjectConfig): ProjectConfig {
   const packages: Record<string, string> = {};
-  for (const p of activePackages(combo, config.extras))
+  for (const p of activePackages(combo, config.extras, config.pattern))
     packages[p.name] = config.packages[p.name] ?? p.fallbackVersion;
   return { ...config, packages };
 }
@@ -66,6 +68,11 @@ export function validateConfig(input: unknown, framework?: Framework): Validatio
   if (!projectNamePattern.test(projectName))
     errors.push('projectName must start with a letter or digit and use only letters, digits, ".", "_" and "-" (100 characters at most).');
 
+  // Configs from before design patterns existed have no pattern; they use page objects.
+  const pattern = (raw.pattern === undefined ? 'pom' : String(raw.pattern)) as PatternId;
+  if (!combo.patterns.some(p => p.id === pattern))
+    errors.push(`The "${pattern}" pattern is not available for ${combo.languageLabel} ${combo.framework} yet. Choose from: ${combo.patterns.map(p => p.id).join(', ')}.`);
+
   const extras = Array.isArray(raw.extras) ? raw.extras.map(String) : [];
   for (const id of extras) {
     if (!combo.extras.some(e => e.id === id))
@@ -85,7 +92,7 @@ export function validateConfig(input: unknown, framework?: Framework): Validatio
   if (typeof rawPackages !== 'object' || rawPackages === null || Array.isArray(rawPackages)) {
     errors.push('packages must be an object that maps a package name to a version.');
   } else {
-    const known = new Set([...combo.packages, ...combo.extras.flatMap(e => e.packages)].map(p => p.name));
+    const known = new Set(allPackages(combo).map(p => p.name));
     for (const [name, version] of Object.entries(rawPackages)) {
       if (!known.has(name)) {
         errors.push(`Unknown package "${name}".`);
@@ -110,6 +117,7 @@ export function validateConfig(input: unknown, framework?: Framework): Validatio
     framework: combo.framework,
     language: combo.language,
     runner: combo.runner,
+    pattern,
     projectName,
     packages,
     extras: combo.extras.map(e => e.id).filter(id => extras.includes(id)),
@@ -147,7 +155,7 @@ function validateStandard(input: unknown, combo: Combo, errors: string[]): Stand
   if (typeof rawRanges !== 'object' || rawRanges === null || Array.isArray(rawRanges)) {
     errors.push('standard.versionRanges must map a package name to a range.');
   } else {
-    const known = new Set([...combo.packages, ...combo.extras.flatMap(e => e.packages)].map(p => p.name));
+    const known = new Set(allPackages(combo).map(p => p.name));
     for (const [pkg, range] of Object.entries(rawRanges)) {
       if (!known.has(pkg))
         errors.push(`standard.versionRanges has an unknown package "${pkg}".`);
@@ -179,6 +187,8 @@ export function checkAgainstStandard(standardConfig: ProjectConfig, config: Proj
     errors.push(`${label} cannot be removed or changed here.`);
   if (standard.locked.includes('language') && (config.language !== standardConfig.language || config.runner !== standardConfig.runner))
     errors.push(`${label} locks the language to ${standardConfig.language} with ${standardConfig.runner}.`);
+  if (standard.locked.includes('pattern') && config.pattern !== standardConfig.pattern)
+    errors.push(`${label} locks the design pattern to ${standardConfig.pattern}.`);
   if (standard.locked.includes('extras') && !same(config.extras, standardConfig.extras))
     errors.push(`${label} locks the features and optional packages: ${standardConfig.extras.join(', ') || 'none'}.`);
   if (standard.locked.includes('browsers') && !same(config.browsers, standardConfig.browsers))

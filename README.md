@@ -35,6 +35,20 @@ Both tools share the code in `packages/core`, and they use the same config file 
 playwright-initializr --config qa-standard.json --out . --test
 ```
 
+## Design patterns
+
+Pick how the tests are organized. Each pattern creates its own folders and files, and every generated project runs green out of the box.
+
+| Pattern | What you get |
+|---|---|
+| Page Object Model | `pages/` with one class per page, `tests/` that use them |
+| Data-driven | `test-data/` with JSON and CSV rows, `utils/dataReader`, one test per row |
+| Keyword-driven | `test-cases/` as CSV keyword tables (open, type, click, verifyText), `object-repository/locators.json`, `keywords/` |
+| Hybrid | page objects + business keywords + test data + CSV test cases |
+| BDD (Gherkin) | `features/*.feature`, `steps/`, page objects, run with playwright-bdd |
+
+All five are available for Playwright TypeScript and JavaScript. The other languages have Page Object Model today; their other patterns are coming next. In `qa-standard.json` the choice is the `pattern` field, and a team standard can lock it.
+
 ## Team standards
 
 A team lead can turn a config into a standard in section 6 of the page:

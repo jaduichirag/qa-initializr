@@ -270,3 +270,27 @@ jobs:
             });"
           npx playwright-initializr --config pw.json --out . --test
           npx selenium-initializr --config se.json --out . --test
+
+  vscode-extension:
+    needs: unit
+    runs-on: ubuntu-latest
+    name: VS Code extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Package the extension
+        run: npm run package -w packages/vscode
+      - name: Check what is in it
+        run: |
+          cd packages/vscode
+          npx vsce ls --no-dependencies | tee files.txt
+          grep -qx 'dist/extension.cjs' files.txt
+          grep -qx 'dist/ui/app.js' files.txt
+          ! grep -E '^(src|test|node_modules)/' files.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qa-initializr-vsix
+          path: packages/vscode/qa-initializr.vsix

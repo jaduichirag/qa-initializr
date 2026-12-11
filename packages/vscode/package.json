@@ -1,0 +1,96 @@
+{
+  "name": "qa-initializr",
+  "displayName": "QA Initializr",
+  "description": "Create Playwright and Selenium test projects, run their tests and see the results, add test cases and update packages, without leaving VS Code",
+  "version": "0.1.0",
+  "publisher": "jaduichirag",
+  "license": "MIT",
+  "author": "Chirag Panchal",
+  "private": true,
+  "homepage": "https://github.com/jaduichirag/qa-initializr#readme",
+  "bugs": {
+    "url": "https://github.com/jaduichirag/qa-initializr/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jaduichirag/qa-initializr.git",
+    "directory": "packages/vscode"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Testing",
+    "Other"
+  ],
+  "keywords": [
+    "playwright",
+    "selenium",
+    "test automation",
+    "page object model",
+    "bdd",
+    "qa"
+  ],
+  "main": "./dist/extension.cjs",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "QA Initializr installs packages and runs the tests of a project, which runs its code."
+    }
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "qaInitializr.newProject",
+        "title": "New Test Project",
+        "category": "QA Initializr",
+        "icon": "$(add)"
+      },
+      {
+        "command": "qaInitializr.projectHome",
+        "title": "Open Project Home",
+        "category": "QA Initializr",
+        "icon": "$(beaker)"
+      },
+      {
+        "command": "qaInitializr.openProject",
+        "title": "Open a Test Project from Git or a Folder",
+        "category": "QA Initializr"
+      },
+      {
+        "command": "qaInitializr.stop",
+        "title": "Stop the Server",
+        "category": "QA Initializr"
+      }
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "qaInitializr.projectHome",
+          "when": "explorerResourceIsFolder",
+          "group": "qaInitializr@1"
+        },
+        {
+          "command": "qaInitializr.newProject",
+          "when": "explorerResourceIsFolder",
+          "group": "qaInitializr@2"
+        }
+      ]
+    }
+  },
+  "scripts": {
+    "package": "npm --prefix ../.. run build && vsce package --no-dependencies --out qa-initializr.vsix"
+  },
+  "devDependencies": {
+    "@types/vscode": "~1.90.0",
+    "@vscode/vsce": "^3.2.2"
+  },
+  "type": "module",
+  "icon": "media/icon.png"
+}

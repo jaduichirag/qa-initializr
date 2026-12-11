@@ -31,6 +31,8 @@ export interface ServerOptions {
    * restart. Without it every start makes a new token.
    */
   tokenFile?: string;
+  /** Where new projects go by default (default: the current folder). */
+  parentDir?: string;
 }
 
 const tokenPattern = /^[0-9a-f]{48}$/;
@@ -199,7 +201,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         combos,
         defaults: Object.fromEntries(combos.map(c => [c.id, preset ?? defaultConfig(c)])),
         preset: preset ?? null,
-        parentDir: process.cwd(),
+        parentDir: options.parentDir ?? process.cwd(),
         patterns: patternOrder.map(id => ({ id, ...patternInfo[id] })),
         stepActions,
         hasCode: onPath('code'),
@@ -620,7 +622,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       'content-type': staticTypes[path.extname(name)],
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'",
+      // Only this page itself and the VS Code extension's webview (inside VS Code's own window) may show it in a frame.
+      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self' vscode-webview: vscode-file:",
     });
     res.end(fs.readFileSync(file));
   }

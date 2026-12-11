@@ -1,0 +1,31 @@
+# QA Initializr for VS Code
+
+Create Playwright and Selenium test projects, run their tests and see the results without leaving VS Code.
+
+It is the same tool as [`npx playwright-initializr`](https://www.npmjs.com/package/playwright-initializr) and [`npx selenium-initializr`](https://www.npmjs.com/package/selenium-initializr), shown in a VS Code tab.
+
+## Commands
+
+Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on a Mac) and type **QA Initializr**:
+
+- **New Test Project**: choose Playwright or Selenium; TypeScript, JavaScript, Python, Java or C#; and a design pattern (Page Object Model, data-driven, keyword-driven, hybrid or BDD). Write test cases in a table, see every file before it is created, then create the project in your workspace folder. VS Code offers to open it.
+- **Open Project Home**: the home of the test project in your workspace. Run the tests (in one browser, or with the browser shown), see how many passed and failed with each error, open the HTML report, set the base URL of your app, add test cases, and update packages.
+- **Open a Test Project from Git or a Folder**: download a project from GitHub, Azure Repos, GitLab or Bitbucket, or open a folder, and see what it has.
+- **Stop the Server**
+
+Right-click a folder in the Explorer for **Open Project Home** and **New Test Project** there.
+
+The status bar shows the result of the last run, such as `2 failed, 10 passed`. Click it to open the project home.
+
+Test files in the project home open in the VS Code editor.
+
+## Good to know
+
+- Everything runs on your computer. The tool starts a small server on `127.0.0.1` with a random key, only while VS Code runs.
+- Running tests runs the project's code, so the extension works only in [trusted workspaces](https://code.visualstudio.com/docs/editor/workspace-trust).
+- It needs the tools of the language you pick on this computer, such as Node.js, Python, Java with Maven, or .NET.
+- To run a single test or debug it, use the test extension of your framework, such as Playwright Test for VS Code. This extension sets up the project and runs the whole suite.
+
+## License
+
+MIT

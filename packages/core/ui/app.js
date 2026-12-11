@@ -1,8 +1,68 @@
 'use strict';
 
-const token = new URLSearchParams(location.search).get('token') || sessionStorage.getItem('qa-token') || '';
+const launch = new URLSearchParams(location.search);
+const token = launch.get('token') || sessionStorage.getItem('qa-token') || '';
 sessionStorage.setItem('qa-token', token);
+if (launch.get('embed') === 'vscode')
+  sessionStorage.setItem('qa-embed', 'vscode');
 history.replaceState(null, '', location.pathname);
+
+/**
+ * Inside the VS Code extension the page runs in a webview, which blocks pop-ups, downloads and
+ * the clipboard. Those go to VS Code instead, which also hears about created projects and runs.
+ */
+const host = {
+  embedded: sessionStorage.getItem('qa-embed') === 'vscode' && window.parent !== window,
+  post(type, data = {}) {
+    if (this.embedded)
+      window.parent.postMessage({ source: 'qa-initializr', type, ...data }, '*');
+  },
+};
+
+async function copyText(text) {
+  if (host.embedded)
+    host.post('copy', { text });
+  else
+    await navigator.clipboard.writeText(text);
+}
+
+function openUrl(url) {
+  if (host.embedded)
+    host.post('open-external', { url: new URL(url, location.href).href });
+  else
+    window.open(url, '_blank', 'noopener');
+}
+
+/**
+ * A question in the page, in place of confirm() and prompt(), which a webview blocks.
+ * Resolves to true or false, or with input, to the text or null.
+ */
+function askDialog(message, { input = null, okLabel = 'OK' } = {}) {
+  return new Promise(resolve => {
+    const field = input === null ? null : el('input', { type: 'text', value: input, spellcheck: 'false', 'aria-label': message });
+    const ok = el('button', { type: 'submit', class: 'primary', value: 'ok' }, okLabel);
+    const dialog = el('dialog', { class: 'ask-dialog', 'aria-label': message },
+        el('form', { method: 'dialog' },
+            el('p', {}, message),
+            field,
+            el('div', { class: 'ask-actions' },
+                el('button', { type: 'button', class: 'ghost', onclick: () => dialog.close('cancel') }, 'Cancel'),
+                ok)));
+    dialog.addEventListener('close', () => {
+      const yes = dialog.returnValue === 'ok';
+      dialog.remove();
+      resolve(field ? (yes ? field.value : null) : yes);
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+    if (field) {
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    } else {
+      ok.focus();
+    }
+  });
+}
 
 const $ = id => document.getElementById(id);
 
@@ -205,7 +265,15 @@ function stepLabel(command) {
   return { label: command.label };
 }
 
-function download(name, blob) {
+async function download(name, blob) {
+  if (host.embedded) {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000)
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    host.post('save-file', { name, base64: btoa(binary) });
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = el('a', { href: url, download: name });
   document.body.append(link);
@@ -726,7 +794,7 @@ function copyButton(text) {
     type: 'button',
     class: 'ghost small-button',
     onclick: async event => {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       event.target.textContent = 'Copied';
       setTimeout(() => event.target.textContent = 'Copy', 1200);
     },
@@ -941,6 +1009,7 @@ async function createProject(install) {
   try {
     const { projectDir } = await (await api('/api/create', { config: planConfig(), parentDir: $('parent-dir').value })).json();
     state.projectDir = projectDir;
+    host.post('project-created', { dir: projectDir, name: state.config.projectName });
     setWorkspace(projectDir, state.config.projectName);
     output.textContent = `Created ${projectDir}\n`;
     if (!install) {
@@ -1205,6 +1274,8 @@ function scanSummary(project) {
       scan.tests.fileCount ? el('details', { class: 'scan-more' },
           el('summary', {}, `Test files (${scan.tests.fileCount})`),
           el('ul', {}, scan.tests.files.map(f => el('li', {}, el('button', { type: 'button', class: 'link', onclick: () => {
+            if (host.embedded)
+              return host.post('open-file', { dir: project.dir, path: f });
             setWorkspace(project.dir, project.config.projectName, f);
             selectTab('editor');
           } }, f)))),
@@ -1295,6 +1366,7 @@ function recordRun(dir, run) {
   list.unshift({ ...run, results: run.results ? { ...run.results, failures: run.results.failures.slice(0, 20) } : null });
   state.runs[dir] = list.slice(0, 15);
   saveDraftSoon();
+  host.post('run-finished', { dir, ok: run.ok, results: run.results });
 }
 
 function showHome(on) {
@@ -1461,7 +1533,7 @@ async function openOnComputer(app) {
 async function copyCommands(button) {
   const { project } = state.home;
   const text = [`cd "${project.dir}"`, ...project.setupCommands.map(c => c.line), project.testCommand.line].join('\n');
-  await navigator.clipboard.writeText(text);
+  await copyText(text);
   button.textContent = 'Copied';
   setTimeout(() => button.textContent = 'Copy the commands', 1200);
 }
@@ -1512,7 +1584,8 @@ function renderHome() {
           el('p', { class: 'home-path', title: project.dir }, el('code', {}, project.dir))),
       el('div', { class: 'home-head-actions' },
           el('button', { type: 'button', class: 'ghost small-button', onclick: () => openOnComputer('folder') }, 'Open folder'),
-          state.catalog.hasCode ? el('button', { type: 'button', class: 'ghost small-button', onclick: () => openOnComputer('code') }, 'Open in VS Code') : null,
+          host.embedded ? el('button', { type: 'button', class: 'ghost small-button', title: 'Open this folder in VS Code', onclick: () => host.post('open-folder', { dir: project.dir }) }, 'Open in VS Code')
+            : state.catalog.hasCode ? el('button', { type: 'button', class: 'ghost small-button', onclick: () => openOnComputer('code') }, 'Open in VS Code') : null,
           el('button', { type: 'button', class: 'ghost small-button', title: 'Back to the setup form, to create another project', onclick: () => showHome(false) }, 'New project')));
 
   const browsers = node ? scan.browsers : [];
@@ -1545,7 +1618,7 @@ function renderHome() {
           el('h4', { class: 'found-sub' }, `Failed (${last.results.failed || last.results.failures.length})`),
           el('ul', {}, last.results.failures.map(f => el('li', {}, el('code', {}, f.name), f.message ? el('span', { class: 'muted' }, f.message) : null)))) : null,
       el('div', { class: 'git-actions' },
-          home.report ? el('button', { type: 'button', class: 'secondary', title: `Updated ${timeAgo(home.report.updatedAt)}`, onclick: () => window.open(home.report.url, '_blank', 'noopener') }, `Open the ${home.report.label}`) : null,
+          home.report ? el('button', { type: 'button', class: 'secondary', title: `Updated ${timeAgo(home.report.updatedAt)}`, onclick: () => openUrl(home.report.url) }, `Open the ${home.report.label}`) : null,
           last ? el('button', { type: 'button', class: 'ghost', onclick: () => selectTab('output') }, 'Show the output') : null),
       !home.report && last ? el('p', { class: 'muted small-text' }, 'No HTML report found yet. Playwright writes one to playwright-report; for others, turn on the HTML report or Allure feature when you create a project.') : null,
       runs.length > 1 ? el('details', { class: 'scan-more' },
@@ -1798,8 +1871,8 @@ function testCaseEditor(list, onChange, options = {}) {
               list.splice(caseIndex + 1, 0, { ...structuredClone(tc), title: `${tc.title} (copy)` });
               changed(true);
             } }, 'Copy'),
-            el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete test case ${caseIndex + 1}`, onclick: () => {
-              if ((tc.title || tc.steps.some(s => s.target || s.value)) && !confirm(`Delete the test case "${tc.title || 'no title'}"?`))
+            el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete test case ${caseIndex + 1}`, onclick: async () => {
+              if ((tc.title || tc.steps.some(s => s.target || s.value)) && !(await askDialog(`Delete the test case "${tc.title || 'no title'}"?`, { okLabel: 'Delete' })))
                 return;
               list.splice(caseIndex, 1);
               changed(true);
@@ -1978,8 +2051,8 @@ function toggleProjectCases(project, card) {
 
 // ---------- Editor ----------
 
-function setWorkspace(dir, label, openPath, quiet = false) {
-  if (state.workspace?.dir !== dir && state.workspace?.dirty && !confirm(`${state.workspace.path} has changes that are not saved. Leave them?`))
+async function setWorkspace(dir, label, openPath, quiet = false) {
+  if (state.workspace?.dir !== dir && state.workspace?.dirty && !(await askDialog(`${state.workspace.path} has changes that are not saved. Leave them?`, { okLabel: 'Leave them' })))
     return;
   state.workspace = { dir, label, files: [], path: null, original: '', dirty: false, truncated: false };
   $('editor-empty').hidden = true;
@@ -2041,7 +2114,7 @@ function renderEditorTree() {
 
 async function openEditorFile(path) {
   const ws = state.workspace;
-  if (ws.dirty && path !== ws.path && !confirm(`${ws.path} has changes that are not saved. Leave them?`))
+  if (ws.dirty && path !== ws.path && !(await askDialog(`${ws.path} has changes that are not saved. Leave them?`, { okLabel: 'Leave them' })))
     return;
   try {
     const { content } = await (await api('/api/project/file', { projectDir: ws.dir, path })).json();
@@ -2087,7 +2160,7 @@ async function saveEditorFile() {
 async function newEditorFile() {
   const ws = state.workspace;
   const folder = ws.path?.includes('/') ? ws.path.slice(0, ws.path.lastIndexOf('/') + 1) : '';
-  const path = prompt('Path of the new file, inside the project:', folder)?.trim().replace(/\\/g, '/');
+  const path = (await askDialog('Path of the new file, inside the project:', { input: folder, okLabel: 'Create' }))?.trim().replace(/\\/g, '/');
   if (!path)
     return;
   try {
@@ -2225,8 +2298,8 @@ function setUpFolderPicker() {
     }
   });
   $('folder-choose').addEventListener('click', () => folderPicker.choose());
-  $('folder-new').addEventListener('click', () => {
-    const name = prompt(`Name of the new folder in ${folderPicker.listing.dir}:`)?.trim();
+  $('folder-new').addEventListener('click', async () => {
+    const name = (await askDialog(`Name of the new folder in ${folderPicker.listing.dir}:`, { input: '', okLabel: 'Create' }))?.trim();
     if (name)
       folderPicker.go(folderPicker.listing.dir, name);
   });
@@ -2388,8 +2461,8 @@ async function restoreOpenView(open) {
 }
 
 /** Starts again from the defaults, for the Start over button. */
-function startOver() {
-  if (!confirm('Start over? Your choices and test cases on this page are cleared. Files you already created are not touched.'))
+async function startOver() {
+  if (!(await askDialog('Start over? Your choices and test cases on this page are cleared. Files you already created are not touched.', { okLabel: 'Start over' })))
     return;
   sessionStorage.removeItem(draftKey);
   addEventListener('pagehide', () => sessionStorage.removeItem(draftKey));
@@ -2447,7 +2520,7 @@ async function start() {
   $('create-button').addEventListener('click', () => createProject(false));
   $('install-button').addEventListener('click', () => createProject(true));
   $('copy-file').addEventListener('click', async event => {
-    await navigator.clipboard.writeText($('viewer').textContent);
+    await copyText($('viewer').textContent);
     event.target.textContent = 'Copied';
     setTimeout(() => event.target.textContent = 'Copy', 1200);
   });
@@ -2479,6 +2552,42 @@ async function start() {
   else if (!restoreDraft())
     selectCombo(state.catalog.combos[0].id);
   attachRunningJob();
+  if (host.embedded) {
+    addEventListener('message', event => {
+      if (event.source === window.parent && event.data?.source === 'qa-initializr-vscode')
+        followHost(event.data);
+    });
+  }
+  // The extension (or a link) can open a project's home, or the form with a parent folder.
+  host.post('ready');
+  if (launch.get('home'))
+    followHost({ type: 'open-home', dir: launch.get('home') });
+  else if (launch.get('open'))
+    followHost({ type: 'open-project' });
+  else if (launch.get('parent'))
+    followHost({ type: 'new-project', parentDir: launch.get('parent') });
+}
+
+/** Does what VS Code asked: open the home of a folder, or start a new project in a folder. */
+function followHost(message) {
+  if (message.type === 'open-home' && typeof message.dir === 'string') {
+    openHome(message.dir).catch(error => {
+      showHome(false);
+      showBanner(error.message);
+    });
+  } else if (message.type === 'new-project') {
+    showHome(false);
+    if (document.body.classList.contains('importing'))
+      showGitPanel(false);
+    if (typeof message.parentDir === 'string' && message.parentDir) {
+      $('parent-dir').value = message.parentDir;
+      renderSummary();
+      saveDraftSoon();
+    }
+    $('form').scrollTop = 0;
+  } else if (message.type === 'open-project') {
+    showGitPanel(true);
+  }
 }
 
 start();

@@ -17,6 +17,18 @@ Pick a framework, a language and a test runner. Choose the version of each packa
 
 Both tools share the code in `packages/core`, and they use the same config file format. Each tool opens with its own framework, and the **Framework** dropdown at the top of the page (or the "Switch to ..." link) changes to the other one.
 
+### In VS Code
+
+The **QA Initializr** extension (`packages/vscode`) shows the same page in a VS Code tab, for both frameworks. Its commands (Command Palette, type **QA Initializr**):
+
+- **New Test Project**: the setup form, creating the project in your workspace folder. When it is created, VS Code offers to open it in a new window or add it to the workspace.
+- **Open Project Home**: the [Project home](#project-home) of the project in your workspace (or the folder you right-click in the Explorer).
+- **Open a Test Project from Git or a Folder**, and **Stop the Server**.
+
+The status bar shows the last run (for example `2 failed, 10 passed`); click it to open the project home. Test files listed in the project home open in the VS Code editor; reports open in your browser; downloads and copy go through VS Code.
+
+The extension runs the server inside VS Code on `127.0.0.1`, with a new random key each time, and only in [trusted workspaces](https://code.visualstudio.com/docs/editor/workspace-trust), because running tests runs the project's code. It works with VS Code 1.90 or newer, and with editors that use VS Code extensions (Cursor, Windsurf, VSCodium) once it is on Open VSX.
+
 ## What it does
 
 | Tool | Languages |
@@ -195,7 +207,8 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 
 ## Planned features
 
-- **VS Code extension:** open the setup page and run the check from the editor.
+- **VS Code:** the check against a team standard as a command, with its findings in the Problems panel.
+- **JetBrains IDEs and Visual Studio:** plugins, if people ask for them.
 
 ## Release plan
 
@@ -203,7 +216,7 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 |---|---|
 | v0.1 | Playwright (TypeScript, JavaScript, Python) and Selenium (Python, Java); export and import of the config file |
 | v0.2 | All other languages; company presets from a URL, locked choices, version ranges |
-| v0.3 | Check mode for CI, update to a new standard; then a VS Code extension |
+| v0.3 | Check mode for CI, update to a new standard, Project home, VS Code extension |
 
 ## Development
 
@@ -212,6 +225,8 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+`npm test` also runs the VS Code extension's code against a stand-in for VS Code. `npm run package -w packages/vscode` builds `packages/vscode/qa-initializr.vsix`; install it with **Extensions: Install from VSIX...** in VS Code.
 
 CI creates every project with the built tool on Linux, Windows and macOS and runs its sample tests. It also packs both tools as npm would publish them, installs the packages in an empty folder on Node 20, 22 and 24, and creates projects with them.
 
@@ -227,6 +242,22 @@ npm publish --workspace packages/selenium-initializr
 
 Before each publish, npm builds both tools and runs the tests. To see exactly what would be uploaded, add `--dry-run`. For a new release, raise `version` in both `packages/*-initializr/package.json` files first.
 
+## Publishing the VS Code extension
+
+The extension goes to the Visual Studio Marketplace (for VS Code) and to Open VSX (for Cursor, Windsurf, VSCodium and Gitpod).
+
+1. Create a publisher at https://marketplace.visualstudio.com/manage, and a personal access token in Azure DevOps with the **Marketplace (Manage)** scope. Put the publisher id in `publisher` in `packages/vscode/package.json` (it is `jaduichirag` now).
+2. Raise `version` in `packages/vscode/package.json` and add a line to its `CHANGELOG.md`.
+3. Publish:
+
+```
+npm run package -w packages/vscode
+cd packages/vscode
+npx vsce login <publisher>
+npx vsce publish --packagePath qa-initializr.vsix
+npx ovsx publish qa-initializr.vsix -p <Open VSX token>
+```
+
 ## Repository layout
 
 ```
@@ -234,6 +265,7 @@ packages/
   core/                    shared engine: UI, version loaders, templates, config file
   playwright-initializr/   Playwright tool
   selenium-initializr/     Selenium tool
+  vscode/                  VS Code extension (the same page in a VS Code tab)
 ```
 
 ## License

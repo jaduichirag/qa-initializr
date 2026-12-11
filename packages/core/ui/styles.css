@@ -576,3 +576,13 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 .home-about summary::after { content: " ▸"; color: var(--muted); }
 .home-about[open] summary::after { content: " ▾"; }
 .home-card .tc-area { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 10px; }
+
+/* ---------- Questions (in place of confirm and prompt) ---------- */
+.ask-dialog { border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; width: min(440px, calc(100vw - 32px)); background: var(--panel); color: inherit; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18); }
+.ask-dialog::backdrop { background: rgba(0, 0, 0, 0.3); }
+.ask-dialog form { display: flex; flex-direction: column; gap: 12px; }
+.ask-dialog p { margin: 0; overflow-wrap: anywhere; }
+.ask-dialog input { width: 100%; }
+.ask-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.home-about > .scan > .found-sub:first-child { display: none; }

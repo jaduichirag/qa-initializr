@@ -25,3 +25,25 @@ for (const framework of ['playwright', 'selenium']) {
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(pkgDir, 'LICENSE'));
   console.log(`Built ${pkg.name} ${pkg.version}`);
 }
+
+// The VS Code extension runs the same server inside VS Code, so it bundles core and the UI.
+{
+  const extDir = path.join(root, 'packages/vscode');
+  const pkg = JSON.parse(fs.readFileSync(path.join(extDir, 'package.json'), 'utf8'));
+  const dist = path.join(extDir, 'dist');
+  fs.rmSync(dist, { recursive: true, force: true });
+  await build({
+    entryPoints: [path.join(extDir, 'src/extension.ts')],
+    outfile: path.join(dist, 'extension.cjs'),
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node20',
+    external: ['vscode'],
+    define: { EXTENSION_VERSION: JSON.stringify(pkg.version) },
+    logLevel: 'warning',
+  });
+  fs.cpSync(uiDir, path.join(dist, 'ui'), { recursive: true });
+  fs.copyFileSync(path.join(root, 'LICENSE'), path.join(extDir, 'LICENSE'));
+  console.log(`Built the VS Code extension ${pkg.version}`);
+}

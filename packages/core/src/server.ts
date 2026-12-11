@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { allPackages, combosFor, findCombo } from './catalog.ts';
+import { allPackages, combos as allCombos, findCombo } from './catalog.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from './config.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
@@ -66,10 +66,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   const createdDirs = new Set<string>();
   const preset = options.preset;
   // A preset is made for one language, so only that language is offered.
-  const combos = preset ? [findCombo(preset.framework, preset.language, preset.runner)!] : combosFor(options.framework);
+  // Both frameworks are offered, the tool's own first, so the page can switch between them.
+  // A preset is made for one language, so then only that one is offered.
+  const combos = preset
+    ? [findCombo(preset.framework, preset.language, preset.runner)!]
+    : [...allCombos.filter(c => c.framework === options.framework), ...allCombos.filter(c => c.framework !== options.framework)];
 
   function checkConfig(input: unknown) {
-    const result = validateConfig(input, options.framework);
+    const result = validateConfig(input);
     if (!result.config || !result.combo)
       throw new HttpError(400, result.errors.join('\n'));
     const broken = preset ? checkAgainstStandard(preset, result.config) : [];
@@ -120,7 +124,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
 
     const body = await readJson(req);
     if (url.pathname === '/api/validate') {
-      const result = validateConfig(body.config, options.framework);
+      const result = validateConfig(body.config);
       sendJson(res, 200, { config: result.config ?? null, errors: result.errors });
       return;
     }

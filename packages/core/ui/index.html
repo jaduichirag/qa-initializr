@@ -14,10 +14,17 @@
       <img src="favicon.svg" alt="" width="28" height="28">
       <div>
         <h1 id="tool-name">QA Initializr</h1>
-        <p class="muted" id="tool-subtitle">Set up a test project</p>
+        <p class="muted"><span id="tool-subtitle">Set up a test project</span> <button type="button" class="link" id="switch-framework" hidden></button></p>
       </div>
     </div>
     <div class="topbar-actions">
+      <label class="framework-select">
+        <span>Framework</span>
+        <select id="framework">
+          <option value="playwright">Playwright</option>
+          <option value="selenium">Selenium</option>
+        </select>
+      </label>
       <button type="button" class="ghost" id="import-button" title="Load a qa-standard.json file">Import config</button>
       <button type="button" class="ghost" id="export-button" title="Save these choices as qa-standard.json">Export config</button>
       <input type="file" id="import-file" accept=".json,application/json" hidden>

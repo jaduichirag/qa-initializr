@@ -15,7 +15,7 @@ Pick a framework, a language and a test runner. Choose the version of each packa
 | `playwright-initializr` | `npx playwright-initializr` | TypeScript, JavaScript, Python, Java, C# |
 | `selenium-initializr` | `npx selenium-initializr` | Java, Python, C#, JavaScript, TypeScript, Ruby |
 
-Both tools share the code in `packages/core`, and they use the same config file format.
+Both tools share the code in `packages/core`, and they use the same config file format. Each tool opens with its own framework, and the **Framework** dropdown at the top of the page (or the "Switch to ..." link) changes to the other one.
 
 ## What it does
 

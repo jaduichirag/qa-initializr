@@ -133,7 +133,7 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
   let preset: ProjectConfig | undefined;
   if (values.preset) {
     try {
-      const result = validateConfig(await loadConfigSource(values.preset), o.framework);
+      const result = validateConfig(await loadConfigSource(values.preset));
       if (!result.config)
         throw new Error(`It is not a valid config:\n- ${result.errors.join('\n- ')}`);
       preset = result.config;
@@ -159,7 +159,7 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
       console.error(`Could not read ${values.config}: ${(error as Error).message}`);
       return 2;
     }
-    const { config, combo, errors } = validateConfig(input, o.framework);
+    const { config, combo, errors } = validateConfig(input);
     if (!config || !combo) {
       console.error(`${values.config} is not a valid config:\n- ${errors.join('\n- ')}`);
       return 2;

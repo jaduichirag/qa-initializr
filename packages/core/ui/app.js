@@ -8,6 +8,8 @@ const $ = id => document.getElementById(id);
 
 const state = {
   catalog: null,
+  /** The framework whose languages the page shows. */
+  framework: null,
   combo: null,
   config: null,
   /** package name -> { versions, latest, live } */
@@ -128,7 +130,7 @@ function download(name, blob) {
 
 function renderLanguages() {
   const root = $('languages');
-  root.replaceChildren(...state.catalog.combos.map(combo => el('button', {
+  root.replaceChildren(...state.catalog.combos.filter(c => c.framework === state.framework).map(combo => el('button', {
     type: 'button',
     class: 'card',
     role: 'radio',
@@ -313,8 +315,42 @@ function renderStandard() {
           }, policies.map(p => el('option', { value: p, selected: p === draft.policy }, policyLabels[p])))));
 }
 
+const frameworkLabels = { playwright: 'Playwright', selenium: 'Selenium' };
+
+/** The frameworks that the server offers. With a preset, that is only the preset's. */
+function availableFrameworks() {
+  return Object.keys(frameworkLabels).filter(f => state.catalog.combos.some(c => c.framework === f));
+}
+
+function renderHeader() {
+  const label = frameworkLabels[state.framework];
+  $('tool-subtitle').textContent = `Set up a ${label} test project · v${state.catalog.tool.version}`;
+  const select = $('framework');
+  select.value = state.framework;
+  // A standard that locks the language also locks the framework.
+  const frameworks = isLocked('language') ? [state.framework] : availableFrameworks();
+  for (const option of select.options)
+    option.disabled = !frameworks.includes(option.value);
+  select.disabled = frameworks.length < 2;
+  select.title = select.disabled ? 'The team standard is for this framework only.' : '';
+  const other = frameworks.find(f => f !== state.framework);
+  const link = $('switch-framework');
+  link.hidden = !other;
+  if (other)
+    link.textContent = `Switch to ${frameworkLabels[other]}`;
+}
+
+function selectFramework(framework) {
+  if (framework === state.framework || !availableFrameworks().includes(framework))
+    return;
+  showBanner('');
+  setStatus('');
+  selectCombo(state.catalog.combos.find(c => c.framework === framework).id);
+}
+
 function renderForm() {
   updateStandard();
+  renderHeader();
   renderLanguages();
   if (document.activeElement !== $('project-name'))
     $('project-name').value = state.config.projectName;
@@ -471,6 +507,7 @@ function selectCombo(id, config, mode) {
   const combo = state.catalog.combos.find(c => c.id === id);
   const projectName = state.config ? state.config.projectName : 'my-tests';
   state.combo = combo;
+  state.framework = combo.framework;
   state.config = config ? structuredClone(config) : { ...structuredClone(state.catalog.defaults[id]), projectName };
   if (mode)
     state.standardMode = mode;
@@ -601,10 +638,10 @@ async function start() {
     showBanner(error.message);
     return;
   }
-  const frameworkLabel = state.catalog.framework === 'playwright' ? 'Playwright' : 'Selenium';
   document.title = state.catalog.tool.name;
   $('tool-name').textContent = state.catalog.tool.name;
-  $('tool-subtitle').textContent = `Set up a ${frameworkLabel} test project · v${state.catalog.tool.version}`;
+  $('framework').addEventListener('change', event => selectFramework(event.target.value));
+  $('switch-framework').addEventListener('click', () => selectFramework(availableFrameworks().find(f => f !== state.framework)));
   $('parent-dir').value = state.catalog.parentDir;
 
   $('project-name').addEventListener('input', event => {

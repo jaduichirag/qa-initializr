@@ -286,7 +286,12 @@ describe('server', () => {
       const catalog = await request(`${base}/api/catalog`, { headers: { 'x-qa-token': token } });
       assert.equal(catalog.status, 200);
       const { combos: served, defaults } = JSON.parse(catalog.body);
-      assert.ok(served.every((c: { framework: string }) => c.framework === 'playwright'));
+      const frameworks = served.map((c: { framework: string }) => c.framework);
+      assert.equal(frameworks[0], 'playwright', 'the tool\'s own framework comes first');
+      assert.ok(frameworks.includes('selenium'), 'the page can switch to the other framework');
+      assert.equal(served.length, combos.length);
+      const selenium = await request(`${base}/api/plan`, { method: 'POST', headers: { 'x-qa-token': token }, body: { config: defaults['selenium-ruby'] } });
+      assert.equal(selenium.status, 200);
 
       const plan = await request(`${base}/api/plan`, { method: 'POST', headers: { 'x-qa-token': token }, body: { config: defaults['playwright-typescript'] } });
       assert.equal(plan.status, 200);

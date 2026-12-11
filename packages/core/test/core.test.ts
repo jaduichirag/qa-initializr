@@ -562,7 +562,24 @@ describe('samples', () => {
 });
 
 describe('import', async () => {
-  const { detectProjects, detectPattern, parseGitUrl, gitEnvironment, ImportError } = await import('../src/import.ts');
+  const { detectProjects, detectPattern, parseGitUrl, gitEnvironment, ImportError, looksLikeUrl, localProjectDir } = await import('../src/import.ts');
+
+  it('tells links from local folders', () => {
+    for (const link of ['https://github.com/o/r', 'HTTP://x', 'ssh://git@host/r', 'file:///C:/x'])
+      assert.equal(looksLikeUrl(link), true, link);
+    for (const folder of ['D:\\projects\\tests', 'C:/tests', './tests', '/home/me/tests', 'tests', '"D:\\my tests"'])
+      assert.equal(looksLikeUrl(folder), false, folder);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-dir-'));
+    try {
+      assert.equal(localProjectDir(` "${dir}" `), path.resolve(dir));
+      assert.throws(() => localProjectDir('  '), ImportError);
+      assert.throws(() => localProjectDir(path.join(dir, 'nope')), /does not exist/);
+      fs.writeFileSync(path.join(dir, 'file.txt'), '');
+      assert.throws(() => localProjectDir(path.join(dir, 'file.txt')), /is a file, not a folder/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('finds the framework, language and pattern of every generated project', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-detect-'));
@@ -658,6 +675,35 @@ describe('import endpoints', () => {
       assert.equal((await request(`${url.origin}/api/import`, { method: 'POST', body: { url: 'https://github.com/o/r' } })).status, 403);
     } finally {
       await server.close();
+    }
+  });
+
+  it('open a project from a folder on this computer', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-local-'));
+    const combo = combos.find(c => c.id === 'selenium-python')!;
+    const config = { ...defaultConfig(combo), projectName: 'local-tests', samples: true };
+    const projectDir = writeProject(buildPlan(config, combo), parent, config.projectName);
+    const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const post = (pathname: string, body: object) => request(`${url.origin}${pathname}`, { method: 'POST', headers, body });
+      // The quotes that "Copy as path" adds are fine.
+      const response = await post('/api/import/local', { dir: `"${parent}"` });
+      assert.equal(response.status, 200);
+      const result = JSON.parse(response.body);
+      assert.equal(result.repoDir, path.resolve(parent));
+      assert.deepEqual(result.projects.map((p: any) => [p.path, p.comboId, p.dir]), [['local-tests', 'selenium-python', projectDir]]);
+      // Nothing was copied.
+      assert.deepEqual(fs.readdirSync(parent), ['local-tests']);
+
+      for (const dir of ['', path.join(parent, 'missing'), path.join(projectDir, 'requirements.txt')])
+        assert.equal((await post('/api/import/local', { dir })).status, 400, dir);
+      assert.match(JSON.parse((await post('/api/import/local', { dir: path.join(parent, 'missing') })).body).error, /does not exist/);
+      assert.equal((await request(`${url.origin}/api/import/local`, { method: 'POST', body: { dir: parent } })).status, 403);
+    } finally {
+      await server.close();
+      fs.rmSync(parent, { recursive: true, force: true });
     }
   });
 });

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { allPackages, combos as allCombos, findCombo, patternInfo, patternOrder } from './catalog.ts';
 import { updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from './config.ts';
-import { cloneRepo, detectProject, detectProjects, ImportError, importedPlan, latestConfig, packageReport, parseGitUrl, type DetectedProject } from './import.ts';
+import { cloneRepo, detectProject, detectProjects, ImportError, importedPlan, latestConfig, localProjectDir, packageReport, parseGitUrl, type DetectedProject } from './import.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
 import type { Framework, ProjectConfig } from './types.ts';
@@ -205,7 +205,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
   function importedProject(value: unknown): { dir: string, project: DetectedProject } {
     const dir = path.resolve(String(value ?? ''));
     const project = importedProjects.get(dir);
-    // Only work on folders that this server cloned.
+    // Only work on folders that were imported or opened through this server.
     if (!project)
       throw new HttpError(400, 'Import the project first.');
     return { dir, project };
@@ -250,6 +250,23 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         described.push(await describeProject(project, dir));
       }
       sendJson(res, 200, { repoDir: target, log, projects: described });
+      return;
+    }
+    if (pathname === '/api/import/local') {
+      // A project that is already on this computer: read it where it is, nothing is copied.
+      let dir;
+      try {
+        dir = localProjectDir(String(body.dir ?? ''));
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message);
+      }
+      const described = [];
+      for (const project of detectProjects(dir)) {
+        const projectDir = path.join(dir, project.path);
+        importedProjects.set(projectDir, project);
+        described.push(await describeProject(project, projectDir));
+      }
+      sendJson(res, 200, { repoDir: dir, log: '', projects: described });
       return;
     }
     if (pathname === '/api/import/update') {

@@ -796,7 +796,60 @@ function showGitPanel(on) {
   if (on) {
     if (!$('git-dir').value)
       $('git-dir').value = $('parent-dir').value || state.catalog.parentDir;
-    $('git-url').focus();
+    selectSource(state.source ?? 'git');
+  }
+}
+
+/** Switches the panel between a Git link and a folder on this computer. */
+function selectSource(source) {
+  state.source = source;
+  for (const button of document.querySelectorAll('.source-switch button'))
+    button.setAttribute('aria-checked', String(button.dataset.source === source));
+  $('git-source').hidden = source !== 'git';
+  $('local-source').hidden = source !== 'local';
+  $(source === 'git' ? 'git-url' : 'local-dir').focus();
+}
+
+async function openLocalProject() {
+  // "Copy as path" in File Explorer adds quotes; the server removes them.
+  const dir = $('local-dir').value.trim();
+  if (!dir) {
+    showBanner('Enter the folder of the project.');
+    $('local-dir').focus();
+    return;
+  }
+  showBanner('');
+  setBusy(true);
+  $('local-open').disabled = true;
+  selectTab('output');
+  $('output').textContent = '';
+  $('git-result').replaceChildren();
+  progress.start('Opening the project', [
+    { label: 'Finding the framework, language and design pattern' },
+    { label: 'Comparing the packages with the newest versions' },
+  ]);
+  progress.reach(0);
+  const slowStep = setTimeout(() => progress.reach(1), 800);
+  try {
+    const result = await (await api('/api/import/local', { dir })).json();
+    if (!result.projects.length) {
+      progress.finish(false, 'No Playwright or Selenium test project found');
+      $('git-result').replaceChildren(el('p', { class: 'trust' },
+          `No folder in ${result.repoDir} has a Playwright or Selenium project. The tool looks for package.json, requirements.txt, pom.xml, a .csproj file or a Gemfile up to three folders deep.`));
+      setStatus('');
+      return;
+    }
+    progress.finish(true, `Found ${result.projects.length === 1 ? 'a test project' : `${result.projects.length} test projects`}`);
+    setStatus(`Opened ${result.repoDir}`, 'ok');
+    $('git-result').replaceChildren(...result.projects.map(renderFound));
+  } catch (error) {
+    progress.finish(false, 'The folder could not be opened');
+    showBanner(error.message);
+    setStatus('');
+  } finally {
+    clearTimeout(slowStep);
+    $('local-open').disabled = false;
+    setBusy(false);
   }
 }
 
@@ -898,7 +951,7 @@ function renderFound(project) {
             : el('span', { class: 'state up-to-date' }, 'All packages are up to date'),
           el('button', { type: 'button', class: 'ghost', onclick: () => runImported(project) }, 'Install and run tests'),
           el('button', { type: 'button', class: 'ghost', title: 'Load these choices into the form, for example to export them as a team standard', onclick: () => useInForm(project) }, 'Use these choices in the form')),
-      el('p', { class: 'trust' }, 'Install and run tests runs this repository\'s code on your computer. Do it only for repositories you trust.'));
+      el('p', { class: 'trust' }, 'Install and run tests runs this project\'s code on your computer. Do it only for projects you trust.'));
   render();
   return card;
 }
@@ -973,6 +1026,15 @@ async function start() {
   $('git-button').addEventListener('click', () => showGitPanel(true));
   $('git-close').addEventListener('click', () => showGitPanel(false));
   $('git-import').addEventListener('click', importFromGit);
+  $('local-open').addEventListener('click', openLocalProject);
+  for (const button of document.querySelectorAll('.source-switch button'))
+    button.addEventListener('click', () => selectSource(button.dataset.source));
+  $('local-dir').addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      openLocalProject();
+    }
+  });
   $('git-url').addEventListener('keydown', event => {
     if (event.key === 'Enter')
       importFromGit();

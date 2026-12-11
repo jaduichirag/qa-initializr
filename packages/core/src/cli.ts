@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util';
 import { combosFor, findCombo } from './catalog.ts';
 import { checkProject, updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, schemaUrl, validateConfig } from './config.ts';
-import { cloneRepo, detectProject, detectProjects, importedPlan, latestConfig, packageReport, parseGitUrl } from './import.ts';
+import { cloneRepo, detectProject, detectProjects, importedPlan, latestConfig, localProjectDir, looksLikeUrl, packageReport, parseGitUrl } from './import.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
 import { startServer } from './server.ts';
@@ -68,9 +68,10 @@ Usage:
       Check an existing project against a team standard. Exits with 1 when it breaks a rule.
   ${o.toolName} --update --preset <file or https URL> [--dir folder] [--dry-run]
       Change the versions of an existing project so it follows the standard.
-  ${o.toolName} --import <https Git URL> [--branch name] [--out folder] [--update] [--install] [--test] [--json]
-      Download a test project from GitHub, Azure Repos, GitLab or Bitbucket, find its framework,
-      language and design pattern, and compare its packages with the newest versions.
+  ${o.toolName} --import <https Git URL or local folder> [--branch name] [--out folder] [--update] [--install] [--test] [--json]
+      Download a test project from GitHub, Azure Repos, GitLab or Bitbucket, or open a folder on this
+      computer. Find its framework, language and design pattern, and compare its packages with the
+      newest versions.
       For a private repository, set the QA_GIT_TOKEN environment variable to a token that can read it.
 
 Options:
@@ -287,27 +288,40 @@ interface ImportOptions {
 }
 
 async function runImport(link: string, options: ImportOptions): Promise<number> {
-  let source;
-  try {
-    source = parseGitUrl(link);
-  } catch (error) {
-    console.error((error as Error).message);
-    return 2;
-  }
-  const target = path.resolve(options.out, source.repoName);
-  const log = (text: string) => {
-    if (!options.json)
-      process.stdout.write(text);
-  };
-  try {
-    await cloneRepo(source, target, { branch: options.branch, token: process.env.QA_GIT_TOKEN }, log);
-  } catch (error) {
-    console.error((error as Error).message);
-    return 1;
+  let target: string;
+  let subdir = '';
+  if (looksLikeUrl(link)) {
+    let source;
+    try {
+      source = parseGitUrl(link);
+    } catch (error) {
+      console.error((error as Error).message);
+      return 2;
+    }
+    target = path.resolve(options.out, source.repoName);
+    subdir = source.subdir ?? '';
+    const log = (text: string) => {
+      if (!options.json)
+        process.stdout.write(text);
+    };
+    try {
+      await cloneRepo(source, target, { branch: options.branch, token: process.env.QA_GIT_TOKEN }, log);
+    } catch (error) {
+      console.error((error as Error).message);
+      return 1;
+    }
+  } else {
+    // A folder on this computer: use it where it is.
+    try {
+      target = localProjectDir(link);
+    } catch (error) {
+      console.error((error as Error).message);
+      return 2;
+    }
   }
   let projects = detectProjects(target);
-  if (source.subdir)
-    projects = projects.filter(p => p.path === source.subdir || p.path.startsWith(source.subdir + '/'));
+  if (subdir)
+    projects = projects.filter(p => p.path === subdir || p.path.startsWith(subdir + '/'));
   if (!projects.length) {
     console.error(`No Playwright or Selenium test project found in ${target}.`);
     return 1;

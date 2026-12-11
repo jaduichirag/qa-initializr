@@ -53,24 +53,29 @@ All five are available for Playwright TypeScript and JavaScript. The other langu
 
 By default you get an empty framework: config, base classes, helpers and the pattern's folders, ready for your own tests. Turn on **Add a demo site and sample tests** (`"samples": true` in `qa-standard.json`) to also get a demo login page and tests for it, so you can see the framework run right away.
 
-## Import a project from Git
+## Open an existing project
 
-Click **Import from Git** and paste a repository link from GitHub, Azure Repos, GitLab or Bitbucket. A link to a folder works too, such as `https://github.com/owner/repo/tree/main/e2e`. The tool downloads the newest commit and finds the test project in it, up to three folders deep. Then it shows:
+Click **Open project**. Choose **From this computer** to open a project folder on your PC, or **From Git** to download one.
+
+**From this computer:** paste the folder path (in File Explorer, right-click the folder and choose "Copy as path"). Nothing is copied or uploaded; the tool reads the folder where it is, and updating packages changes the package files in that folder.
+
+**From Git:** paste a repository link from GitHub, Azure Repos, GitLab or Bitbucket. A link to a folder works too, such as `https://github.com/owner/repo/tree/main/e2e`. The tool downloads the newest commit and finds the test project in it, up to three folders deep. Then it shows:
 
 - the framework, language and design pattern it found,
 - each package's version next to the newest one, with major updates marked.
 
 From there you can update the packages to the newest versions, install the project and run its tests, or load its choices into the form to export them as a team standard.
 
-From the command line:
+From the command line, `--import` takes a link or a folder:
 
 ```
 npx playwright-initializr --import https://github.com/owner/repo [--branch main] [--update] [--test] [--json]
+npx playwright-initializr --import D:\projects\my-tests [--update] [--test] [--json]
 ```
 
 For a private repository, use a token that can read it. In the page, paste it in the token field. On the command line, set the `QA_GIT_TOKEN` environment variable. Either way the token goes to git for that one download only, and it is never saved in the project, its `.git/config`, the output or the command line. Only `https://` links are accepted.
 
-Installing and running tests runs the repository's code on your computer, so do it only for repositories you trust.
+Installing and running tests runs the project's code on your computer, so do it only for projects you trust.
 
 ## Team standards
 

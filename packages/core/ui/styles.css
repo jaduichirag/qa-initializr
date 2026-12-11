@@ -114,6 +114,11 @@ button.link { border: none; background: none; padding: 0; margin-left: 6px; colo
 .git-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .git-head h2 { margin: 0; }
 .git-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.source-switch { display: inline-flex; align-self: flex-start; border: 1px solid var(--border); border-radius: var(--radius); padding: 3px; gap: 3px; }
+.source-switch button { border: none; background: none; padding: 6px 14px; border-radius: 7px; font-weight: 600; color: var(--muted); }
+.source-switch button[aria-checked=true] { background: var(--accent); color: var(--accent-text); }
+#git-source, #local-source { display: flex; flex-direction: column; gap: 12px; }
+#git-source[hidden], #local-source[hidden] { display: none; }
 .git-result { display: flex; flex-direction: column; gap: 14px; }
 .found { border: 1px solid var(--border); border-radius: 8px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .found h3 { margin: 0; font-size: 15px; }

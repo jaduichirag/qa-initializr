@@ -35,7 +35,7 @@ All five patterns are available for TypeScript and JavaScript; the other languag
 - **Empty framework or samples:** start blank, or add a demo site and sample tests that pass right away.
 - **Extras,** depending on the language: reports, Allure, parallel runs, retries, `.env` config, GitHub Actions and Azure Pipelines files.
 - **Team standards:** export `qa-standard.json`, lock choices and version ranges, and check projects in CI.
-- **Import from Git:** download a project from GitHub, Azure Repos, GitLab or Bitbucket, see which packages are out of date, update them and run the tests.
+- **Open an existing project:** from a folder on your computer, or from GitHub, Azure Repos, GitLab or Bitbucket. See which packages are out of date, update them and run the tests.
 
 ## Without the browser
 

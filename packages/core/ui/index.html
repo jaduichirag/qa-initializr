@@ -25,7 +25,7 @@
           <option value="selenium">Selenium</option>
         </select>
       </label>
-      <button type="button" class="ghost" id="git-button" title="Download an existing test project from GitHub, Azure Repos, GitLab or Bitbucket">Import from Git</button>
+      <button type="button" class="ghost" id="git-button" title="Open an existing test project from Git or from a folder on this computer">Open project</button>
       <button type="button" class="ghost" id="import-button" title="Load a qa-standard.json file">Import config</button>
       <button type="button" class="ghost" id="export-button" title="Save these choices as qa-standard.json">Export config</button>
       <input type="file" id="import-file" accept=".json,application/json" hidden>
@@ -39,10 +39,25 @@
     <form id="form" class="panel form" autocomplete="off">
       <section id="git-panel" class="git-panel" hidden aria-labelledby="git-title">
         <div class="git-head">
-          <h2 id="git-title">Import a project from Git</h2>
+          <h2 id="git-title">Open an existing project</h2>
           <button type="button" class="ghost small-button" id="git-close">Back to new project</button>
         </div>
-        <p class="muted small">Download an existing Playwright or Selenium project from GitHub, Azure Repos, GitLab or Bitbucket. The tool finds its framework, language and design pattern, and compares its packages with the newest versions.</p>
+        <p class="muted small">The tool finds the framework, language and design pattern of a Playwright or Selenium project, and compares its packages with the newest versions.</p>
+        <div class="source-switch" role="radiogroup" aria-label="Where the project is">
+          <button type="button" role="radio" aria-checked="true" data-source="git">From Git</button>
+          <button type="button" role="radio" aria-checked="false" data-source="local">From this computer</button>
+        </div>
+        <div id="local-source" hidden>
+          <label class="field">
+            <span>Project folder</span>
+            <input id="local-dir" spellcheck="false" placeholder="for example D:\projects\my-tests">
+          </label>
+          <p class="muted small">Paste the folder path; in File Explorer, right-click the folder and choose "Copy as path". Nothing is copied or uploaded: the tool reads the folder where it is. If you update the packages, the tool changes the package files in this folder.</p>
+          <div class="git-actions">
+            <button type="button" class="primary" id="local-open">Open</button>
+          </div>
+        </div>
+        <div id="git-source">
         <label class="field">
           <span>Repository link</span>
           <input id="git-url" spellcheck="false" placeholder="https://github.com/owner/repo or https://dev.azure.com/org/project/_git/repo">
@@ -64,6 +79,7 @@
         <p class="muted small">The token is given to git for this one download. It is not saved in the project, in the config or anywhere else.</p>
         <div class="git-actions">
           <button type="button" class="primary" id="git-import">Import</button>
+        </div>
         </div>
         <div id="git-result" class="git-result"></div>
       </section>

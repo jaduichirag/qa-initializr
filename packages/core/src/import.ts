@@ -27,6 +27,28 @@ export interface GitSource {
 
 export class ImportError extends Error {}
 
+/** True when the text looks like a link (scheme://...) and not a folder path. */
+export function looksLikeUrl(text: string): boolean {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(text.trim());
+}
+
+/** Checks a folder on this computer to open as a project, and returns its full path. */
+export function localProjectDir(input: string): string {
+  const text = input.trim().replace(/^"(.*)"$/, '$1');
+  if (!text)
+    throw new ImportError('Enter the folder of the project.');
+  const dir = path.resolve(text);
+  let stat;
+  try {
+    stat = fs.statSync(dir);
+  } catch {
+    throw new ImportError(`The folder ${dir} does not exist.`);
+  }
+  if (!stat.isDirectory())
+    throw new ImportError(`${dir} is a file, not a folder.`);
+  return dir;
+}
+
 const branchPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 
 /**

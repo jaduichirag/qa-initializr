@@ -1705,15 +1705,63 @@ function stepProblem(step) {
   }
   if (step.action === 'press')
     return /^[A-Za-z0-9+]+$/.test(value.trim()) ? '' : 'Name a key, such as Enter, Tab or ArrowDown.';
-  if (info.value && !value.trim())
+  if (step.action === 'repeat')
+    return /^\d{1,4}$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 1000 ? '' : 'Say how many times, from 1 to 1000.';
+  if (step.action === 'expectCount')
+    return /^\d{1,6}$/.test(value.trim()) ? '' : 'Say how many, as a whole number such as 3.';
+  if (step.action === 'store') {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value.trim()))
+      return 'Name it with letters, digits and _, starting with a letter, such as orderId. Use it later as ${orderId}.';
+    if (/^(i|item)\d*$/.test(value.trim()))
+      return `${value.trim()} is the name of a loop value. Choose another name.`;
+  }
+  if (step.action === 'forEach' && !value.split(/[;\n]/).some(item => item.trim()))
+    return 'Add the values, separated by ;, such as red; green; blue.';
+  if (info.value && !value.trim() && step.action !== 'expectValue')
     return `Add the ${info.value.toLowerCase()}.`;
   return '';
+}
+
+const opensBlock = action => ['ifVisible', 'ifText', 'repeat', 'forEach'].includes(action);
+
+/**
+ * How far each step is indented: the steps inside an If, Repeat or For each are one level in.
+ * `problem` says what is wrong with If, Else and End, or is ''. The server checks it again.
+ */
+function blockLayout(steps) {
+  const open = [];
+  let problem = '';
+  const depths = steps.map((step, i) => {
+    if (opensBlock(step.action)) {
+      open.push({ action: step.action, hasElse: false });
+      return open.length - 1;
+    }
+    if (step.action === 'else') {
+      const top = open[open.length - 1];
+      if (!top || !top.action.startsWith('if'))
+        problem ||= `Step ${i + 1}: Else needs an If before it.`;
+      else if (top.hasElse)
+        problem ||= `Step ${i + 1}: an If can have only one Else.`;
+      else
+        top.hasElse = true;
+      return Math.max(0, open.length - 1);
+    }
+    if (step.action === 'end') {
+      if (!open.pop())
+        problem ||= `Step ${i + 1}: End needs an If, Repeat or For each before it.`;
+      return open.length;
+    }
+    return open.length;
+  });
+  if (open.length && !problem)
+    problem = `Add an End after the steps of each If, Repeat and For each (${open.length} still open).`;
+  return { depths, problem };
 }
 
 /** The test cases that can become code: with a title and at least one step, all steps complete. */
 function cleanTestCases(list) {
   return list
-    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step)))
+    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step)) && !blockLayout(tc.steps).problem)
     .map(tc => ({
       title: tc.title.trim(),
       steps: tc.steps.map(step => {
@@ -1741,7 +1789,7 @@ function planConfig() {
 
 /** Stops with a message when a test case is not finished, so that nothing is left out by surprise. */
 function checkTestCases(list) {
-  const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem));
+  const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem) || blockLayout(tc.steps).problem);
   if (!unfinished.length)
     return true;
   showBanner(`${unfinished.length === 1 ? 'A test case is' : `${unfinished.length} test cases are`} not finished: ${unfinished.map(tc => `"${tc.title.trim() || 'no title'}"`).join(', ')}. Finish the steps marked in red, or delete them.`);
@@ -1764,7 +1812,7 @@ function testCaseEditor(list, onChange, options = {}) {
   // The list is rendered again on each change, so the focus moves to the new element.
   const focusLater = selector => root.querySelector(selector)?.focus();
 
-  function stepRow(tc, step, index, caseIndex) {
+  function stepRow(tc, step, index, caseIndex, depth = 0) {
     const actions = stepActionInfo();
     const info = actions[step.action];
     const problem = el('div', { class: 'problem', role: 'status' });
@@ -1831,7 +1879,8 @@ function testCaseEditor(list, onChange, options = {}) {
             changed(true);
             focusLater(`[data-case="${caseIndex}"] .tc-step:nth-child(${index + 1}) select`);
           },
-        }, Object.entries(actions).map(([id, a]) => el('option', { value: id, selected: id === step.action }, a.label))),
+        }, [...new Set(Object.values(actions).map(a => a.group ?? ''))].map(group => el('optgroup', { label: group || 'Steps' },
+            Object.entries(actions).filter(([, a]) => (a.group ?? '') === group).map(([id, a]) => el('option', { value: id, selected: id === step.action }, a.label))))),
         targetInput,
         valueInput,
         el('span', { class: 'row-buttons' },
@@ -1842,6 +1891,10 @@ function testCaseEditor(list, onChange, options = {}) {
               changed(true);
             } }, '✕')),
         problem);
+    if (depth)
+      row.style.setProperty('--depth', String(Math.min(depth, 6)));
+    if (opensBlock(step.action) || step.action === 'else' || step.action === 'end')
+      row.classList.add('block-step');
     row.addEventListener('focusout', () => {
       row.dataset.touched = '1';
       mark();
@@ -1851,7 +1904,14 @@ function testCaseEditor(list, onChange, options = {}) {
   }
 
   function caseCard(tc, caseIndex) {
-    const broken = tc.steps.some(stepProblem);
+    const layout = blockLayout(tc.steps);
+    const broken = tc.steps.some(stepProblem) || !!layout.problem;
+    /** Adds a block with one empty step in it and its End, after the last step. */
+    const addBlock = opener => {
+      tc.steps.push(opener, newStep(), newStep('end'));
+      changed(true);
+      focusLater(`[data-case="${caseIndex}"] .tc-step:nth-last-child(3) input:not(.hidden-field)`);
+    };
     return el('div', { class: `tc${broken && tc.steps.some(s => s.target || s.value) ? ' invalid' : ''}`, 'data-case': String(caseIndex) },
         el('div', { class: 'tc-head' },
             el('input', {
@@ -1877,7 +1937,8 @@ function testCaseEditor(list, onChange, options = {}) {
               list.splice(caseIndex, 1);
               changed(true);
             } }, 'Delete')),
-        el('div', { class: 'tc-steps' }, tc.steps.map((step, i) => stepRow(tc, step, i, caseIndex))),
+        el('div', { class: 'tc-steps' }, tc.steps.map((step, i) => stepRow(tc, step, i, caseIndex, layout.depths[i]))),
+        layout.problem ? el('div', { class: 'problem block-problem', role: 'status' }, layout.problem) : null,
         el('div', { class: 'tc-foot' },
             el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
               tc.steps.push(newStep());
@@ -1888,7 +1949,9 @@ function testCaseEditor(list, onChange, options = {}) {
               tc.steps.push(newStep('expectText'));
               changed(true);
               focusLater(`[data-case="${caseIndex}"] .tc-step:last-child input:not(.hidden-field)`);
-            } }, '+ Check')));
+            } }, '+ Check'),
+            el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run only when an element is visible', onclick: () => addBlock(newStep('ifVisible')) }, '+ If'),
+            el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run once for each value. Use the value as ${item}.', onclick: () => addBlock({ action: 'forEach', target: '', value: '' }) }, '+ Loop')));
   }
 
   function render() {

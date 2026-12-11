@@ -8,7 +8,7 @@ import { defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import {
   missingSupport, parseCsv, parseStepText, parseTarget, readTestCaseFile, rowsToTestCases, seleniumLocator,
-  slugOf, testCaseFiles, validateTestCases, type TestCase,
+  slugOf, tableSteps, testCaseFiles, validateTestCases, type TestCase,
 } from '../src/testcases.ts';
 import { createZip } from '../src/zip.ts';
 
@@ -82,7 +82,7 @@ describe('test cases', () => {
   it('is part of the config and the schema', () => {
     const c = combo('playwright-typescript');
     const { config } = validateConfig({ ...defaultConfig(c), testCases: demo });
-    assert.equal(config!.testCases!.length, 3);
+    assert.equal(config!.testCases!.length, 4);
     assert.equal(validateConfig(defaultConfig(c)).config!.testCases, undefined);
     assert.match(validateConfig({ ...defaultConfig(c), testCases: [{ title: 'x', steps: [{ action: 'nope' }] }] }).errors.join(), /unknown action/);
   });
@@ -218,13 +218,13 @@ describe('test cases', () => {
     assert.match(file(planWith('playwright-javascript', 'bdd'), 'steps/common.steps.js')!, /When\('I wait until \{string\} is gone'/);
   });
 
-  it('adds the wait steps to helpers from an older version', () => {
+  it('adds the newer steps to helpers from an older version', () => {
     const cases: TestCase[] = [{ title: 'Spinner', steps: [{ action: 'open', value: 'x.html' }, { action: 'waitGone', target: '#spinner' }] }];
     const older: Record<string, [string, string, RegExp]> = {
       'selenium-java': ['src/test/java/com/example/pages/StepsPage.java', 'package x;\n\npublic class StepsPage extends BasePage {\n  public void a() {\n  }\n}\n', /public void a\(\) \{\n  \}\n\n  \/\*\* Waits until[\s\S]*waitForPageLoad[\s\S]*\n  \}\n\}\n$/],
-      'selenium-python': ['pages/steps_page.py', 'class StepsPage(BasePage):\n    def a(self):\n        pass\n', /pass\n\n    def wait_until_gone[\s\S]*== "complete"\)\n$/],
-      'selenium-ruby': ['pages/steps_page.rb', "class StepsPage < BasePage\n  def a\n  end\nend\n", /  def a\n  end\n\n  # Waits until[\s\S]*'complete' \}\n  end\nend\n$/],
-      'selenium-javascript': ['pages/StepsPage.js', 'class StepsPage extends BasePage {\n  async a() {}\n}\n\nmodule.exports = { StepsPage };\n', /async a\(\) \{\}\n\n  \/\*\* Waits until[\s\S]*this\.timeout\);\n  \}\n\}\n\nmodule\.exports = \{ StepsPage \};\n$/],
+      'selenium-python': ['pages/steps_page.py', 'class StepsPage(BasePage):\n    def a(self):\n        pass\n', /pass\n\n    def wait_until_gone[\s\S]*def current_text[\s\S]*return ""\n$/],
+      'selenium-ruby': ['pages/steps_page.rb', "class StepsPage < BasePage\n  def a\n  end\nend\n", /  def a\n  end\n\n  # Waits until[\s\S]*def current_text[\s\S]*''\n  end\nend\n$/],
+      'selenium-javascript': ['pages/StepsPage.js', 'class StepsPage extends BasePage {\n  async a() {}\n}\n\nmodule.exports = { StepsPage };\n', /async a\(\) \{\}\n\n  \/\*\* Waits until[\s\S]*async currentText[\s\S]*return '';\n    \}\n  \}\n\}\n\nmodule\.exports = \{ StepsPage \};\n$/],
     };
     for (const [id, [helperPath, content, after]] of Object.entries(older)) {
       const { files, notes } = testCaseFiles(defaultConfigFor(id, 'pom'), combo(id), cases, p => p === helperPath ? content : null);
@@ -241,6 +241,75 @@ describe('test cases', () => {
     assert.match(notes.join('\n'), /Pages\/StepsPage\.cs is from an older version[\s\S]*WaitUntilGone/);
     const bdd = testCaseFiles(defaultConfigFor('playwright-typescript', 'bdd'), combo('playwright-typescript'), cases, p => p === 'steps/common.steps.ts' ? "Given('x', () => {});\n" : null);
     assert.match(bdd.files.find(f => f.path === 'steps/common.steps.ts')!.content, /^Given\('x', \(\) => \{\}\);\n\nWhen\('I wait until \{string\} is gone'/);
+  });
+
+  it('checks If, Else, End, Repeat and For each', () => {
+    const c = combo('playwright-typescript');
+    const errors = (steps: unknown[]) => validateConfig({ ...defaultConfig(c), testCases: [{ title: 'x', steps }] }).errors.join('\n');
+    assert.equal(errors([{ action: 'repeat', value: '2' }, { action: 'click', target: '#a' }, { action: 'end' }]), '');
+    assert.match(errors([{ action: 'ifVisible', target: '#a' }, { action: 'click', target: '#a' }]), /If visible needs an End/);
+    assert.match(errors([{ action: 'else' }]), /Else needs an If/);
+    assert.match(errors([{ action: 'repeat', value: '2' }, { action: 'else' }, { action: 'end' }]), /Else needs an If/);
+    assert.match(errors([{ action: 'ifVisible', target: '#a' }, { action: 'else' }, { action: 'else' }, { action: 'end' }]), /only one Else/);
+    assert.match(errors([{ action: 'end' }]), /End needs/);
+    assert.match(errors([{ action: 'repeat', value: 'many' }, { action: 'end' }]), /1 to 1000/);
+    assert.match(errors([{ action: 'expectCount', target: '#a', value: '2.5' }]), /whole number/);
+    assert.match(errors([{ action: 'store', target: '#a', value: 'my name' }]), /letters, digits/);
+    assert.match(errors([{ action: 'store', target: '#a', value: 'item' }]), /loop value/);
+    assert.equal(errors([{ action: 'expectValue', target: '#a', value: '' }]), '');
+  });
+
+  it('writes loops, conditions and saved text as real code in every language', () => {
+    const flow = demo[3];
+    const expected: Record<string, RegExp[]> = {
+      'playwright-typescript': [/let savedHeading = '';/, /for \(const item of \['first', 'it\\'s "second"'\]\) \{/, /for \(let i = 1; i <= 2; i\+\+\) \{/, /\.fill\('pw' \+ String\(i\)\)/,
+        /if \(await page\.locator\('#not-on-the-page'\)\.first\(\)\.isVisible\(\)\) \{[\s\S]*\} else \{/, /\(await page\.getByRole\('status'\)\.first\(\)\.innerText\(\)\)\.includes\('You are logged in\.'\)/,
+        /toHaveTitle\(new RegExp\('Demo login'\)\)/, /toHaveCount\(3\)/, /\.dblclick\(\)/, /click\(\{ button: 'right' \}\)/, /toHaveValue\(''\)/, /test\.step\('Fill the "Username" field with "' \+ item \+ '"'/],
+      'playwright-python': [/saved_heading = ""/, /for item in \["first", "it's \\"second\\""\]:/, /for i in range\(1, 2 \+ 1\):/, /fill\("pw" \+ str\(i\)\)/, /    else:\n/, /import re/],
+      'playwright-java': [/String savedHeading = "";/, /for \(String item : java\.util\.List\.of\(/, /for \(int i = 1; i <= 2; i\+\+\) \{/, /"pw" \+ String\.valueOf\(i\)/, /import com\.microsoft\.playwright\.options\.MouseButton;/, /import java\.util\.regex\.Pattern;/],
+      'playwright-csharp': [/var savedHeading = "";/, /foreach \(var item in new\[\] \{/, /for \(var i = 1; i <= 2; i\+\+\)\n\s*\{/, /"pw" \+ i\.ToString\(\)/, /\}\n\s*else\n\s*\{/, /MouseButton\.Right/, /using System\.Text\.RegularExpressions;/],
+      'selenium-java': [/savedHeading = steps\.textOf\(/, /if \(steps\.isShown\(/, /steps\.currentText\(.*\)\.contains\("You are logged in\."\)/, /assertTrue\(steps\.countIs\(By\.cssSelector\("input"\), 3\)\);/],
+      'selenium-python': [/saved_heading = steps\.text_of\(/, /if steps\.is_shown\(/, /"You are logged in\." in steps\.current_text\(/, /steps\.uncheck\(/],
+      'selenium-csharp': [/savedHeading = steps\.TextOf\(/, /if \(steps\.IsShown\(/, /Assert\.That\(steps\.IsChecked\(/],
+      'selenium-typescript': [/let savedHeading = '';/, /if \(await steps\.isShown\(/, /\(await steps\.currentText\(.*\)\)\.includes\('You are logged in\.'\)/, /assert\.ok\(await steps\.hasValue\(/],
+      'selenium-ruby': [/saved_heading = ''/, /\['first', 'it\\'s "second"'\]\.each do \|item\|/, /\(1\.\.2\)\.each do \|i\|/, /'pw' \+ i\.to_s/, /if steps\.shown\?\(/, /steps\.current_text\(.*\)\.include\?\('You are logged in\.'\)/],
+    };
+    for (const [id, patterns] of Object.entries(expected)) {
+      const { files } = testCaseFiles(defaultConfigFor(id, 'pom'), combo(id), [flow], () => null);
+      const test = files.find(f => /more.?steps|MoreSteps/i.test(f.path))!.content;
+      for (const pattern of patterns)
+        assert.match(test, pattern, `${id}: ${pattern}`);
+      // Every block that opens is closed.
+      if (!/python/.test(id))
+        assert.equal((test.match(/\{/g) ?? []).length, (test.match(/\}/g) ?? []).length, id);
+    }
+  });
+
+  it('writes loops out step by step for tables, and If as notes', () => {
+    const flow = demo[3];
+    const steps = tableSteps(flow.steps);
+    assert.ok(!steps.some(s => ['repeat', 'forEach', 'end', 'else', 'ifVisible', 'ifText', 'store'].includes(s.action)));
+    assert.deepEqual(steps.filter(s => s.action === 'fill' && s.target === 'label:Password').map(s => s.value), ['pw1', 'pw2', 'demo123']);
+    assert.deepEqual(steps.filter(s => s.action === 'expectValue' && s.target === 'label:Username').map(s => s.value), ['Demo login', 'first', `it's "second"`, '']);
+    const rows = file(planWith('playwright-typescript', 'keyword-driven'), 'test-cases/more-steps-checks-loops-and-conditions.csv')!;
+    assert.match(rows, /^verifyTitle,,Demo login,/m);
+    assert.match(rows, /^verifyCount,more-steps-checks-loops-and-conditions\.input,3,/m);
+    assert.match(rows, /^note,,,"TODO: If .*not-on-the-page/m);
+    const feature = file(planWith('playwright-javascript', 'bdd'), 'features/more-steps-checks-loops-and-conditions.feature')!;
+    assert.match(feature, /@fixme/);
+    assert.match(feature, /I fill "label:Password" with "pw1"\n\s*And I fill "label:Password" with "pw2"/);
+    assert.match(feature, /Then the title contains "Demo login"/);
+    assert.match(file(planWith('playwright-javascript', 'bdd'), 'steps/common.steps.js')!, /Then\('I see \{int\} elements matching \{string\}'/);
+    // A long loop is cut short with a note, so the table stays readable.
+    const long = tableSteps([{ action: 'repeat', value: '1000' }, { action: 'click', target: '#a' }, { action: 'end' }]);
+    assert.ok(long.length <= 302);
+    assert.equal(long[long.length - 1].action, 'note');
+  });
+
+  it('keeps loop values and saved text out of the data file', () => {
+    const plan = planWith('playwright-typescript', 'data-driven', [demo[3]]);
+    const data = JSON.parse(file(plan, 'test-data/more-steps-checks-loops-and-conditions.json')!)[0];
+    assert.ok(!Object.values(data).some(v => String(v).includes('${')));
   });
 
   it('every combo and pattern gets a test file for each test case', () => {

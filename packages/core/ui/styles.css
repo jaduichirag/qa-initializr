@@ -400,6 +400,10 @@ body.importing #summary, body.importing #zip-button, body.importing #create-butt
 .tc-step .row-buttons { display: flex; gap: 2px; }
 .tc-step .row-buttons button { padding: 2px 6px; font-size: 12px; }
 .tc-step .problem { grid-column: 3 / -1; color: var(--danger); font-size: 12px; margin-top: -3px; }
+/* Steps inside an If, Repeat or For each are indented, with a line that shows the block. */
+.tc-step { --depth: 0; padding-left: calc(var(--depth) * 18px); background-image: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 18px); background-size: calc(var(--depth) * 18px) 100%; background-repeat: no-repeat; background-position: 4px 0; }
+.tc-step.block-step select { font-weight: 600; }
+.block-problem { color: var(--danger); font-size: 12px; margin: 4px 0 0 24px; }
 .tc-foot { display: flex; gap: 8px; flex-wrap: wrap; }
 .tc-empty { border: 1px dashed var(--border); border-radius: var(--radius); padding: 14px; color: var(--muted); font-size: 13px; }
 .tc-help { font-size: 12.5px; color: var(--muted); }

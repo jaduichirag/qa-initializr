@@ -469,6 +469,48 @@ export const keywords: Record<string, Action> = {
   waitForPageLoad: async (page) => {
     await page.waitForLoadState('load');
   },
+  doubleClick: async (page, target) => {
+    await element(page, target).dblclick();
+  },
+  rightClick: async (page, target) => {
+    await element(page, target).click({ button: 'right' });
+  },
+  hover: async (page, target) => {
+    await element(page, target).hover();
+  },
+  clear: async (page, target) => {
+    await element(page, target).clear();
+  },
+  uncheck: async (page, target) => {
+    await element(page, target).uncheck();
+  },
+  upload: async (page, target, value) => {
+    await element(page, target).setInputFiles(value);
+  },
+  scrollTo: async (page, target) => {
+    await element(page, target).scrollIntoViewIfNeeded();
+  },
+  verifyHidden: async (page, target) => {
+    await expect(element(page, target)).toBeHidden();
+  },
+  verifyValue: async (page, target, value) => {
+    await expect(element(page, target)).toHaveValue(value);
+  },
+  verifyTitle: async (page, _target, value) => {
+    await expect(page).toHaveTitle(new RegExp(value.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
+  },
+  verifyCount: async (page, target, value) => {
+    await expect(element(page, target)).toHaveCount(Number(value));
+  },
+  verifyEnabled: async (page, target) => {
+    await expect(element(page, target)).toBeEnabled();
+  },
+  verifyDisabled: async (page, target) => {
+    await expect(element(page, target)).toBeDisabled();
+  },
+  verifyChecked: async (page, target) => {
+    await expect(element(page, target)).toBeChecked();
+  },
   // A step that still needs a keyword: the test is skipped until the row is replaced.
   note: async () => {
     test.fixme(true, 'This test case has notes that still need a keyword.');
@@ -593,6 +635,48 @@ const keywords = {
   waitForPageLoad: async (page) => {
     await page.waitForLoadState('load');
   },
+  doubleClick: async (page, target) => {
+    await element(page, target).dblclick();
+  },
+  rightClick: async (page, target) => {
+    await element(page, target).click({ button: 'right' });
+  },
+  hover: async (page, target) => {
+    await element(page, target).hover();
+  },
+  clear: async (page, target) => {
+    await element(page, target).clear();
+  },
+  uncheck: async (page, target) => {
+    await element(page, target).uncheck();
+  },
+  upload: async (page, target, value) => {
+    await element(page, target).setInputFiles(value);
+  },
+  scrollTo: async (page, target) => {
+    await element(page, target).scrollIntoViewIfNeeded();
+  },
+  verifyHidden: async (page, target) => {
+    await expect(element(page, target)).toBeHidden();
+  },
+  verifyValue: async (page, target, value) => {
+    await expect(element(page, target)).toHaveValue(value);
+  },
+  verifyTitle: async (page, _target, value) => {
+    await expect(page).toHaveTitle(new RegExp(value.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
+  },
+  verifyCount: async (page, target, value) => {
+    await expect(element(page, target)).toHaveCount(Number(value));
+  },
+  verifyEnabled: async (page, target) => {
+    await expect(element(page, target)).toBeEnabled();
+  },
+  verifyDisabled: async (page, target) => {
+    await expect(element(page, target)).toBeDisabled();
+  },
+  verifyChecked: async (page, target) => {
+    await expect(element(page, target)).toBeChecked();
+  },
   // A step that still needs a keyword: the test is skipped until the row is replaced.
   note: async () => {
     test.fixme(true, 'This test case has notes that still need a keyword.');
@@ -659,7 +743,7 @@ Tests are tables, not code. Each CSV file in \`test-cases/\` is one test, and ea
 | verifyText | login.message | You are logged in. |
 
 - \`object-repository/locators.json\` gives each element a name, such as \`login.username\`, and says how to find it.
-- \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible, verifyUrl, waitUntilGone and waitForPageLoad. Add your own there.
+- \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible, verifyUrl, waitUntilGone, waitForPageLoad, doubleClick, rightClick, hover, clear, uncheck, upload, scrollTo, verifyHidden, verifyValue, verifyTitle, verifyCount, verifyEnabled, verifyDisabled and verifyChecked. Add your own there.
 - \`tests/keywords.spec.${ext}\` runs every table.
 
 To add a test, copy a CSV file in \`test-cases/\` and change the rows. You can edit it in Excel.

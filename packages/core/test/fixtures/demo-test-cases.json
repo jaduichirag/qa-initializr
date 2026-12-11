@@ -30,5 +30,47 @@
       { "action": "open", "value": "login.html" },
       { "action": "note", "value": "Tick Remember me, log in, reopen the browser and check the user is still logged in" }
     ]
+  },
+  {
+    "title": "More steps, checks, loops and conditions",
+    "steps": [
+      { "action": "open", "value": "login.html" },
+      { "action": "expectTitle", "value": "Demo login" },
+      { "action": "expectCount", "target": "css:input", "value": "3" },
+      { "action": "expectHidden", "target": "css:.loading-spinner" },
+      { "action": "store", "target": "role:heading:Demo login", "value": "heading" },
+      { "action": "fill", "target": "label:Username", "value": "${heading}" },
+      { "action": "expectValue", "target": "label:Username", "value": "Demo login" },
+      { "action": "forEach", "value": "first; it's \"second\"" },
+      { "action": "fill", "target": "label:Username", "value": "${item}" },
+      { "action": "expectValue", "target": "label:Username", "value": "${item}" },
+      { "action": "end" },
+      { "action": "clear", "target": "label:Username" },
+      { "action": "expectValue", "target": "label:Username", "value": "" },
+      { "action": "repeat", "value": "2" },
+      { "action": "fill", "target": "label:Password", "value": "pw${i}" },
+      { "action": "end" },
+      { "action": "expectValue", "target": "label:Password", "value": "pw2" },
+      { "action": "check", "target": "label:Remember me" },
+      { "action": "expectChecked", "target": "label:Remember me" },
+      { "action": "uncheck", "target": "label:Remember me" },
+      { "action": "hover", "target": "role:button:Log in" },
+      { "action": "doubleClick", "target": "label:Username" },
+      { "action": "rightClick", "target": "role:heading:Demo login" },
+      { "action": "scrollTo", "target": "role:button:Log in" },
+      { "action": "expectEnabled", "target": "role:button:Log in" },
+      { "action": "ifVisible", "target": "css:#not-on-the-page" },
+      { "action": "click", "target": "css:#not-on-the-page" },
+      { "action": "else" },
+      { "action": "fill", "target": "label:Username", "value": "demo" },
+      { "action": "end" },
+      { "action": "fill", "target": "label:Password", "value": "demo123" },
+      { "action": "click", "target": "role:button:Log in" },
+      { "action": "ifText", "target": "role:status", "value": "You are logged in." },
+      { "action": "expectVisible", "target": "role:heading:Demo login" },
+      { "action": "else" },
+      { "action": "expectText", "target": "role:status", "value": "This should not run" },
+      { "action": "end" }
+    ]
   }
 ]

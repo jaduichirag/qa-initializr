@@ -2,7 +2,12 @@ import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
 
 // ---------- The model ----------
 
-export type StepAction = 'open' | 'click' | 'fill' | 'select' | 'check' | 'press' | 'expectText' | 'expectVisible' | 'expectUrl' | 'waitGone' | 'waitLoad' | 'note';
+export type StepAction =
+  | 'open' | 'click' | 'doubleClick' | 'rightClick' | 'hover' | 'fill' | 'clear' | 'select' | 'check' | 'uncheck' | 'press' | 'upload' | 'scrollTo'
+  | 'expectText' | 'expectVisible' | 'expectHidden' | 'expectValue' | 'expectUrl' | 'expectTitle' | 'expectCount' | 'expectEnabled' | 'expectDisabled' | 'expectChecked'
+  | 'waitGone' | 'waitLoad'
+  | 'store' | 'ifVisible' | 'ifText' | 'else' | 'repeat' | 'forEach' | 'end'
+  | 'note';
 
 /** One step of a test case. `target` says which element, `value` what to type, pick or expect. */
 export interface TestStep {
@@ -20,23 +25,79 @@ interface ActionInfo {
   label: string;
   target: 'none' | 'required' | 'optional';
   value: string | null;
+  /** The heading the step editor lists the action under. */
+  group: 'Do' | 'Check' | 'Wait' | 'Variables and flow' | 'Other';
 }
 
 /** What each action needs. The page uses the same list. */
 export const stepActions: Record<StepAction, ActionInfo> = {
-  open: { label: 'Open page', target: 'none', value: 'Path or URL' },
-  click: { label: 'Click', target: 'required', value: null },
-  fill: { label: 'Fill in', target: 'required', value: 'Text' },
-  select: { label: 'Select option', target: 'required', value: 'Option' },
-  check: { label: 'Tick checkbox', target: 'required', value: null },
-  press: { label: 'Press key', target: 'optional', value: 'Key, such as Enter' },
-  expectText: { label: 'Expect text', target: 'optional', value: 'Text' },
-  expectVisible: { label: 'Expect visible', target: 'required', value: null },
-  expectUrl: { label: 'Expect URL contains', target: 'none', value: 'Part of the URL' },
-  waitGone: { label: 'Wait until gone', target: 'required', value: null },
-  waitLoad: { label: 'Wait for page load', target: 'none', value: null },
-  note: { label: 'Note (needs code)', target: 'none', value: 'What the step does' },
+  open: { label: 'Open page', target: 'none', value: 'Path or URL', group: 'Do' },
+  click: { label: 'Click', target: 'required', value: null, group: 'Do' },
+  doubleClick: { label: 'Double-click', target: 'required', value: null, group: 'Do' },
+  rightClick: { label: 'Right-click', target: 'required', value: null, group: 'Do' },
+  hover: { label: 'Hover', target: 'required', value: null, group: 'Do' },
+  fill: { label: 'Fill in', target: 'required', value: 'Text', group: 'Do' },
+  clear: { label: 'Clear field', target: 'required', value: null, group: 'Do' },
+  select: { label: 'Select option', target: 'required', value: 'Option', group: 'Do' },
+  check: { label: 'Tick checkbox', target: 'required', value: null, group: 'Do' },
+  uncheck: { label: 'Untick checkbox', target: 'required', value: null, group: 'Do' },
+  press: { label: 'Press key', target: 'optional', value: 'Key, such as Enter', group: 'Do' },
+  upload: { label: 'Upload file', target: 'required', value: 'File path', group: 'Do' },
+  scrollTo: { label: 'Scroll to', target: 'required', value: null, group: 'Do' },
+  expectText: { label: 'Expect text', target: 'optional', value: 'Text', group: 'Check' },
+  expectVisible: { label: 'Expect visible', target: 'required', value: null, group: 'Check' },
+  expectHidden: { label: 'Expect not visible', target: 'required', value: null, group: 'Check' },
+  expectValue: { label: 'Expect field value', target: 'required', value: 'Value', group: 'Check' },
+  expectUrl: { label: 'Expect URL contains', target: 'none', value: 'Part of the URL', group: 'Check' },
+  expectTitle: { label: 'Expect title contains', target: 'none', value: 'Part of the title', group: 'Check' },
+  expectCount: { label: 'Expect number of elements', target: 'required', value: 'Number', group: 'Check' },
+  expectEnabled: { label: 'Expect enabled', target: 'required', value: null, group: 'Check' },
+  expectDisabled: { label: 'Expect disabled', target: 'required', value: null, group: 'Check' },
+  expectChecked: { label: 'Expect ticked', target: 'required', value: null, group: 'Check' },
+  waitGone: { label: 'Wait until gone', target: 'required', value: null, group: 'Wait' },
+  waitLoad: { label: 'Wait for page load', target: 'none', value: null, group: 'Wait' },
+  store: { label: 'Save text as', target: 'required', value: 'Name, such as orderId', group: 'Variables and flow' },
+  ifVisible: { label: 'If visible', target: 'required', value: null, group: 'Variables and flow' },
+  ifText: { label: 'If text', target: 'optional', value: 'Text', group: 'Variables and flow' },
+  else: { label: 'Else', target: 'none', value: null, group: 'Variables and flow' },
+  repeat: { label: 'Repeat times', target: 'none', value: 'How many times', group: 'Variables and flow' },
+  forEach: { label: 'For each', target: 'none', value: 'Values, such as red; green; blue', group: 'Variables and flow' },
+  end: { label: 'End (of If, Repeat, For each)', target: 'none', value: null, group: 'Variables and flow' },
+  note: { label: 'Note (needs code)', target: 'none', value: 'What the step does', group: 'Other' },
 };
+
+/** Steps that start a block of steps, which an End closes. */
+export const opensBlock = (action: StepAction) => action === 'ifVisible' || action === 'ifText' || action === 'repeat' || action === 'forEach';
+const isIf = (action: StepAction) => action === 'ifVisible' || action === 'ifText';
+
+/** The values of a For each step: "red; green; blue" (or one per line). */
+export function listItems(value: string): string[] {
+  return value.split(/[;\n]/).map(item => item.trim()).filter(Boolean);
+}
+
+/** Checks that every If, Repeat and For each has an End, and each Else belongs to an If. */
+export function checkBlocks(steps: TestStep[]): string[] {
+  const errors: string[] = [];
+  const open: Array<{ action: StepAction, index: number, hasElse: boolean }> = [];
+  steps.forEach((step, i) => {
+    if (opensBlock(step.action)) {
+      open.push({ action: step.action, index: i, hasElse: false });
+    } else if (step.action === 'else') {
+      const top = open[open.length - 1];
+      if (!top || !isIf(top.action))
+        errors.push(`step ${i + 1}: Else needs an If before it.`);
+      else if (top.hasElse)
+        errors.push(`step ${i + 1}: an If can have only one Else.`);
+      else
+        top.hasElse = true;
+    } else if (step.action === 'end' && !open.pop()) {
+      errors.push(`step ${i + 1}: End needs an If, Repeat or For each before it.`);
+    }
+  });
+  for (const block of open)
+    errors.push(`step ${block.index + 1}: ${stepActions[block.action].label} needs an End after its steps.`);
+  return errors;
+}
 
 export type TargetKind = 'label' | 'text' | 'role' | 'placeholder' | 'testid' | 'css' | 'xpath';
 
@@ -118,7 +179,7 @@ export function validateTestCases(input: unknown): { testCases: TestCase[], erro
         if (parsed.by === 'role' && !/^[a-z]+$/.test(parsed.role ?? ''))
           errors.push(`${at}: "${target}" needs a role, such as role:button:Log in.`);
       }
-      if (info.value && action !== 'press' && action !== 'expectText' && !value.trim() && action !== 'note')
+      if (info.value && action !== 'press' && action !== 'expectText' && action !== 'expectValue' && !value.trim() && action !== 'note')
         errors.push(`${at}: "${info.label}" needs a value (${info.value.toLowerCase()}).`);
       if (action === 'press' && !/^[A-Za-z0-9+]+$/.test(value.trim()))
         errors.push(`${at}: "Press key" needs a key name, such as Enter, Tab or ArrowDown.`);
@@ -126,13 +187,25 @@ export function validateTestCases(input: unknown): { testCases: TestCase[], erro
         errors.push(`${at}: "Expect text" needs the text to look for.`);
       if (action === 'note' && !value.trim())
         errors.push(`${at}: a note needs text.`);
+      if (action === 'expectCount' && !/^\d{1,6}$/.test(value.trim()))
+        errors.push(`${at}: "Expect number of elements" needs a whole number, such as 3.`);
+      if (action === 'repeat' && !(/^\d{1,4}$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 1000))
+        errors.push(`${at}: "Repeat times" needs a number from 1 to 1000.`);
+      if (action === 'forEach' && value.trim() && !listItems(value).length)
+        errors.push(`${at}: "For each" needs values separated by ;, such as red; green; blue.`);
+      if (action === 'store' && value.trim() && !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value.trim()))
+        errors.push(`${at}: "Save text as" needs a name of letters, digits and _, starting with a letter, such as orderId.`);
+      else if (action === 'store' && /^(i|item)\d*$/.test(value.trim()))
+        errors.push(`${at}: ${value.trim()} is the name of a loop value. Choose another name.`);
       const step: TestStep = { action };
       if (target && info.target !== 'none')
         step.target = target;
       if (info.value)
-        step.value = action === 'press' ? value.trim() : value;
+        step.value = ['press', 'expectCount', 'repeat', 'store'].includes(action) ? value.trim() : value;
       steps.push(step);
     });
+    for (const problem of checkBlocks(steps))
+      errors.push(`${where} (${title || 'no title'}), ${problem}`);
     if (title)
       testCases.push({ title, steps });
   });
@@ -196,6 +269,27 @@ export function describeStep(step: TestStep): string {
   switch (step.action) {
     case 'open': return `Open ${step.value}`;
     case 'click': return `Click ${target}`;
+    case 'doubleClick': return `Double-click ${target}`;
+    case 'rightClick': return `Right-click ${target}`;
+    case 'hover': return `Hover over ${target}`;
+    case 'clear': return `Clear ${target}`;
+    case 'uncheck': return `Untick ${target}`;
+    case 'upload': return `Upload "${step.value}" to ${target}`;
+    case 'scrollTo': return `Scroll to ${target}`;
+    case 'expectHidden': return `Expect ${target} not to be visible`;
+    case 'expectValue': return `Expect ${target} to have the value "${step.value}"`;
+    case 'expectTitle': return `Expect the title to contain "${step.value}"`;
+    case 'expectCount': return `Expect ${step.value} elements matching ${target}`;
+    case 'expectEnabled': return `Expect ${target} to be enabled`;
+    case 'expectDisabled': return `Expect ${target} to be disabled`;
+    case 'expectChecked': return `Expect ${target} to be ticked`;
+    case 'store': return `Save the text of ${target} as ${step.value}`;
+    case 'ifVisible': return `If ${target} is visible`;
+    case 'ifText': return target ? `If ${target} contains "${step.value}"` : `If the page contains "${step.value}"`;
+    case 'else': return 'Else';
+    case 'repeat': return `Repeat ${step.value} times`;
+    case 'forEach': return `For each of ${listItems(step.value ?? '').join(', ')}`;
+    case 'end': return 'End';
     case 'fill': return `Fill ${target} with "${step.value}"`;
     case 'select': return `Select "${step.value}" in ${target}`;
     case 'check': return `Tick ${target}`;
@@ -221,14 +315,179 @@ function targetLabel(text: string): string {
   }
 }
 
-/** A step's code with its description as a comment above it, so long locators stay readable. */
-function described(step: TestStep, code: string, indent: string, mark: '//' | '#'): string {
-  return step.action === 'note' ? `${indent}${code}` : `${indent}${mark} ${comment(describeStep(step))}\n${indent}${code}`;
-}
-
-const usesTarget = (testCase: TestCase) => testCase.steps.some(s => s.target || s.action === 'expectText');
+const usesTarget = (testCase: TestCase) => testCase.steps.some(s => s.target || s.action === 'expectText' || s.action === 'ifText');
 const hasNotes = (testCase: TestCase) => testCase.steps.some(s => s.action === 'note');
 const needsCodeReason = 'Some steps are notes that still need code.';
+
+// ---------- Variables and blocks ----------
+
+type Lang = 'js' | 'py' | 'java' | 'cs' | 'rb';
+
+/** A value a step can use as ${name}: the count of a Repeat, the value of a For each, or a saved text. */
+interface Variable {
+  kind: 'index' | 'item' | 'saved';
+  name: string;
+}
+type Scope = Map<string, Variable>;
+
+/**
+ * For each step, the variables it can use, and the variable a Repeat or For each starts.
+ * Loops inside loops get i2, item2, and so on. Saved texts can be used anywhere, as they are
+ * declared at the start of the test.
+ */
+function variablesOf(steps: TestStep[]): Array<{ scope: Scope, starts?: Variable }> {
+  const saved: Scope = new Map();
+  for (const step of steps) {
+    if (step.action === 'store' && step.value)
+      saved.set(step.value, { kind: 'saved', name: step.value });
+  }
+  const stack: Array<Variable | null> = [];
+  const depth = (kind: Variable['kind']) => stack.filter(v => v?.kind === kind).length;
+  return steps.map(step => {
+    if (step.action === 'end')
+      stack.pop();
+    const scope: Scope = new Map(saved);
+    for (const v of stack) {
+      if (v)
+        scope.set(v.name, v);
+    }
+    if (!opensBlock(step.action))
+      return { scope };
+    let starts: Variable | undefined;
+    if (step.action === 'repeat') {
+      const n = depth('index') + 1;
+      starts = { kind: 'index', name: n === 1 ? 'i' : `i${n}` };
+    } else if (step.action === 'forEach') {
+      const n = depth('item') + 1;
+      starts = { kind: 'item', name: n === 1 ? 'item' : `item${n}` };
+    }
+    stack.push(starts ?? null);
+    return { scope, starts };
+  });
+}
+
+function variableName(lang: Lang, v: Variable): string {
+  if (v.kind !== 'saved')
+    return v.name;
+  return lang === 'py' || lang === 'rb' ? `saved_${v.name}` : `saved${v.name[0].toUpperCase()}${v.name.slice(1)}`;
+}
+
+/** A variable as text: the count of a Repeat is a number. */
+function variableText(lang: Lang, v: Variable): string {
+  const name = variableName(lang, v);
+  if (v.kind !== 'index')
+    return name;
+  return ({ js: `String(${name})`, java: `String.valueOf(${name})`, cs: `${name}.ToString()`, py: `str(${name})`, rb: `${name}.to_s` })[lang];
+}
+
+const quoteFor = (lang: Lang) => lang === 'js' ? js : lang === 'rb' ? ruby : dq;
+
+/** A string in code: the text, with the ${name} of each variable in scope filled in. Other ${...} stays text. */
+function textExpr(lang: Lang, text: string, scope?: Scope): string {
+  const quote = quoteFor(lang);
+  const parts: string[] = [];
+  let last = 0;
+  for (const match of text.matchAll(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g)) {
+    const v = scope?.get(match[1]);
+    if (!v)
+      continue;
+    if (match.index > last)
+      parts.push(quote(text.slice(last, match.index)));
+    parts.push(variableText(lang, v));
+    last = match.index + match[0].length;
+  }
+  if (!parts.length)
+    return quote(text);
+  if (last < text.length)
+    parts.push(quote(text.slice(last)));
+  return parts.join(' + ');
+}
+
+/** The code of one step, and the condition of an If, in one language and framework. */
+interface StepWriter {
+  lang: Lang;
+  step: (step: TestStep, scope: Scope) => string;
+  condition: (step: TestStep, scope: Scope) => string;
+}
+
+/** A step's code with its description as a comment above it, so long locators stay readable. */
+function commented(step: TestStep, code: string, mark: '//' | '#'): string {
+  return step.action === 'note' ? code : `${mark} ${comment(describeStep(step))}\n${code}`;
+}
+
+/**
+ * The steps of a test as code: saved texts declared first, then each step, with If, Else,
+ * Repeat and For each as real blocks of the language. `indent` is where the steps start.
+ */
+function writeSteps(steps: TestStep[], writer: StepWriter, indent: string): string {
+  const { lang } = writer;
+  const unit = lang === 'py' || lang === 'cs' ? '    ' : '  ';
+  const info = variablesOf(steps);
+  const out: string[] = [];
+  const saved = [...new Set(steps.filter(s => s.action === 'store' && s.value).map(s => s.value!))];
+  for (const name of saved) {
+    const id = variableName(lang, { kind: 'saved', name });
+    out.push(indent + ({ js: `let ${id} = '';`, java: `String ${id} = "";`, cs: `var ${id} = "";`, py: `${id} = ""`, rb: `${id} = ''` })[lang]);
+  }
+  let depth = 0;
+  // Python needs a statement in a block that has only comments.
+  const statements: number[] = [];
+  const pad = () => indent + unit.repeat(depth);
+  const push = (code: string) => out.push(...code.split('\n').map(line => line ? pad() + line : line));
+  const fillEmpty = () => {
+    if (lang === 'py' && statements[statements.length - 1] === 0)
+      push('pass');
+  };
+  const braces = lang === 'js' || lang === 'java' || lang === 'cs';
+  steps.forEach((step, k) => {
+    const { scope, starts } = info[k];
+    if (step.action === 'else') {
+      fillEmpty();
+      depth--;
+      push(lang === 'cs' ? '}\nelse\n{' : braces ? '} else {' : lang === 'py' ? 'else:' : 'else');
+      depth++;
+      statements[statements.length - 1] = 0;
+      return;
+    }
+    if (step.action === 'end') {
+      fillEmpty();
+      statements.pop();
+      depth--;
+      if (lang !== 'py')
+        push(braces ? '}' : 'end');
+      return;
+    }
+    if (statements.length && step.action !== 'note')
+      statements[statements.length - 1]++;
+    if (!opensBlock(step.action)) {
+      push(writer.step(step, scope));
+      return;
+    }
+    const v = starts ? variableName(lang, starts) : '';
+    let head: string;
+    if (step.action === 'repeat') {
+      const n = step.value ?? '1';
+      head = ({
+        js: `for (let ${v} = 1; ${v} <= ${n}; ${v}++)`, java: `for (int ${v} = 1; ${v} <= ${n}; ${v}++)`, cs: `for (var ${v} = 1; ${v} <= ${n}; ${v}++)`,
+        py: `for ${v} in range(1, ${n} + 1)`, rb: `(1..${n}).each do |${v}|`,
+      })[lang];
+    } else if (step.action === 'forEach') {
+      const items = listItems(step.value ?? '').map(quoteFor(lang)).join(', ');
+      head = ({
+        js: `for (const ${v} of [${items}])`, java: `for (String ${v} : java.util.List.of(${items}))`, cs: `foreach (var ${v} in new[] { ${items} })`,
+        py: `for ${v} in [${items}]`, rb: `[${items}].each do |${v}|`,
+      })[lang];
+    } else {
+      const condition = writer.condition(step, scope);
+      head = ({ js: `if (${condition})`, java: `if (${condition})`, cs: `if (${condition})`, py: `if ${condition}`, rb: `if ${condition}` })[lang];
+    }
+    push(`${lang === 'py' || lang === 'rb' ? '#' : '//'} ${comment(describeStep(step))}`);
+    push(lang === 'cs' ? `${head}\n{` : braces ? `${head} {` : lang === 'py' ? `${head}:` : head);
+    depth++;
+    statements.push(0);
+  });
+  return out.join('\n');
+}
 
 // ---------- Playwright locators ----------
 
@@ -259,81 +518,160 @@ function pwLocator(lang: 'js' | 'py' | 'java' | 'cs', page: string, text: string
 /** The element for a step, or the whole page body when an "Expect text" step has no target. */
 const targetOrBody = (step: TestStep) => step.target || 'css:body';
 
-function pwJsStep(step: TestStep, page = 'page'): string {
+function pwJsStep(step: TestStep, scope?: Scope, page = 'page'): string {
   const L = () => pwLocator('js', page, targetOrBody(step));
-  const v = js(step.value ?? '');
+  const v = textExpr('js', step.value ?? '', scope);
   switch (step.action) {
     case 'open': return `await ${page}.goto(${v});`;
     case 'click': return `await ${L()}.click();`;
+    case 'doubleClick': return `await ${L()}.dblclick();`;
+    case 'rightClick': return `await ${L()}.click({ button: 'right' });`;
+    case 'hover': return `await ${L()}.hover();`;
     case 'fill': return `await ${L()}.fill(${v});`;
+    case 'clear': return `await ${L()}.clear();`;
     case 'select': return `await ${L()}.selectOption(${v});`;
     case 'check': return `await ${L()}.check();`;
+    case 'uncheck': return `await ${L()}.uncheck();`;
     case 'press': return step.target ? `await ${L()}.press(${v});` : `await ${page}.keyboard.press(${v});`;
+    case 'upload': return `await ${L()}.setInputFiles(${v});`;
+    case 'scrollTo': return `await ${L()}.scrollIntoViewIfNeeded();`;
     case 'expectText': return `await expect(${L()}).toContainText(${v});`;
     case 'expectVisible': return `await expect(${L()}).toBeVisible();`;
+    case 'expectHidden': return `await expect(${L()}).toBeHidden();`;
+    case 'expectValue': return `await expect(${L()}).toHaveValue(${v});`;
     case 'expectUrl': return `await expect(${page}).toHaveURL(new RegExp(${js(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectTitle': return `await expect(${page}).toHaveTitle(new RegExp(${js(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectCount': return `await expect(${L()}).toHaveCount(${Number(step.value)});`;
+    case 'expectEnabled': return `await expect(${L()}).toBeEnabled();`;
+    case 'expectDisabled': return `await expect(${L()}).toBeDisabled();`;
+    case 'expectChecked': return `await expect(${L()}).toBeChecked();`;
     // Waits up to the test's time limit, as a loading spinner can take longer than an expect.
     case 'waitGone': return `await ${L()}.waitFor({ state: 'hidden' });`;
     case 'waitLoad': return `await ${page}.waitForLoadState('load');`;
+    case 'store': return `${variableName('js', { kind: 'saved', name: step.value ?? '' })} = await ${L()}.innerText();`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
+    default: return `// ${comment(describeStep(step))}`;
   }
 }
 
-function pwPyStep(step: TestStep): string {
+/** The condition of an If step: it looks at the page now, without waiting. */
+function pwCondition(lang: 'js' | 'py' | 'java' | 'cs', page: string) {
+  return (step: TestStep, scope: Scope): string => {
+    const L = pwLocator(lang, page, targetOrBody(step));
+    const v = textExpr(lang, step.value ?? '', scope);
+    const text = step.action === 'ifText';
+    switch (lang) {
+      case 'js': return text ? `(await ${L}.first().innerText()).includes(${v})` : `await ${L}.first().isVisible()`;
+      case 'py': return text ? `${v} in ${L}.first.inner_text()` : `${L}.first.is_visible()`;
+      case 'java': return text ? `${L}.first().innerText().contains(${v})` : `${L}.first().isVisible()`;
+      case 'cs': return text ? `(await ${L}.First.InnerTextAsync()).Contains(${v})` : `await ${L}.First.IsVisibleAsync()`;
+    }
+  };
+}
+
+function pwPyStep(step: TestStep, scope?: Scope): string {
   const L = () => pwLocator('py', 'page', targetOrBody(step));
-  const v = dq(step.value ?? '');
+  const v = textExpr('py', step.value ?? '', scope);
   switch (step.action) {
     case 'open': return `page.goto(${v})`;
     case 'click': return `${L()}.click()`;
+    case 'doubleClick': return `${L()}.dblclick()`;
+    case 'rightClick': return `${L()}.click(button="right")`;
+    case 'hover': return `${L()}.hover()`;
     case 'fill': return `${L()}.fill(${v})`;
+    case 'clear': return `${L()}.clear()`;
     case 'select': return `${L()}.select_option(${v})`;
     case 'check': return `${L()}.check()`;
+    case 'uncheck': return `${L()}.uncheck()`;
     case 'press': return step.target ? `${L()}.press(${v})` : `page.keyboard.press(${v})`;
+    case 'upload': return `${L()}.set_input_files(${v})`;
+    case 'scrollTo': return `${L()}.scroll_into_view_if_needed()`;
     case 'expectText': return `expect(${L()}).to_contain_text(${v})`;
     case 'expectVisible': return `expect(${L()}).to_be_visible()`;
-    case 'expectUrl': return `expect(page).to_have_url(re.compile(re.escape(${v})))`;
+    case 'expectHidden': return `expect(${L()}).to_be_hidden()`;
+    case 'expectValue': return `expect(${L()}).to_have_value(${v})`;
+    case 'expectUrl': return `expect(page).to_have_url(re.compile(re.escape(${dq(step.value ?? '')})))`;
+    case 'expectTitle': return `expect(page).to_have_title(re.compile(re.escape(${dq(step.value ?? '')})))`;
+    case 'expectCount': return `expect(${L()}).to_have_count(${Number(step.value)})`;
+    case 'expectEnabled': return `expect(${L()}).to_be_enabled()`;
+    case 'expectDisabled': return `expect(${L()}).to_be_disabled()`;
+    case 'expectChecked': return `expect(${L()}).to_be_checked()`;
     case 'waitGone': return `${L()}.wait_for(state="hidden")`;
     case 'waitLoad': return 'page.wait_for_load_state("load")';
+    case 'store': return `${variableName('py', { kind: 'saved', name: step.value ?? '' })} = ${L()}.inner_text()`;
     case 'note': return `# TODO: ${comment(step.value ?? '')}`;
+    default: return `# ${comment(describeStep(step))}`;
   }
 }
 
-function pwJavaStep(step: TestStep): string {
+function pwJavaStep(step: TestStep, scope?: Scope): string {
   const L = () => pwLocator('java', 'page', targetOrBody(step));
-  const v = dq(step.value ?? '');
+  const v = textExpr('java', step.value ?? '', scope);
   switch (step.action) {
     case 'open': return `page.navigate(${v});`;
     case 'click': return `${L()}.click();`;
+    case 'doubleClick': return `${L()}.dblclick();`;
+    case 'rightClick': return `${L()}.click(new Locator.ClickOptions().setButton(MouseButton.RIGHT));`;
+    case 'hover': return `${L()}.hover();`;
     case 'fill': return `${L()}.fill(${v});`;
+    case 'clear': return `${L()}.clear();`;
     case 'select': return `${L()}.selectOption(${v});`;
     case 'check': return `${L()}.check();`;
+    case 'uncheck': return `${L()}.uncheck();`;
     case 'press': return step.target ? `${L()}.press(${v});` : `page.keyboard().press(${v});`;
+    case 'upload': return `${L()}.setInputFiles(java.nio.file.Paths.get(${v}));`;
+    case 'scrollTo': return `${L()}.scrollIntoViewIfNeeded();`;
     case 'expectText': return `assertThat(${L()}).containsText(${v});`;
     case 'expectVisible': return `assertThat(${L()}).isVisible();`;
+    case 'expectHidden': return `assertThat(${L()}).isHidden();`;
+    case 'expectValue': return `assertThat(${L()}).hasValue(${v});`;
     // Playwright sends the pattern text to JavaScript, which does not know Pattern.quote's \\Q...\\E.
     case 'expectUrl': return `assertThat(page).hasURL(Pattern.compile(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectTitle': return `assertThat(page).hasTitle(Pattern.compile(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectCount': return `assertThat(${L()}).hasCount(${Number(step.value)});`;
+    case 'expectEnabled': return `assertThat(${L()}).isEnabled();`;
+    case 'expectDisabled': return `assertThat(${L()}).isDisabled();`;
+    case 'expectChecked': return `assertThat(${L()}).isChecked();`;
     case 'waitGone': return `${L()}.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.HIDDEN));`;
     case 'waitLoad': return 'page.waitForLoadState(LoadState.LOAD);';
+    case 'store': return `${variableName('java', { kind: 'saved', name: step.value ?? '' })} = ${L()}.innerText();`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
+    default: return `// ${comment(describeStep(step))}`;
   }
 }
 
-function pwCsStep(step: TestStep): string {
+function pwCsStep(step: TestStep, scope?: Scope): string {
   const L = () => pwLocator('cs', '_page', targetOrBody(step));
-  const v = dq(step.value ?? '');
+  const v = textExpr('cs', step.value ?? '', scope);
   switch (step.action) {
     case 'open': return `await _page.GotoAsync(${v});`;
     case 'click': return `await ${L()}.ClickAsync();`;
+    case 'doubleClick': return `await ${L()}.DblClickAsync();`;
+    case 'rightClick': return `await ${L()}.ClickAsync(new() { Button = MouseButton.Right });`;
+    case 'hover': return `await ${L()}.HoverAsync();`;
     case 'fill': return `await ${L()}.FillAsync(${v});`;
+    case 'clear': return `await ${L()}.ClearAsync();`;
     case 'select': return `await ${L()}.SelectOptionAsync(${v});`;
     case 'check': return `await ${L()}.CheckAsync();`;
+    case 'uncheck': return `await ${L()}.UncheckAsync();`;
     case 'press': return step.target ? `await ${L()}.PressAsync(${v});` : `await _page.Keyboard.PressAsync(${v});`;
+    case 'upload': return `await ${L()}.SetInputFilesAsync(${v});`;
+    case 'scrollTo': return `await ${L()}.ScrollIntoViewIfNeededAsync();`;
     case 'expectText': return `await Expect(${L()}).ToContainTextAsync(${v});`;
     case 'expectVisible': return `await Expect(${L()}).ToBeVisibleAsync();`;
+    case 'expectHidden': return `await Expect(${L()}).ToBeHiddenAsync();`;
+    case 'expectValue': return `await Expect(${L()}).ToHaveValueAsync(${v});`;
     case 'expectUrl': return `await Expect(_page).ToHaveURLAsync(new Regex(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectTitle': return `await Expect(_page).ToHaveTitleAsync(new Regex(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectCount': return `await Expect(${L()}).ToHaveCountAsync(${Number(step.value)});`;
+    case 'expectEnabled': return `await Expect(${L()}).ToBeEnabledAsync();`;
+    case 'expectDisabled': return `await Expect(${L()}).ToBeDisabledAsync();`;
+    case 'expectChecked': return `await Expect(${L()}).ToBeCheckedAsync();`;
     case 'waitGone': return `await ${L()}.WaitForAsync(new() { State = WaitForSelectorState.Hidden });`;
     case 'waitLoad': return 'await _page.WaitForLoadStateAsync(LoadState.Load);';
+    case 'store': return `${variableName('cs', { kind: 'saved', name: step.value ?? '' })} = await ${L()}.InnerTextAsync();`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
+    default: return `// ${comment(describeStep(step))}`;
   }
 }
 
@@ -401,13 +739,15 @@ function seBy(lang: SeLang, text: string): string {
 }
 
 /** One step as a call on the StepsPage helper. */
-function seStep(lang: SeLang, step: TestStep): string {
+function seStep(lang: SeLang, step: TestStep, scope?: Scope): string {
   const by = () => seBy(lang, targetOrBody(step));
-  const v = lang === 'js' ? js(step.value ?? '') : lang === 'rb' ? ruby(step.value ?? '') : dq(step.value ?? '');
+  const v = textExpr(lang, step.value ?? '', scope);
+  const literal = quoteFor(lang)(step.value ?? '');
   const end = lang === 'py' || lang === 'rb' ? '' : ';';
   const aw = lang === 'js' ? 'await ' : '';
   const name = (java: string, py: string, cs: string, jsName: string, rb: string) => ({ java, py, cs, js: jsName, rb })[lang];
   const call = (method: string, ...args: string[]) => `${aw}steps.${method}(${args.join(', ')})`;
+  const run = (java: string, py: string, cs: string, jsName: string, rb: string, ...args: string[]) => call(name(java, py, cs, jsName, rb), ...args) + end;
   const check = (method: string, ...args: string[]) => {
     const expr = call(method, ...args);
     switch (lang) {
@@ -419,28 +759,71 @@ function seStep(lang: SeLang, step: TestStep): string {
     }
   };
   switch (step.action) {
-    case 'open': return call(name('openPath', 'open', 'OpenPath', 'openPath', 'open'), v) + end;
-    case 'click': return call(name('clickOn', 'click', 'ClickOn', 'clickOn', 'click'), by()) + end;
-    case 'fill': return call(name('fill', 'type', 'Fill', 'fill', 'type'), by(), v) + end;
-    case 'select': return call(name('select', 'select', 'Select', 'select', 'select'), by(), v) + end;
-    case 'check': return call(name('check', 'check', 'Check', 'check', 'check'), by()) + end;
+    case 'open': return run('openPath', 'open', 'OpenPath', 'openPath', 'open', v);
+    case 'click': return run('clickOn', 'click', 'ClickOn', 'clickOn', 'click', by());
+    case 'doubleClick': return run('doubleClick', 'double_click', 'DoubleClick', 'doubleClick', 'double_click', by());
+    case 'rightClick': return run('rightClick', 'right_click', 'RightClick', 'rightClick', 'right_click', by());
+    case 'hover': return run('hover', 'hover', 'Hover', 'hover', 'hover', by());
+    case 'fill': return run('fill', 'type', 'Fill', 'fill', 'type', by(), v);
+    case 'clear': return run('clear', 'clear', 'Clear', 'clear', 'clear', by());
+    case 'select': return run('select', 'select', 'Select', 'select', 'select', by(), v);
+    case 'check': return run('check', 'check', 'Check', 'check', 'check', by());
+    case 'uncheck': return run('uncheck', 'uncheck', 'Uncheck', 'uncheck', 'uncheck', by());
     case 'press': {
       const key = lang === 'cs' ? dq(step.value ?? '') : lang === 'rb' ? `:${seleniumKey(step.value ?? '').toLowerCase()}` : lang === 'js' ? js(seleniumKey(step.value ?? '')) : dq(seleniumKey(step.value ?? ''));
-      return call(name('press', 'press', 'Press', 'press', 'press'), by(), key) + end;
+      return run('press', 'press', 'Press', 'press', 'press', by(), key);
     }
+    case 'upload': return run('upload', 'upload', 'Upload', 'upload', 'upload', by(), v);
+    case 'scrollTo': return run('scrollTo', 'scroll_to', 'ScrollTo', 'scrollTo', 'scroll_to', by());
     case 'expectText': return check(name('hasText', 'has_text', 'HasText', 'hasText', 'text_present?'), by(), v);
     case 'expectVisible': return check(name('isVisible', 'is_visible', 'IsVisible', 'isVisible', 'visible?'), by());
-    case 'expectUrl': return check(name('urlContains', 'url_contains', 'UrlContains', 'urlContains', 'url_contains?'), v);
-    case 'waitGone': return call(name('waitUntilGone', 'wait_until_gone', 'WaitUntilGone', 'waitUntilGone', 'wait_until_gone'), by()) + end;
-    case 'waitLoad': return call(name('waitForPageLoad', 'wait_for_page_load', 'WaitForPageLoad', 'waitForPageLoad', 'wait_for_page_load')) + end;
+    case 'expectHidden': return check(name('isHidden', 'is_hidden', 'IsHidden', 'isHidden', 'hidden?'), by());
+    case 'expectValue': return check(name('hasValue', 'has_value', 'HasValue', 'hasValue', 'value_is?'), by(), v);
+    case 'expectUrl': return check(name('urlContains', 'url_contains', 'UrlContains', 'urlContains', 'url_contains?'), literal);
+    case 'expectTitle': return check(name('titleContains', 'title_contains', 'TitleContains', 'titleContains', 'title_contains?'), literal);
+    case 'expectCount': return check(name('countIs', 'count_is', 'CountIs', 'countIs', 'count_is?'), by(), String(Number(step.value)));
+    case 'expectEnabled': return check(name('isEnabled', 'is_enabled', 'IsEnabled', 'isEnabled', 'enabled?'), by());
+    case 'expectDisabled': return check(name('isDisabled', 'is_disabled', 'IsDisabled', 'isDisabled', 'disabled?'), by());
+    case 'expectChecked': return check(name('isChecked', 'is_checked', 'IsChecked', 'isChecked', 'checked?'), by());
+    case 'waitGone': return run('waitUntilGone', 'wait_until_gone', 'WaitUntilGone', 'waitUntilGone', 'wait_until_gone', by());
+    case 'waitLoad': return run('waitForPageLoad', 'wait_for_page_load', 'WaitForPageLoad', 'waitForPageLoad', 'wait_for_page_load');
+    case 'store': return `${variableName(lang, { kind: 'saved', name: step.value ?? '' })} = ${call(name('textOf', 'text_of', 'TextOf', 'textOf', 'text_of'), by())}${end}`;
     case 'note': return `${lang === 'py' || lang === 'rb' ? '#' : '//'} TODO: ${comment(step.value ?? '')}`;
+    default: return `${lang === 'py' || lang === 'rb' ? '#' : '//'} ${comment(describeStep(step))}`;
   }
+}
+
+/** The condition of an If step in Selenium: it looks at the page now, without waiting. */
+function seCondition(lang: SeLang) {
+  return (step: TestStep, scope: Scope): string => {
+    const by = seBy(lang, targetOrBody(step));
+    const v = textExpr(lang, step.value ?? '', scope);
+    if (step.action === 'ifText') {
+      switch (lang) {
+        case 'java': return `steps.currentText(${by}).contains(${v})`;
+        case 'py': return `${v} in steps.current_text(${by})`;
+        case 'cs': return `steps.CurrentText(${by}).Contains(${v})`;
+        case 'js': return `(await steps.currentText(${by})).includes(${v})`;
+        case 'rb': return `steps.current_text(${by}).include?(${v})`;
+      }
+    }
+    switch (lang) {
+      case 'java': return `steps.isShown(${by})`;
+      case 'py': return `steps.is_shown(${by})`;
+      case 'cs': return `steps.IsShown(${by})`;
+      case 'js': return `await steps.isShown(${by})`;
+      case 'rb': return `steps.shown?(${by})`;
+    }
+  };
 }
 
 // ---------- Helper files ----------
 
-/** The wait methods of StepsPage, also added to a StepsPage made by an older version. */
-const helperWaits = {
+/**
+ * The newer methods of StepsPage: waits, more actions and checks, and what If and Save text use.
+ * A StepsPage made by an older version gets them added when new test cases need them.
+ */
+const helperExtras = {
   seleniumJava: `
   /** Waits until the element is hidden or removed, such as a loading spinner. */
   public void waitUntilGone(By locator) {
@@ -451,6 +834,91 @@ const helperWaits = {
   public void waitForPageLoad() {
     wait.until(d -> "complete".equals(((org.openqa.selenium.JavascriptExecutor) d).executeScript("return document.readyState")));
   }
+
+  public void doubleClick(By locator) {
+    new org.openqa.selenium.interactions.Actions(driver).doubleClick(find(locator)).perform();
+  }
+
+  public void rightClick(By locator) {
+    new org.openqa.selenium.interactions.Actions(driver).contextClick(find(locator)).perform();
+  }
+
+  public void hover(By locator) {
+    new org.openqa.selenium.interactions.Actions(driver).moveToElement(find(locator)).perform();
+  }
+
+  public void clear(By locator) {
+    find(locator).clear();
+  }
+
+  public void uncheck(By locator) {
+    WebElement box = find(locator);
+    if (box.isSelected())
+      box.click();
+  }
+
+  /** File inputs are often hidden, so this waits for the input to be there, not to be visible. */
+  public void upload(By locator, String path) {
+    wait.until(ExpectedConditions.presenceOfElementLocated(locator)).sendKeys(java.nio.file.Paths.get(path).toAbsolutePath().toString());
+  }
+
+  public void scrollTo(By locator) {
+    WebElement element = wait.until(ExpectedConditions.presenceOfElementLocated(locator));
+    ((org.openqa.selenium.JavascriptExecutor) driver).executeScript("arguments[0].scrollIntoView({ block: 'center' });", element);
+  }
+
+  public boolean isHidden(By locator) {
+    return wait.until(ExpectedConditions.invisibilityOfElementLocated(locator));
+  }
+
+  public boolean hasValue(By locator, String value) {
+    return wait.until(d -> value.equals(find(locator).getDomProperty("value")));
+  }
+
+  public boolean titleContains(String part) {
+    return wait.until(ExpectedConditions.titleContains(part));
+  }
+
+  public boolean countIs(By locator, int count) {
+    return wait.until(d -> d.findElements(locator).size() == count);
+  }
+
+  public boolean isEnabled(By locator) {
+    return wait.until(d -> find(locator).isEnabled());
+  }
+
+  public boolean isDisabled(By locator) {
+    return wait.until(d -> !find(locator).isEnabled());
+  }
+
+  public boolean isChecked(By locator) {
+    return wait.until(d -> find(locator).isSelected());
+  }
+
+  /** The text of the element, for a Save text step. */
+  public String textOf(By locator) {
+    return find(locator).getText();
+  }
+
+  /** Whether the element is visible now, without waiting, for an If step. */
+  public boolean isShown(By locator) {
+    try {
+      java.util.List<WebElement> found = driver.findElements(locator);
+      return !found.isEmpty() && found.get(0).isDisplayed();
+    } catch (org.openqa.selenium.StaleElementReferenceException e) {
+      return false;
+    }
+  }
+
+  /** The text of the element now, or "" when there is none, for an If step. */
+  public String currentText(By locator) {
+    try {
+      java.util.List<WebElement> found = driver.findElements(locator);
+      return found.isEmpty() ? "" : found.get(0).getText();
+    } catch (org.openqa.selenium.StaleElementReferenceException e) {
+      return "";
+    }
+  }
 `,
   seleniumPython: `
     def wait_until_gone(self, locator: Locator) -> None:
@@ -460,10 +928,109 @@ const helperWaits = {
     def wait_for_page_load(self) -> None:
         """Waits until the browser has loaded the page."""
         self.wait.until(lambda d: d.execute_script("return document.readyState") == "complete")
+
+    def double_click(self, locator: Locator) -> None:
+        from selenium.webdriver.common.action_chains import ActionChains
+        ActionChains(self.driver).double_click(self.find(locator)).perform()
+
+    def right_click(self, locator: Locator) -> None:
+        from selenium.webdriver.common.action_chains import ActionChains
+        ActionChains(self.driver).context_click(self.find(locator)).perform()
+
+    def hover(self, locator: Locator) -> None:
+        from selenium.webdriver.common.action_chains import ActionChains
+        ActionChains(self.driver).move_to_element(self.find(locator)).perform()
+
+    def clear(self, locator: Locator) -> None:
+        self.find(locator).clear()
+
+    def uncheck(self, locator: Locator) -> None:
+        box = self.find(locator)
+        if box.is_selected():
+            box.click()
+
+    def upload(self, locator: Locator, path: str) -> None:
+        """File inputs are often hidden, so this waits for the input to be there, not to be visible."""
+        import os
+        self.wait.until(EC.presence_of_element_located(locator)).send_keys(os.path.abspath(path))
+
+    def scroll_to(self, locator: Locator) -> None:
+        element = self.wait.until(EC.presence_of_element_located(locator))
+        self.driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", element)
+
+    def is_hidden(self, locator: Locator) -> bool:
+        return bool(self.wait.until(EC.invisibility_of_element_located(locator)))
+
+    def has_value(self, locator: Locator, value: str) -> bool:
+        return self.wait.until(lambda d: self.find(locator).get_property("value") == value)
+
+    def title_contains(self, part: str) -> bool:
+        return self.wait.until(EC.title_contains(part))
+
+    def count_is(self, locator: Locator, count: int) -> bool:
+        return self.wait.until(lambda d: len(d.find_elements(*locator)) == count)
+
+    def is_enabled(self, locator: Locator) -> bool:
+        return self.wait.until(lambda d: self.find(locator).is_enabled())
+
+    def is_disabled(self, locator: Locator) -> bool:
+        return self.wait.until(lambda d: not self.find(locator).is_enabled())
+
+    def is_checked(self, locator: Locator) -> bool:
+        return self.wait.until(lambda d: self.find(locator).is_selected())
+
+    def text_of(self, locator: Locator) -> str:
+        """The text of the element, for a Save text step."""
+        return self.find(locator).text
+
+    def is_shown(self, locator: Locator) -> bool:
+        """Whether the element is visible now, without waiting, for an If step."""
+        from selenium.common.exceptions import StaleElementReferenceException
+        try:
+            found = self.driver.find_elements(*locator)
+            return bool(found) and found[0].is_displayed()
+        except StaleElementReferenceException:
+            return False
+
+    def current_text(self, locator: Locator) -> str:
+        """The text of the element now, or "" when there is none, for an If step."""
+        from selenium.common.exceptions import StaleElementReferenceException
+        try:
+            found = self.driver.find_elements(*locator)
+            return found[0].text if found else ""
+        except StaleElementReferenceException:
+            return ""
 `,
   seleniumCsharp: `
     /// <summary>Waits until the element is hidden or removed, such as a loading spinner.</summary>
-    public void WaitUntilGone(By locator) => Wait.Until(d =>
+    public void WaitUntilGone(By locator) => IsHidden(locator);
+
+    /// <summary>Waits until the browser has loaded the page.</summary>
+    public void WaitForPageLoad() =>
+        Wait.Until(d => ((IJavaScriptExecutor)d).ExecuteScript("return document.readyState")?.ToString() == "complete");
+
+    public void DoubleClick(By locator) => new OpenQA.Selenium.Interactions.Actions(Driver).DoubleClick(Find(locator)).Perform();
+
+    public void RightClick(By locator) => new OpenQA.Selenium.Interactions.Actions(Driver).ContextClick(Find(locator)).Perform();
+
+    public void Hover(By locator) => new OpenQA.Selenium.Interactions.Actions(Driver).MoveToElement(Find(locator)).Perform();
+
+    public void Clear(By locator) => Find(locator).Clear();
+
+    public void Uncheck(By locator)
+    {
+        var box = Find(locator);
+        if (box.Selected)
+            box.Click();
+    }
+
+    /// <summary>File inputs are often hidden, so this waits for the input to be there, not to be visible.</summary>
+    public void Upload(By locator, string path) => Wait.Until(d => d.FindElement(locator)).SendKeys(System.IO.Path.GetFullPath(path));
+
+    public void ScrollTo(By locator) =>
+        ((IJavaScriptExecutor)Driver).ExecuteScript("arguments[0].scrollIntoView({ block: 'center' });", Wait.Until(d => d.FindElement(locator)));
+
+    public bool IsHidden(By locator) => Wait.Until(d =>
     {
         try
         {
@@ -475,9 +1042,48 @@ const helperWaits = {
         }
     });
 
-    /// <summary>Waits until the browser has loaded the page.</summary>
-    public void WaitForPageLoad() =>
-        Wait.Until(d => ((IJavaScriptExecutor)d).ExecuteScript("return document.readyState")?.ToString() == "complete");
+    public bool HasValue(By locator, string value) => Wait.Until(d => Find(locator).GetDomProperty("value") == value);
+
+    public bool TitleContains(string part) => Wait.Until(d => d.Title.Contains(part));
+
+    public bool CountIs(By locator, int count) => Wait.Until(d => d.FindElements(locator).Count == count);
+
+    public bool IsEnabled(By locator) => Wait.Until(d => Find(locator).Enabled);
+
+    public bool IsDisabled(By locator) => Wait.Until(d => !Find(locator).Enabled);
+
+    public bool IsChecked(By locator) => Wait.Until(d => Find(locator).Selected);
+
+    /// <summary>The text of the element, for a Save text step.</summary>
+    public string TextOf(By locator) => Find(locator).Text;
+
+    /// <summary>Whether the element is visible now, without waiting, for an If step.</summary>
+    public bool IsShown(By locator)
+    {
+        try
+        {
+            var found = Driver.FindElements(locator);
+            return found.Count > 0 && found[0].Displayed;
+        }
+        catch (StaleElementReferenceException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The text of the element now, or "" when there is none, for an If step.</summary>
+    public string CurrentText(By locator)
+    {
+        try
+        {
+            var found = Driver.FindElements(locator);
+            return found.Count > 0 ? found[0].Text : "";
+        }
+        catch (StaleElementReferenceException)
+        {
+            return "";
+        }
+    }
 `,
   seleniumTs: `
   /** Waits until the element is hidden or removed, such as a loading spinner. */
@@ -500,6 +1106,100 @@ const helperWaits = {
   async waitForPageLoad() {
     await this.driver.wait(async () => (await this.driver.executeScript('return document.readyState')) === 'complete', this.timeout);
   }
+
+  async doubleClick(locator: Locator) {
+    await this.driver.actions({ async: true }).doubleClick(await this.find(locator)).perform();
+  }
+
+  async rightClick(locator: Locator) {
+    await this.driver.actions({ async: true }).contextClick(await this.find(locator)).perform();
+  }
+
+  async hover(locator: Locator) {
+    await this.driver.actions({ async: true }).move({ origin: await this.find(locator) }).perform();
+  }
+
+  async clear(locator: Locator) {
+    await (await this.find(locator)).clear();
+  }
+
+  async uncheck(locator: Locator) {
+    const box = await this.find(locator);
+    if (await box.isSelected())
+      await box.click();
+  }
+
+  /** File inputs are often hidden, so this waits for the input to be there, not to be visible. */
+  async upload(locator: Locator, path: string) {
+    const input = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    const absolute = /^([A-Za-z]:[\\\\/]|\\/)/.test(path) ? path : \`\${process.cwd()}/\${path}\`;
+    await input.sendKeys(absolute);
+  }
+
+  async scrollTo(locator: Locator) {
+    const element = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.executeScript("arguments[0].scrollIntoView({ block: 'center' });", element);
+  }
+
+  async isHidden(locator: Locator): Promise<boolean> {
+    await this.waitUntilGone(locator);
+    return true;
+  }
+
+  async hasValue(locator: Locator, value: string): Promise<boolean> {
+    await this.driver.wait(async () => (await (await this.find(locator)).getAttribute('value')) === value, this.timeout);
+    return true;
+  }
+
+  async titleContains(part: string): Promise<boolean> {
+    await this.driver.wait(until.titleContains(part), this.timeout);
+    return true;
+  }
+
+  async countIs(locator: Locator, count: number): Promise<boolean> {
+    await this.driver.wait(async () => (await this.driver.findElements(locator)).length === count, this.timeout);
+    return true;
+  }
+
+  async isEnabled(locator: Locator): Promise<boolean> {
+    await this.driver.wait(async () => (await this.find(locator)).isEnabled(), this.timeout);
+    return true;
+  }
+
+  async isDisabled(locator: Locator): Promise<boolean> {
+    await this.driver.wait(async () => !(await (await this.find(locator)).isEnabled()), this.timeout);
+    return true;
+  }
+
+  async isChecked(locator: Locator): Promise<boolean> {
+    await this.driver.wait(async () => (await this.find(locator)).isSelected(), this.timeout);
+    return true;
+  }
+
+  /** The text of the element, for a Save text step. */
+  async textOf(locator: Locator): Promise<string> {
+    return (await this.find(locator)).getText();
+  }
+
+  /** Whether the element is visible now, without waiting, for an If step. */
+  async isShown(locator: Locator): Promise<boolean> {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 && await found[0].isDisplayed();
+    } catch {
+      return false;
+    }
+  }
+
+  /** The text of the element now, or '' when there is none, for an If step. */
+  async currentText(locator: Locator): Promise<string> {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 ? await found[0].getText() : '';
+    } catch {
+      return '';
+    }
+  }
 `,
   seleniumRuby: `
   # Waits until the element is hidden or removed, such as a loading spinner.
@@ -510,6 +1210,87 @@ const helperWaits = {
   # Waits until the browser has loaded the page.
   def wait_for_page_load
     @wait.until { @driver.execute_script('return document.readyState') == 'complete' }
+  end
+
+  def double_click(locator)
+    @driver.action.double_click(find(locator)).perform
+  end
+
+  def right_click(locator)
+    @driver.action.context_click(find(locator)).perform
+  end
+
+  def hover(locator)
+    @driver.action.move_to(find(locator)).perform
+  end
+
+  def clear(locator)
+    find(locator).clear
+  end
+
+  def uncheck(locator)
+    box = find(locator)
+    box.click if box.selected?
+  end
+
+  # File inputs are often hidden, so this waits for the input to be there, not to be visible.
+  def upload(locator, path)
+    @wait.until { @driver.find_element(*locator) }.send_keys(File.expand_path(path))
+  end
+
+  def scroll_to(locator)
+    element = @wait.until { @driver.find_element(*locator) }
+    @driver.execute_script("arguments[0].scrollIntoView({ block: 'center' });", element)
+  end
+
+  def hidden?(locator)
+    wait_until_gone(locator)
+    true
+  end
+
+  def value_is?(locator, value)
+    @wait.until { find(locator).property(:value) == value }
+  end
+
+  def title_contains?(part)
+    @wait.until { @driver.title.include?(part) }
+  end
+
+  def count_is?(locator, count)
+    @wait.until { @driver.find_elements(*locator).size == count }
+  end
+
+  def enabled?(locator)
+    @wait.until { find(locator).enabled? }
+  end
+
+  def disabled?(locator)
+    @wait.until { !find(locator).enabled? }
+  end
+
+  def checked?(locator)
+    @wait.until { find(locator).selected? }
+  end
+
+  # The text of the element, for a Save text step.
+  def text_of(locator)
+    find(locator).text
+  end
+
+  # Whether the element is visible now, without waiting, for an If step.
+  def shown?(locator)
+    found = @driver.find_elements(*locator)
+    !found.empty? && found.first.displayed?
+  rescue Selenium::WebDriver::Error::StaleElementReferenceError
+    false
+  end
+
+  # The text of the element now, or '' when there is none, for an If step.
+  def current_text(locator)
+    found = @driver.find_elements(*locator)
+    found.empty? ? '' : found.first.text
+  rescue Selenium::WebDriver::Error::StaleElementReferenceError
+    ''
   end
 `,
   seleniumJs: `
@@ -532,6 +1313,100 @@ const helperWaits = {
   /** Waits until the browser has loaded the page. */
   async waitForPageLoad() {
     await this.driver.wait(async () => (await this.driver.executeScript('return document.readyState')) === 'complete', this.timeout);
+  }
+
+  async doubleClick(locator) {
+    await this.driver.actions({ async: true }).doubleClick(await this.find(locator)).perform();
+  }
+
+  async rightClick(locator) {
+    await this.driver.actions({ async: true }).contextClick(await this.find(locator)).perform();
+  }
+
+  async hover(locator) {
+    await this.driver.actions({ async: true }).move({ origin: await this.find(locator) }).perform();
+  }
+
+  async clear(locator) {
+    await (await this.find(locator)).clear();
+  }
+
+  async uncheck(locator) {
+    const box = await this.find(locator);
+    if (await box.isSelected())
+      await box.click();
+  }
+
+  /** File inputs are often hidden, so this waits for the input to be there, not to be visible. */
+  async upload(locator, path) {
+    const input = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    const absolute = /^([A-Za-z]:[\\\\/]|\\/)/.test(path) ? path : \`\${process.cwd()}/\${path}\`;
+    await input.sendKeys(absolute);
+  }
+
+  async scrollTo(locator) {
+    const element = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.executeScript("arguments[0].scrollIntoView({ block: 'center' });", element);
+  }
+
+  async isHidden(locator) {
+    await this.waitUntilGone(locator);
+    return true;
+  }
+
+  async hasValue(locator, value) {
+    await this.driver.wait(async () => (await (await this.find(locator)).getAttribute('value')) === value, this.timeout);
+    return true;
+  }
+
+  async titleContains(part) {
+    await this.driver.wait(until.titleContains(part), this.timeout);
+    return true;
+  }
+
+  async countIs(locator, count) {
+    await this.driver.wait(async () => (await this.driver.findElements(locator)).length === count, this.timeout);
+    return true;
+  }
+
+  async isEnabled(locator) {
+    await this.driver.wait(async () => (await this.find(locator)).isEnabled(), this.timeout);
+    return true;
+  }
+
+  async isDisabled(locator) {
+    await this.driver.wait(async () => !(await (await this.find(locator)).isEnabled()), this.timeout);
+    return true;
+  }
+
+  async isChecked(locator) {
+    await this.driver.wait(async () => (await this.find(locator)).isSelected(), this.timeout);
+    return true;
+  }
+
+  /** The text of the element, for a Save text step. */
+  async textOf(locator) {
+    return (await this.find(locator)).getText();
+  }
+
+  /** Whether the element is visible now, without waiting, for an If step. */
+  async isShown(locator) {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 && await found[0].isDisplayed();
+    } catch {
+      return false;
+    }
+  }
+
+  /** The text of the element now, or '' when there is none, for an If step. */
+  async currentText(locator) {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 ? await found[0].getText() : '';
+    } catch {
+      return '';
+    }
   }
 `,
 };
@@ -589,7 +1464,7 @@ public class StepsPage extends BasePage {
   public boolean urlContains(String part) {
     return wait.until(ExpectedConditions.urlContains(part));
   }
-${helperWaits.seleniumJava}}
+${helperExtras.seleniumJava}}
 `,
   seleniumPython: `from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -620,7 +1495,7 @@ class StepsPage(BasePage):
 
     def url_contains(self, part: str) -> bool:
         return self.wait.until(EC.url_contains(part))
-${helperWaits.seleniumPython}`,
+${helperExtras.seleniumPython}`,
   seleniumCsharp: `using OpenQA.Selenium;
 using OpenQA.Selenium.Support.UI;
 
@@ -665,7 +1540,7 @@ public class StepsPage(IWebDriver driver) : BasePage(driver)
     public bool IsVisible(By locator) => Find(locator).Displayed;
 
     public bool UrlContains(string part) => Wait.Until(d => d.Url.Contains(part));
-${helperWaits.seleniumCsharp}}
+${helperExtras.seleniumCsharp}}
 `,
   seleniumTs: `import { Key, until, type Locator, type WebDriver } from 'selenium-webdriver';
 import { Select } from 'selenium-webdriver/lib/select';
@@ -715,7 +1590,7 @@ export class StepsPage extends BasePage {
   async urlContains(part: string): Promise<boolean> {
     return this.driver.wait(until.urlContains(part), this.timeout);
   }
-${helperWaits.seleniumTs}}
+${helperExtras.seleniumTs}}
 `,
   seleniumJs: `const { Key, until } = require('selenium-webdriver');
 const { Select } = require('selenium-webdriver/lib/select');
@@ -761,7 +1636,7 @@ class StepsPage extends BasePage {
   async urlContains(part) {
     return this.driver.wait(until.urlContains(part), this.timeout);
   }
-${helperWaits.seleniumJs}}
+${helperExtras.seleniumJs}}
 
 module.exports = { StepsPage };
 `,
@@ -789,7 +1664,7 @@ class StepsPage < BasePage
   def url_contains?(part)
     @wait.until { @driver.current_url.include?(part) }
   end
-${helperWaits.seleniumRuby}end
+${helperExtras.seleniumRuby}end
 `,
 };
 
@@ -859,23 +1734,80 @@ Then('I see {string}', async ({ page }, target${type('string')}) => {
   await expect(locate(page, target)).toBeVisible();
 });
 
-${bddWaitSteps(ts).trimStart()}
+${bddExtraSteps(ts).trimStart()}
 Then('the URL contains {string}', async ({ page }, part${type('string')}) => {
   await expect(page).toHaveURL(new RegExp(part.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
 });
 `;
 }
 
-/** The wait steps of the BDD step file, also added to a step file made by an older version. */
-function bddWaitSteps(ts: boolean): string {
+/** The newer steps of the BDD step file, also added to a step file made by an older version. */
+function bddExtraSteps(ts: boolean): string {
   const type = (t: string) => ts ? `: ${t}` : '';
+  const target = `async ({ page }, target${type('string')}) =>`;
   return `
-When('I wait until {string} is gone', async ({ page }, target${type('string')}) => {
+When('I wait until {string} is gone', ${target} {
   await locate(page, target).waitFor({ state: 'hidden' });
 });
 
 When('I wait for the page to load', async ({ page }) => {
   await page.waitForLoadState('load');
+});
+
+When('I double-click {string}', ${target} {
+  await locate(page, target).dblclick();
+});
+
+When('I right-click {string}', ${target} {
+  await locate(page, target).click({ button: 'right' });
+});
+
+When('I hover over {string}', ${target} {
+  await locate(page, target).hover();
+});
+
+When('I clear {string}', ${target} {
+  await locate(page, target).clear();
+});
+
+When('I untick {string}', ${target} {
+  await locate(page, target).uncheck();
+});
+
+When('I upload {string} to {string}', async ({ page }, file${type('string')}, target${type('string')}) => {
+  await locate(page, target).setInputFiles(file);
+});
+
+When('I scroll to {string}', ${target} {
+  await locate(page, target).scrollIntoViewIfNeeded();
+});
+
+Then('I do not see {string}', ${target} {
+  await expect(locate(page, target)).toBeHidden();
+});
+
+Then('{string} has the value {string}', async ({ page }, target${type('string')}, value${type('string')}) => {
+  await expect(locate(page, target)).toHaveValue(value);
+});
+
+Then('the title contains {string}', async ({ page }, part${type('string')}) => {
+  await expect(page).toHaveTitle(new RegExp(part.replace(/[.*+?^\${}()|[\\]\\\\]/g, '\\\\$&')));
+});
+
+Then('I see {int} elements matching {string}', async ({ page }, count${type('number')}, target${type('string')}) => {
+  await expect(locate(page, target)).toHaveCount(count);
+});
+
+Then('{string} is enabled', ${target} {
+  await expect(locate(page, target)).toBeEnabled();
+});
+
+Then('{string} is disabled', ${target} {
+  await expect(locate(page, target)).toBeDisabled();
+});
+
+Then('{string} is ticked', ${target} {
+  await expect(locate(page, target)).toBeChecked();
 });
 `;
 }
@@ -908,7 +1840,23 @@ function gherkinStep(step: TestStep, first: boolean): string {
     case 'expectUrl': return `Then the URL contains ${v}`;
     case 'waitGone': return `And I wait until ${t} is gone`;
     case 'waitLoad': return 'And I wait for the page to load';
+    case 'doubleClick': return `When I double-click ${t}`;
+    case 'rightClick': return `When I right-click ${t}`;
+    case 'hover': return `When I hover over ${t}`;
+    case 'clear': return `When I clear ${t}`;
+    case 'uncheck': return `When I untick ${t}`;
+    case 'upload': return `When I upload ${v} to ${t}`;
+    case 'scrollTo': return `When I scroll to ${t}`;
+    case 'expectHidden': return `Then I do not see ${t}`;
+    case 'expectValue': return `Then ${t} has the value ${v}`;
+    case 'expectTitle': return `Then the title contains ${v}`;
+    case 'expectCount': return `Then I see ${Number(step.value)} elements matching ${t}`;
+    case 'expectEnabled': return `Then ${t} is enabled`;
+    case 'expectDisabled': return `Then ${t} is disabled`;
+    case 'expectChecked': return `Then ${t} is ticked`;
     case 'note': return `# TODO: ${comment(step.value ?? '')}`;
+    // Feature files have no If or loops; tableSteps turns those into steps and notes first.
+    default: return `# ${comment(describeStep(step))}`;
   }
 }
 
@@ -918,10 +1866,74 @@ const keywordOf: Partial<Record<StepAction, string>> = {
   open: 'open', click: 'click', fill: 'type', select: 'select', check: 'check', press: 'press',
   expectText: 'verifyContains', expectVisible: 'verifyVisible', expectUrl: 'verifyUrl',
   waitGone: 'waitUntilGone', waitLoad: 'waitForPageLoad',
+  doubleClick: 'doubleClick', rightClick: 'rightClick', hover: 'hover', clear: 'clear', uncheck: 'uncheck', upload: 'upload', scrollTo: 'scrollTo',
+  expectHidden: 'verifyHidden', expectValue: 'verifyValue', expectTitle: 'verifyTitle', expectCount: 'verifyCount',
+  expectEnabled: 'verifyEnabled', expectDisabled: 'verifyDisabled', expectChecked: 'verifyChecked',
 };
 
+/** Rows of a table go one after another, so the most rows that a Repeat or For each is written out to. */
+const maxTableSteps = 300;
+
+/**
+ * The steps of a test case for a table (keyword-driven rows, BDD feature files), which have
+ * no If or loops: a Repeat or For each is written out once for each time, with its ${i} or
+ * ${item} filled in, and If, Else and Save text become notes, which still need code.
+ */
+export function tableSteps(steps: TestStep[]): TestStep[] {
+  const out: TestStep[] = [];
+  const blockEnd = (from: number) => {
+    let depth = 0;
+    for (let k = from; k < steps.length; k++) {
+      if (opensBlock(steps[k].action))
+        depth++;
+      else if (steps[k].action === 'end' && --depth === 0)
+        return k;
+    }
+    return steps.length;
+  };
+  const fill = (step: TestStep, values: Map<string, string>): TestStep => {
+    if (!step.value || !values.size)
+      return step;
+    return { ...step, value: step.value.replace(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g, (all, name: string) => values.get(name) ?? all) };
+  };
+  const walk = (from: number, to: number, values: Map<string, string>, depths: { i: number, item: number }) => {
+    for (let k = from; k < to; k++) {
+      const step = steps[k];
+      if (step.action === 'repeat' || step.action === 'forEach') {
+        const end = blockEnd(k);
+        const index = step.action === 'repeat';
+        const times = index ? Array.from({ length: Number(step.value) || 0 }, (_, n) => String(n + 1)) : listItems(step.value ?? '');
+        const level = (index ? depths.i : depths.item) + 1;
+        const name = `${index ? 'i' : 'item'}${level === 1 ? '' : level}`;
+        for (const value of times) {
+          if (out.length >= maxTableSteps) {
+            out.push({ action: 'note', value: `${describeStep(step)}: the rest is too long to write out, so it still needs code.` });
+            return;
+          }
+          walk(k + 1, end, new Map([...values, [name, value]]), index ? { ...depths, i: level } : { ...depths, item: level });
+        }
+        k = end;
+      } else if (opensBlock(step.action)) {
+        out.push({ action: 'note', value: `${describeStep(fill(step, values))}: tables have no If, so this needs code. Until End, the steps run only then.` });
+      } else if (step.action === 'else') {
+        out.push({ action: 'note', value: 'Else: the steps until End run only when the If above is not true.' });
+      } else if (step.action === 'end') {
+        out.push({ action: 'note', value: 'End of the If above.' });
+      } else if (step.action === 'store') {
+        out.push({ action: 'note', value: `${describeStep(step)}, to use as \${${step.value}} later. Tables cannot save text, so this needs code.` });
+      } else {
+        out.push(fill(step, values));
+      }
+    }
+  };
+  walk(0, steps.length, new Map(), { i: 0, item: 0 });
+  return out;
+}
+
 /** The keywords that generated rows can use, as the keyword-driven template defines them. */
-export const generatedKeywords = ['open', 'type', 'click', 'select', 'check', 'press', 'verifyText', 'verifyContains', 'verifyVisible', 'verifyUrl', 'waitUntilGone', 'waitForPageLoad'];
+export const generatedKeywords = ['open', 'type', 'click', 'select', 'check', 'press', 'verifyText', 'verifyContains', 'verifyVisible', 'verifyUrl', 'waitUntilGone', 'waitForPageLoad',
+  'doubleClick', 'rightClick', 'hover', 'clear', 'uncheck', 'upload', 'scrollTo',
+  'verifyHidden', 'verifyValue', 'verifyTitle', 'verifyCount', 'verifyEnabled', 'verifyDisabled', 'verifyChecked'];
 
 function elementDef(text: string): Record<string, string> {
   const t = parseTarget(text);
@@ -970,11 +1982,11 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
     }
   };
   const add = (path: string, content: string) => files.push({ path, content });
-  /** A shared helper file: added once, never changed when the project already has it. */
-  const usesWaits = testCases.some(c => c.steps.some(s => s.action === 'waitGone' || s.action === 'waitLoad'));
+  /** Steps that a helper file from an older version may not have: waits, newer actions and checks, If, Save text. */
+  const usesWaits = testCases.some(c => c.steps.some(s => !['open', 'click', 'fill', 'select', 'check', 'press', 'expectText', 'expectVisible', 'expectUrl', 'note', 'else', 'end', 'repeat', 'forEach'].includes(s.action)));
   /**
    * A shared helper file: added once. When the project has it from an older version without the
-   * wait steps, and the new test cases use them, the waits are added to it.
+   * newer steps, and the new test cases use them, they are added to it.
    */
   const helper = (path: string, content: string, waits?: { has: RegExp, snippet: string, at: 'class-end' | 'ruby-end' | 'file-end' }) => {
     if (taken.has(path.toLowerCase()))
@@ -990,15 +2002,17 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
     const merged = addToHelper(current, waits.snippet, waits.at);
     taken.add(path.toLowerCase());
     if (merged === null)
-      notes.push(`${path} is from an older version and has no wait steps. Add them by hand:\n${waits.snippet.trim()}`);
+      notes.push(`${path} is from an older version and does not have the newer steps. Add them by hand:\n${waits.snippet.trim()}`);
     else
       add(path, merged);
   };
-  const skipped = testCases.filter(hasNotes).length;
+  const node = config.language === 'typescript' || config.language === 'javascript';
+  // Tables (keyword-driven rows, BDD feature files) turn If and Save text into notes too.
+  const table = config.framework === 'playwright' && node && (config.pattern === 'bdd' || config.pattern === 'keyword-driven');
+  const skipped = testCases.filter(c => table ? tableSteps(c.steps).some(s => s.action === 'note') : hasNotes(c)).length;
   if (skipped)
     notes.push(`${skipped === 1 ? 'One test case has' : `${skipped} test cases have`} notes that still need code, so ${skipped === 1 ? 'it is' : 'they are'} marked to skip until you replace the notes with steps.`);
 
-  const node = config.language === 'typescript' || config.language === 'javascript';
   const ts = config.language === 'typescript';
   const ext = ts ? 'ts' : 'js';
 
@@ -1016,7 +2030,7 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
         const slug = slugOf(testCase.title);
         const names = new Map<string, string>();
         const rows = ['keyword,target,value,description'];
-        testCase.steps.forEach(step => {
+        tableSteps(testCase.steps).forEach(step => {
           let targetName = '';
           if (step.target) {
             targetName = names.get(step.target) ?? '';
@@ -1046,23 +2060,24 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
       add(repoPath, JSON.stringify({ ...repository, ...added }, null, 2) + '\n');
       const actions = existing(`keywords/actions.${ext}`);
       if (actions !== null) {
-        const used = new Set(testCases.flatMap(c => c.steps.map(s => s.action === 'expectText' ? 'verifyContains' : keywordOf[s.action])).filter(Boolean) as string[]);
+        const used = new Set(testCases.flatMap(c => tableSteps(c.steps).map(s => s.action === 'expectText' ? 'verifyContains' : keywordOf[s.action])).filter(Boolean) as string[]);
         const missing = [...used].filter(k => !new RegExp(`\\b${k}\\s*:`).test(actions));
         if (missing.length)
           notes.push(`keywords/actions.${ext} does not have these keywords yet: ${missing.join(', ')}. Add them there, or the rows that use them fail.`);
       }
-      if (testCases.some(hasNotes))
+      if (testCases.some(c => tableSteps(c.steps).some(s => s.action === 'note')))
         notes.push('Rows with the keyword "note" are steps that still need a keyword. Replace them before you run the tests.');
       return { files, notes };
     }
 
     if (config.pattern === 'bdd') {
-      helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I wait until \{string\} is gone/, snippet: bddWaitSteps(ts), at: 'file-end' });
+      helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I double-click \{string\}/, snippet: bddExtraSteps(ts), at: 'file-end' });
       for (const testCase of testCases) {
-        const lines = [`Feature: ${comment(testCase.title)}`, '', ...(hasNotes(testCase) ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
+        const steps = tableSteps(testCase.steps);
+        const lines = [`Feature: ${comment(testCase.title)}`, '', ...(steps.some(s => s.action === 'note') ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
         let first = true;
         let previous = '';
-        for (const step of testCase.steps) {
+        for (const step of steps) {
           let line = gherkinStep(step, first);
           // Given ... When ... And ... Then ... And ...
           const keyword = /^(Given|When|Then|And)\b/.exec(line)?.[1] ?? '';
@@ -1084,8 +2099,12 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
         const slug = slugOf(testCase.title);
         const row: Record<string, string> = {};
         const fieldOf = new Map<TestStep, string>();
+        const scopes = variablesOf(testCase.steps);
         testCase.steps.forEach((step, i) => {
-          if (!['fill', 'select', 'expectText'].includes(step.action))
+          if (!['fill', 'select', 'expectText', 'expectValue'].includes(step.action))
+            return;
+          // A value with ${item} or a saved text changes as the test runs, so it is not data.
+          if ([...(step.value ?? '').matchAll(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g)].some(m => scopes[i].scope.has(m[1])))
             return;
           const target = step.target ? parseTarget(step.target) : null;
           const base = camelOf(target ? (target.value || target.role || `value ${i + 1}`) : `text ${i + 1}`);
@@ -1098,15 +2117,19 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
         const dataFile = free(n => `test-data/${slug}${n ? `-${n}` : ''}.json`);
         add(dataFile, JSON.stringify([row], null, 2) + '\n');
         const fileName = dataFile.slice('test-data/'.length);
-        const body = testCase.steps.map(step => {
-          const field = fieldOf.get(step);
-          const code = field ? pwJsStep({ ...step, value: '\u0000' }).replace(js('\u0000'), `row.${field}`) : pwJsStep(step);
-          // The step name shows the value of this row, not the value the test case was written with.
-          const name = field
-            ? '`' + describeStep({ ...step, value: '\u0000' }).replace(/[`\\]|\$\{/g, m => `\\${m}`).replace('\u0000', `\${row.${field}}`) + '`'
-            : js(describeStep(step));
-          return step.action === 'note' ? `    ${code}` : `    await test.step(${name}, async () => {\n      ${code}\n    });`;
-        }).join('\n');
+        const body = writeSteps(testCase.steps, {
+          lang: 'js',
+          condition: pwCondition('js', 'page'),
+          step: (step, scope) => {
+            const field = fieldOf.get(step);
+            const code = field ? pwJsStep({ ...step, value: '\u0000' }).replace(js('\u0000'), `row.${field}`) : pwJsStep(step, scope);
+            // The step name shows the value of this row, not the value the test case was written with.
+            const name = field
+              ? '`' + describeStep({ ...step, value: '\u0000' }).replace(/[`\\]|\$\{/g, m => `\\${m}`).replace('\u0000', `\${row.${field}}`) + '`'
+              : textExpr('js', describeStep(step), scope);
+            return step.action === 'note' ? code : `await test.step(${name}, async () => {\n  ${code}\n});`;
+          },
+        }, '    ');
         const type = ts ? `\n\ninterface Row {\n${Object.keys(row).map(k => `  ${k}: string;`).join('\n')}\n}` : '';
         const imports = ts
           ? `import { test, expect } from '@playwright/test';\nimport { readJson } from '../utils/dataReader';`
@@ -1128,9 +2151,14 @@ ${body}
 
     // Page objects, hybrid: one spec file per test case, with a test.step for each step.
     for (const testCase of testCases) {
-      const body = testCase.steps.map(step => step.action === 'note'
-        ? `  ${pwJsStep(step)}`
-        : `  await test.step(${js(describeStep(step))}, async () => {\n    ${pwJsStep(step)}\n  });`).join('\n');
+      const body = writeSteps(testCase.steps, {
+        lang: 'js',
+        condition: pwCondition('js', 'page'),
+        // A step inside a loop has the loop's value in its name: Fill in ... with "red".
+        step: (step, scope) => step.action === 'note'
+          ? pwJsStep(step, scope)
+          : `await test.step(${textExpr('js', describeStep(step), scope)}, async () => {\n  ${pwJsStep(step, scope)}\n});`,
+      }, '  ');
       const imports = ts ? `import { test, expect } from '@playwright/test';` : `const { test, expect } = require('@playwright/test');`;
       add(free(n => `tests/${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`), `${imports}
 
@@ -1145,8 +2173,8 @@ ${body}
   if (config.framework === 'playwright' && config.language === 'python') {
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
-      const usesRe = testCase.steps.some(s => s.action === 'expectUrl');
-      const body = testCase.steps.map(step => described(step, pwPyStep(step), '    ', '#')).join('\n');
+      const usesRe = testCase.steps.some(s => s.action === 'expectUrl' || s.action === 'expectTitle');
+      const body = writeSteps(testCase.steps, { lang: 'py', condition: pwCondition('py', 'page'), step: (step, scope) => commented(step, pwPyStep(step, scope), '#') }, '    ');
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
 
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(page: Page) -> None:
@@ -1163,9 +2191,10 @@ ${body}
       const path = free(n => `src/test/java/com/example/tests/${cls}${n}.java`);
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
       const usesRole = testCase.steps.some(s => s.target && parseTarget(s.target).by === 'role');
-      const usesUrl = testCase.steps.some(s => s.action === 'expectUrl');
+      const usesUrl = testCase.steps.some(s => s.action === 'expectUrl' || s.action === 'expectTitle');
       const usesGone = testCase.steps.some(s => s.action === 'waitGone');
       const usesLoad = testCase.steps.some(s => s.action === 'waitLoad');
+      const usesRight = testCase.steps.some(s => s.action === 'rightClick');
       const imports = [
         'import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;',
         '',
@@ -1175,9 +2204,10 @@ ${body}
         'import com.microsoft.playwright.BrowserContext;',
         'import com.microsoft.playwright.Page;',
         'import com.microsoft.playwright.Playwright;',
-        ...(usesGone ? ['import com.microsoft.playwright.Locator;'] : []),
+        ...(usesGone || usesRight ? ['import com.microsoft.playwright.Locator;'] : []),
         ...(usesRole ? ['import com.microsoft.playwright.options.AriaRole;'] : []),
         ...(usesLoad ? ['import com.microsoft.playwright.options.LoadState;'] : []),
+        ...(usesRight ? ['import com.microsoft.playwright.options.MouseButton;'] : []),
         ...(usesGone ? ['import com.microsoft.playwright.options.WaitForSelectorState;'] : []),
         ...(usesUrl ? ['import java.util.regex.Pattern;'] : []),
         'import org.junit.jupiter.api.AfterAll;',
@@ -1222,7 +2252,7 @@ ${hasNotes(testCase) ? `\n  @Disabled(${dq(needsCodeReason)})` : ''}
     browser = BrowserFactory.launch(playwright, browserName);
     context = browser.newContext(new Browser.NewContextOptions().setBaseURL(Settings.baseUrl()));
     Page page = context.newPage();
-${testCase.steps.map(step => described(step, pwJavaStep(step), '    ', '//')).join('\n')}
+${writeSteps(testCase.steps, { lang: 'java', condition: pwCondition('java', 'page'), step: (step, scope) => commented(step, pwJavaStep(step, scope), '//') }, '    ')}
   }
 }
 `);
@@ -1234,7 +2264,7 @@ ${testCase.steps.map(step => described(step, pwJavaStep(step), '    ', '//')).jo
     for (const testCase of testCases) {
       const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
       const className = path.slice('Tests/'.length, -'.cs'.length);
-      const usesUrl = testCase.steps.some(s => s.action === 'expectUrl');
+      const usesUrl = testCase.steps.some(s => s.action === 'expectUrl' || s.action === 'expectTitle');
       add(path, `using Microsoft.Playwright;
 using NUnit.Framework;
 using QaTests.Support;
@@ -1267,7 +2297,7 @@ public class ${className}(string browserName)
     [Test(Description = ${dq(testCase.title)})]${hasNotes(testCase) ? `\n    [Ignore(${dq(needsCodeReason)})]` : ''}
     public async Task ${pascalOf(testCase.title)}()
     {
-${testCase.steps.map(step => described(step, pwCsStep(step), '        ', '//')).join('\n')}
+${writeSteps(testCase.steps, { lang: 'cs', condition: pwCondition('cs', '_page'), step: (step, scope) => commented(step, pwCsStep(step, scope), '//') }, '        ')}
     }
 }
 `);
@@ -1277,7 +2307,7 @@ ${testCase.steps.map(step => described(step, pwCsStep(step), '        ', '//')).
 
   // ---------- Selenium ----------
   if (config.language === 'java') {
-    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bwaitUntilGone\s*\(/, snippet: helperWaits.seleniumJava, at: 'class-end' });
+    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bcurrentText\s*\(/, snippet: helperExtras.seleniumJava, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => `src/test/java/com/example/tests/${pascalOf(testCase.title)}${n}Test.java`);
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
@@ -1307,7 +2337,7 @@ ${hasNotes(testCase) ? `\n  @Disabled(${dq(needsCodeReason)})` : ''}
   void ${camelOf(testCase.title)}(String browser) {
     driver = DriverFactory.create(browser);
     StepsPage steps = new StepsPage(driver);
-${testCase.steps.map(step => described(step, seStep('java', step), '    ', '//')).join('\n')}
+${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
   }
 }
 `);
@@ -1316,7 +2346,7 @@ ${testCase.steps.map(step => described(step, seStep('java', step), '    ', '//')
   }
 
   if (config.language === 'python') {
-    helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef wait_until_gone\b/, snippet: helperWaits.seleniumPython, at: 'file-end' });
+    helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef current_text\b/, snippet: helperExtras.seleniumPython, at: 'file-end' });
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${hasNotes(testCase) ? 'import pytest\n' : ''}${usesTarget(testCase) ? 'from selenium.webdriver.common.by import By\n' : ''}from selenium.webdriver.remote.webdriver import WebDriver
@@ -1326,14 +2356,14 @@ from pages.steps_page import StepsPage
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(driver: WebDriver, base_url: str) -> None:
     """${comment(testCase.title).replace(/"""/g, "'''")}"""
     steps = StepsPage(driver, base_url)
-${testCase.steps.map(step => described(step, seStep('py', step), '    ', '#')).join('\n')}
+${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
 `);
     }
     return { files, notes };
   }
 
   if (config.language === 'csharp') {
-    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bWaitUntilGone\s*\(/, snippet: helperWaits.seleniumCsharp, at: 'class-end' });
+    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bCurrentText\s*\(/, snippet: helperExtras.seleniumCsharp, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
       const className = path.slice('Tests/'.length, -'.cs'.length);
@@ -1363,7 +2393,7 @@ public class ${className}(string browser)
     public void ${pascalOf(testCase.title)}()
     {
         var steps = new StepsPage(_driver);
-${testCase.steps.map(step => described(step, seStep('cs', step), '        ', '//')).join('\n')}
+${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (step, scope) => commented(step, seStep('cs', step, scope), '//') }, '        ')}
     }
 }
 `);
@@ -1372,7 +2402,7 @@ ${testCase.steps.map(step => described(step, seStep('cs', step), '        ', '//
   }
 
   if (node) {
-    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bwaitUntilGone\s*\(/, snippet: ts ? helperWaits.seleniumTs : helperWaits.seleniumJs, at: 'class-end' });
+    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bcurrentText\s*\(/, snippet: ts ? helperExtras.seleniumTs : helperExtras.seleniumJs, at: 'class-end' });
     for (const testCase of testCases) {
       const imports = ts
         ? `import assert from 'node:assert/strict';\nimport { ${usesTarget(testCase) ? 'By, ' : ''}type WebDriver } from 'selenium-webdriver';\nimport { StepsPage } from '../pages/StepsPage';\nimport { createDriver } from '../support/driverFactory';\nimport { BROWSERS } from '../support/settings';`
@@ -1390,7 +2420,7 @@ for (const browser of BROWSERS) {
     it${hasNotes(testCase) ? '.skip' : ''}(${js(hasNotes(testCase) ? `${testCase.title} (${needsCodeReason})` : testCase.title)}, async () => {
       driver = await createDriver(browser);
       const steps = new StepsPage(driver);
-${testCase.steps.map(step => described(step, seStep('js', step), '      ', '//')).join('\n')}
+${writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (step, scope) => commented(step, seStep('js', step, scope), '//') }, '      ')}
     });
   });
 }
@@ -1400,7 +2430,7 @@ ${testCase.steps.map(step => described(step, seStep('js', step), '      ', '//')
   }
 
   // Ruby
-  helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef wait_until_gone\b/, snippet: helperWaits.seleniumRuby, at: 'ruby-end' });
+  helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef current_text\b/, snippet: helperExtras.seleniumRuby, at: 'ruby-end' });
   for (const testCase of testCases) {
     add(free(n => `spec/${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`), `require_relative '../pages/steps_page'
 
@@ -1413,7 +2443,7 @@ RSpec.describe ${ruby(testCase.title)} do
       after { driver.quit }
 
       it ${ruby(testCase.title)} do
-${hasNotes(testCase) ? `        skip ${ruby(needsCodeReason)}\n` : ''}${testCase.steps.map(step => described(step, seStep('rb', step), '        ', '#')).join('\n')}
+${hasNotes(testCase) ? `        skip ${ruby(needsCodeReason)}\n` : ''}${writeSteps(testCase.steps, { lang: 'rb', condition: seCondition('rb'), step: (step, scope) => commented(step, seStep('rb', step, scope), '#') }, '        ')}
       end
     end
   end
@@ -1571,12 +2601,33 @@ export function rowsToTestCases(rows: string[][]): { testCases: TestCase[], erro
   for (const testCase of testCases) {
     if (!testCase.steps.length)
       testCase.steps.push({ action: 'note', value: 'Write the steps of this test case.' });
+    testCase.steps = safeSteps(testCase.steps);
   }
   return { testCases: testCases.slice(0, maxCases), errors: testCases.length > maxCases ? [...errors, `Only the first ${maxCases} test cases were read.`] : errors };
 }
 
 function splitLines(text: string): string[] {
   return text.split(/\r?\n|(?<=\.)\s+(?=\d+[.)]\s)/).map(line => line.trim()).filter(Boolean);
+}
+
+/**
+ * Steps read from a file, made safe to turn into code: a step whose value does not fit (Repeat
+ * "abc" times) becomes a note, and when If, Else and End do not pair up, they all become notes.
+ */
+function safeSteps(steps: TestStep[]): TestStep[] {
+  const asNote = (step: TestStep): TestStep => ({ action: 'note', value: [describeStep(step), step.target && `(${step.target})`].filter(Boolean).join(' ').slice(0, maxText) });
+  const fixed = steps.map(step => {
+    const value = (step.value ?? '').trim();
+    if ((step.action === 'repeat' && !(/^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 1000))
+      || (step.action === 'expectCount' && !/^\d{1,6}$/.test(value))
+      || (step.action === 'forEach' && !listItems(value).length)
+      || (step.action === 'store' && (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value) || /^(i|item)\d*$/.test(value))))
+      return asNote(step);
+    return ['repeat', 'expectCount', 'store'].includes(step.action) ? { ...step, value } : step;
+  });
+  if (!checkBlocks(fixed).length)
+    return fixed;
+  return fixed.map(step => opensBlock(step.action) || step.action === 'else' || step.action === 'end' ? asNote(step) : step);
 }
 
 /** A row in the step editor's own format: keyword, target, value. Keywords from the keyword-driven pattern work too. */
@@ -1588,6 +2639,12 @@ function keywordStep(keyword: string, target: string, value: string): TestStep |
     press: 'press', expecttext: 'expectText', verifytext: 'expectText', verifycontains: 'expectText', expectvisible: 'expectVisible',
     verifyvisible: 'expectVisible', expecturl: 'expectUrl', verifyurl: 'expectUrl', note: 'note',
     waituntilgone: 'waitGone', waitgone: 'waitGone', waithidden: 'waitGone', waitforpageload: 'waitLoad', waitload: 'waitLoad', waitforload: 'waitLoad',
+    // Every action by its own name, such as doubleClick or expectTitle.
+    ...Object.fromEntries(Object.keys(stepActions).map(a => [a.toLowerCase(), a as StepAction])),
+    dblclick: 'doubleClick', contextclick: 'rightClick', mouseover: 'hover', untick: 'uncheck', setinputfiles: 'upload', scrollintoview: 'scrollTo',
+    verifyhidden: 'expectHidden', verifynotvisible: 'expectHidden', verifyvalue: 'expectValue', verifytitle: 'expectTitle', verifycount: 'expectCount',
+    verifyenabled: 'expectEnabled', verifydisabled: 'expectDisabled', verifychecked: 'expectChecked',
+    savetext: 'store', storetext: 'store', if: 'ifVisible', endif: 'end', endloop: 'end', endfor: 'end', loop: 'repeat', times: 'repeat', for: 'forEach',
   };
   const action = map[keyword.toLowerCase().replace(/[\s_-]/g, '')];
   if (!action)
@@ -1624,6 +2681,24 @@ export function parseStepText(text: string, expected = false): TestStep {
     return { action: 'waitLoad' };
   if ((m = new RegExp(`^wait\\s+(?:until|for|till)\\s+(?:the\\s+)?(.+?)\\s+(?:to\\s+)?(?:disappears?|is\\s+gone|goes\\s+away|is\\s+hidden|be\\s+hidden|vanish(?:es)?|is\\s+closed|closes?)$`, 'i').exec(line)))
     return { action: 'waitGone', target: `text:${clean(m[1])}` };
+  if ((m = new RegExp(`^(double[ -]?click|dbl[ -]?click|right[ -]?click)\\s+(?:on\\s+)?(?:the\\s+)?${q('.+?')}(?:\\s+(button|link))?$`, 'i').exec(line))) {
+    const kind = (m[3] ?? '').toLowerCase();
+    return { action: /^right/i.test(m[1]) ? 'rightClick' : 'doubleClick', target: kind ? `role:${kind}:${clean(m[2])}` : `text:${clean(m[2])}` };
+  }
+  if ((m = new RegExp(`^(?:hover|mouse ?over|move the mouse)\\s+(?:over\\s+|on\\s+|to\\s+)?(?:the\\s+)?${q('.+?')}$`, 'i').exec(line)))
+    return { action: 'hover', target: `text:${clean(m[1])}` };
+  if ((m = new RegExp(`^(?:clear|empty)\\s+(?:the\\s+)?${q('.+?')}(?:\\s+(?:field|box|text ?box|input))?$`, 'i').exec(line)))
+    return { action: 'clear', target: `label:${clean(m[1])}` };
+  if ((m = new RegExp(`^(?:uncheck|untick|un-check|un-tick|deselect)\\s+(?:the\\s+)?${q('.+?')}(?:\\s+(?:checkbox|check box|option))?$`, 'i').exec(line)))
+    return { action: 'uncheck', target: `label:${clean(m[1])}` };
+  if ((m = new RegExp(`^(?:upload|attach)\\s+${q('.+?')}\\s+(?:to|in|into|on|using)\\s+(?:the\\s+)?${q('.+?')}(?:\\s+(?:field|input|button))?$`, 'i').exec(line)))
+    return { action: 'upload', target: `label:${clean(m[2])}`, value: clean(m[1]) };
+  if ((m = new RegExp(`^scroll\\s+(?:down\\s+|up\\s+)?to\\s+(?:the\\s+)?${q('.+?')}$`, 'i').exec(line)))
+    return { action: 'scrollTo', target: `text:${clean(m[1])}` };
+  if ((m = /(?:page\s+)?title\s+(?:should\s+)?(?:be|is|contains?|includes?|has)\s+["“”'‘’]?(.+?)["“”'‘’]?$/i.exec(line)))
+    return { action: 'expectTitle', value: m[1].trim() };
+  if ((m = /^(?:the\s+)?(.+?)\s+(?:should\s+not\s+be|is\s+not|isn't|must\s+not\s+be)\s+(?:visible|shown|displayed|present)$/i.exec(line)))
+    return { action: 'expectHidden', target: `text:${clean(m[1])}` };
   if ((m = /^(?:press|hit)\s+(?:the\s+)?(enter|tab|escape|esc|space|backspace|delete)(?:\s+key)?$/i.exec(line)))
     return { action: 'press', value: { esc: 'Escape', space: 'Space' }[m[1].toLowerCase()] ?? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() };
   if ((m = new RegExp(`^(?:click|tap|press|select)\\s+(?:on\\s+)?(?:the\\s+)?${q('.+?')}(?:\\s+(button|link|tab|menu item|checkbox))?$`, 'i').exec(line)) && !expected) {

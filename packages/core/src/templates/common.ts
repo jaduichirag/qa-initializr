@@ -21,6 +21,8 @@ export function demoLoginPage(): string {
     input, button { padding: 8px; box-sizing: border-box; }
     button { margin-top: 16px; }
     #message { margin-top: 16px; }
+    label.inline { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+    label.inline input { width: auto; margin: 0; }
   </style>
 </head>
 <body>
@@ -31,6 +33,7 @@ export function demoLoginPage(): string {
     <input id="username" name="username" autocomplete="username">
     <label for="password">Password</label>
     <input id="password" name="password" type="password" autocomplete="current-password">
+    <label class="inline"><input id="remember" name="remember" type="checkbox"> Remember me</label>
     <button type="submit">Log in</button>
   </form>
   <p id="message" role="status"></p>

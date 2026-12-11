@@ -8,7 +8,7 @@ import { defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import {
   missingSupport, parseCsv, parseStepText, parseTarget, readTestCaseFile, rowsToTestCases, seleniumLocator,
-  slugOf, tableSteps, testCaseFiles, validateTestCases, type TestCase,
+  dialogsFirst, slugOf, tableSteps, testCaseFiles, validateTestCases, type TestCase,
 } from '../src/testcases.ts';
 import { createZip } from '../src/zip.ts';
 
@@ -82,7 +82,7 @@ describe('test cases', () => {
   it('is part of the config and the schema', () => {
     const c = combo('playwright-typescript');
     const { config } = validateConfig({ ...defaultConfig(c), testCases: demo });
-    assert.equal(config!.testCases!.length, 4);
+    assert.equal(config!.testCases!.length, 5);
     assert.equal(validateConfig(defaultConfig(c)).config!.testCases, undefined);
     assert.match(validateConfig({ ...defaultConfig(c), testCases: [{ title: 'x', steps: [{ action: 'nope' }] }] }).errors.join(), /unknown action/);
   });
@@ -222,9 +222,9 @@ describe('test cases', () => {
     const cases: TestCase[] = [{ title: 'Spinner', steps: [{ action: 'open', value: 'x.html' }, { action: 'waitGone', target: '#spinner' }] }];
     const older: Record<string, [string, string, RegExp]> = {
       'selenium-java': ['src/test/java/com/example/pages/StepsPage.java', 'package x;\n\npublic class StepsPage extends BasePage {\n  public void a() {\n  }\n}\n', /public void a\(\) \{\n  \}\n\n  \/\*\* Waits until[\s\S]*waitForPageLoad[\s\S]*\n  \}\n\}\n$/],
-      'selenium-python': ['pages/steps_page.py', 'class StepsPage(BasePage):\n    def a(self):\n        pass\n', /pass\n\n    def wait_until_gone[\s\S]*def current_text[\s\S]*return ""\n$/],
-      'selenium-ruby': ['pages/steps_page.rb', "class StepsPage < BasePage\n  def a\n  end\nend\n", /  def a\n  end\n\n  # Waits until[\s\S]*def current_text[\s\S]*''\n  end\nend\n$/],
-      'selenium-javascript': ['pages/StepsPage.js', 'class StepsPage extends BasePage {\n  async a() {}\n}\n\nmodule.exports = { StepsPage };\n', /async a\(\) \{\}\n\n  \/\*\* Waits until[\s\S]*async currentText[\s\S]*return '';\n    \}\n  \}\n\}\n\nmodule\.exports = \{ StepsPage \};\n$/],
+      'selenium-python': ['pages/steps_page.py', 'class StepsPage(BasePage):\n    def a(self):\n        pass\n', /pass\n\n    def wait_until_gone[\s\S]*def current_text[\s\S]*def switch_to_first_tab[\s\S]*return self\.driver\.current_url\n$/],
+      'selenium-ruby': ['pages/steps_page.rb', "class StepsPage < BasePage\n  def a\n  end\nend\n", /  def a\n  end\n\n  # Waits until[\s\S]*def switch_to_first_tab[\s\S]*def current_url\n    @driver\.current_url\n  end\nend\n$/],
+      'selenium-javascript': ['pages/StepsPage.js', 'class StepsPage extends BasePage {\n  async a() {}\n}\n\nmodule.exports = { StepsPage };\n', /async a\(\) \{\}\n\n  \/\*\* Waits until[\s\S]*async switchToFirstTab[\s\S]*async currentUrl\(\) \{\n    return this\.driver\.getCurrentUrl\(\);\n  \}\n\}\n\nmodule\.exports = \{ StepsPage \};\n$/],
     };
     for (const [id, [helperPath, content, after]] of Object.entries(older)) {
       const { files, notes } = testCaseFiles(defaultConfigFor(id, 'pom'), combo(id), cases, p => p === helperPath ? content : null);
@@ -306,6 +306,65 @@ describe('test cases', () => {
     assert.equal(long[long.length - 1].action, 'note');
   });
 
+  it('writes the waits, browser steps and other conditions in every language', () => {
+    const more = demo[4];
+    const expected: Record<string, RegExp[]> = {
+      'playwright-typescript': [/waitFor\(\{ state: 'visible' \}\)/, /toBeEnabled\(\{ timeout: 30_000 \}\)/, /page\.locator\('body'\)\.filter\(\{ hasText: 'Demo login' \}\)\.first\(\)\.waitFor\(\)/,
+        /page\.waitForURL\(new RegExp\('login\\\\.html'\)\)/, /page\.waitForTimeout\(200\)/, /page\.once\('dialog', dialog => dialog\.accept\('Ann'\)\);[\s\S]*document\.title = prompt/,
+        /page\.once\('dialog', dialog => dialog\.dismiss\(\)\)/, /page\.locator\('#frame'\)\.contentFrame\(\)\.getByRole\('button', \{ name: 'Inside' \}\)\.click\(\)/,
+        /page = page\.context\(\)\.pages\(\)\[page\.context\(\)\.pages\(\)\.length - 1\]/, /page = page\.context\(\)\.pages\(\)\[0\]/, /page\.goBack\(\)/, /page\.goForward\(\)/, /page\.reload\(\)/,
+        /page\.screenshot\(\{ path: 'screenshots\/after-reload\.png' \}\)/, /getByLabel\('Username'\)\.dragTo\(page\.getByRole\('button', \{ name: 'Log in' \}\)\)/,
+        /if \(!\(await page\.locator\('\.loading-spinner'\)\.first\(\)\.isVisible\(\)\)\)/, /if \(page\.url\(\)\.includes\('step=2'\)\)/,
+        /for \(let tries = 1; tries <= 100 && \(await page\.getByRole\('button', \{ name: 'More' \}\)\.first\(\)\.isVisible\(\)\); tries\+\+\)/],
+      'playwright-python': [/wait_for\(state="visible"\)/, /page\.once\("dialog", lambda dialog: dialog\.accept\("Ann"\)\)/, /content_frame\.get_by_role/, /page = page\.context\.pages\[-1\]/,
+        /for _ in range\(100\):\n\s+if not \(page\.get_by_role\("button", name="More"\)\.first\.is_visible\(\)\):\n\s+break/, /if "step=2" in page\.url:/, /import re/],
+      'playwright-java': [/page\.onceDialog\(dialog -> dialog\.accept\("Ann"\)\);/, /contentFrame\(\)\.getByRole\(AriaRole\.BUTTON, new FrameLocator\.GetByRoleOptions\(\)/,
+        /import com\.microsoft\.playwright\.FrameLocator;/, /for \(int tries = 1; tries <= 100 && /, /page\.waitForURL\(Pattern\.compile/],
+      'playwright-csharp': [/void HandleAlert\d+\(object\? sender, IDialog dialog\)\n\s*\{\n\s*_page\.Dialog -= HandleAlert\d+;/, /_page = _page\.Context\.Pages\[\^1\];/, /\.ContentFrame\.GetByRole/,
+        /for \(var tries = 1; tries <= 100 && /],
+      'selenium-java': [/steps\.waitUntilVisible\(/, /steps\.waitUntilClickable\(/, /steps\.waitUntilText\(By\.cssSelector\("body"\), "Demo login"\);/, /steps\.pause\(0\.2\);/,
+        /runScript\("setTimeout\(\(\) => \{ document\.title = prompt[\s\S]*\n\s*steps\.acceptAlert\("Ann"\);/, /steps\.switchToFrame\(By\.cssSelector\("#frame"\)\);/, /steps\.switchToNewTab\(\);/,
+        /steps\.dragTo\(/, /if \(!steps\.isShown\(/, /if \(steps\.isEnabledNow\(/, /if \(steps\.isCheckedNow\(/, /if \(steps\.currentUrl\(\)\.contains\("step=2"\)\)/],
+      'selenium-python': [/steps\.accept_alert\("Ann"\)/, /steps\.switch_to_first_tab\(\)/, /if not steps\.is_shown\(/, /if "step=2" in steps\.current_url\(\):/],
+      'selenium-csharp': [/steps\.DismissAlert\(\);/, /if \(steps\.IsCheckedNow\(/],
+      'selenium-javascript': [/await steps\.acceptAlert\(\);/, /if \(!\(await steps\.isShown\(/, /\(await steps\.currentUrl\(\)\)\.includes\('step=2'\)/],
+      'selenium-ruby': [/steps\.accept_alert\('Ann'\)/, /if !steps\.shown\?\(/, /if steps\.enabled_now\?\(/, /100\.times do\n\s+break unless steps\.shown\?\(/],
+    };
+    for (const [id, patterns] of Object.entries(expected)) {
+      const { files } = testCaseFiles(defaultConfigFor(id, 'pom'), combo(id), [more], () => null);
+      const test = files.find(f => /waits.?alerts|WaitsAlerts/i.test(f.path))!.content;
+      for (const pattern of patterns)
+        assert.match(test, pattern, `${id}: ${pattern}`);
+      if (!/python|ruby/.test(id))
+        assert.equal((test.match(/\{/g) ?? []).length, (test.match(/\}/g) ?? []).length, id);
+    }
+    // Selenium's StepsPage has a method for each.
+    const helper = file(planWith('selenium-java', 'pom', [more]), 'src/test/java/com/example/pages/StepsPage.java')!;
+    for (const method of ['waitUntilVisible', 'waitUntilClickable', 'waitUntilText', 'waitUntilUrl', 'waitUntilTitle', 'pause', 'goBack', 'goForward', 'reload', 'acceptAlert', 'dismissAlert',
+      'switchToFrame', 'switchToPage', 'switchToNewTab', 'switchToFirstTab', 'runScript', 'screenshot', 'dragTo', 'isEnabledNow', 'isCheckedNow', 'currentUrl'])
+      assert.match(helper, new RegExp(`public \\w+ ${method}\\(`), method);
+  });
+
+  it('sets Playwright alert handlers before the step that opens the alert', () => {
+    const click = { action: 'click', target: '#a' } as const;
+    const accept = { action: 'acceptAlert' } as const;
+    const dismiss = { action: 'dismissAlert' } as const;
+    assert.deepEqual(dialogsFirst([click, accept]), [accept, click]);
+    // A second alert step is for a later alert.
+    assert.deepEqual(dialogsFirst([click, accept, dismiss]), [accept, click, dismiss]);
+    // An alert step first, or right after an If, stays where it is.
+    assert.deepEqual(dialogsFirst([accept, click]), [accept, click]);
+    const ifStep = { action: 'ifVisible', target: '#a' } as const;
+    assert.deepEqual(dialogsFirst([ifStep, accept, { action: 'end' }]), [ifStep, accept, { action: 'end' }]);
+    const rows = file(planWith('playwright-typescript', 'keyword-driven', [demo[4]]), 'test-cases/waits-alerts-frames-tabs-and-more-conditions.csv')!;
+    assert.match(rows, /^acceptAlert,,Ann,.*\nrunScript,/m);
+    assert.match(rows, /^note,,,"?TODO: Switch to the frame/m);
+    assert.match(rows, /^dragTo,waits-alerts-frames-tabs-and-more-conditions\.username,waits-alerts-frames-tabs-and-more-conditions\.logIn,/m);
+    const feature = file(planWith('playwright-typescript', 'bdd', [demo[4]]), 'features/waits-alerts-frames-tabs-and-more-conditions.feature')!;
+    assert.match(feature, /I accept the next alert with "Ann"\n\s*(When|And) I run the script/);
+    assert.match(feature, /I pause for 0\.2 seconds/);
+  });
+
   it('keeps loop values and saved text out of the data file', () => {
     const plan = planWith('playwright-typescript', 'data-driven', [demo[3]]);
     const data = JSON.parse(file(plan, 'test-data/more-steps-checks-loops-and-conditions.json')!)[0];
@@ -348,7 +407,14 @@ describe('importing test cases', () => {
     assert.deepEqual(parseStepText('Wait until the "Loading" spinner disappears'), { action: 'waitGone', target: 'text:"Loading" spinner' });
     assert.deepEqual(parseStepText('Wait for "Please wait" to disappear'), { action: 'waitGone', target: 'text:Please wait' });
     assert.deepEqual(parseStepText('3. Wait for the page to load.'), { action: 'waitLoad' });
-    assert.deepEqual(parseStepText('Wait 5 seconds'), { action: 'note', value: 'Wait 5 seconds' });
+    assert.deepEqual(parseStepText('Wait 5 seconds'), { action: 'waitSeconds', value: '5' });
+    assert.deepEqual(parseStepText('Wait until the Save button is clickable'), { action: 'waitClickable', target: 'role:button:Save' });
+    assert.deepEqual(parseStepText('Wait for the URL to contain /home'), { action: 'waitUrl', value: '/home' });
+    assert.deepEqual(parseStepText('Wait until the page title is Home'), { action: 'waitTitle', value: 'Home' });
+    assert.deepEqual(parseStepText('Refresh the page'), { action: 'reload' });
+    assert.deepEqual(parseStepText('Accept the alert'), { action: 'acceptAlert' });
+    assert.deepEqual(parseStepText('Switch to the new tab'), { action: 'switchTab' });
+    assert.deepEqual(parseStepText('Take a screenshot named home'), { action: 'screenshot', value: 'home' });
   });
 
   it('understands written steps', () => {

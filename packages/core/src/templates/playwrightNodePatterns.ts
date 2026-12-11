@@ -511,6 +511,53 @@ export const keywords: Record<string, Action> = {
   verifyChecked: async (page, target) => {
     await expect(element(page, target)).toBeChecked();
   },
+  // The value is the name of the element to drop on, from the object repository.
+  dragTo: async (page, target, value) => {
+    await element(page, target).dragTo(element(page, value));
+  },
+  waitUntilVisible: async (page, target) => {
+    await element(page, target).waitFor({ state: 'visible' });
+  },
+  waitUntilClickable: async (page, target) => {
+    await element(page, target).waitFor();
+    await expect(element(page, target)).toBeEnabled({ timeout: 30_000 });
+  },
+  waitForText: async (page, target, value) => {
+    await element(page, target).filter({ hasText: value }).first().waitFor();
+  },
+  waitForUrl: async (page, _target, value) => {
+    await page.waitForURL(url => url.href.includes(value));
+  },
+  waitForTitle: async (page, _target, value) => {
+    await expect.poll(() => page.title(), { timeout: 30_000 }).toContain(value);
+  },
+  // A fixed pause in seconds. Prefer a wait for something on the page.
+  pause: async (page, _target, value) => {
+    await page.waitForTimeout(Number(value) * 1000);
+  },
+  goBack: async (page) => {
+    await page.goBack();
+  },
+  goForward: async (page) => {
+    await page.goForward();
+  },
+  reload: async (page) => {
+    await page.reload();
+  },
+  // Playwright handles an alert with a handler set before the step that opens it,
+  // so this row comes before the row that opens the alert.
+  acceptAlert: async (page, _target, value) => {
+    page.once('dialog', dialog => value ? dialog.accept(value) : dialog.accept());
+  },
+  dismissAlert: async (page) => {
+    page.once('dialog', dialog => dialog.dismiss());
+  },
+  runScript: async (page, _target, value) => {
+    await page.evaluate(value);
+  },
+  screenshot: async (page, _target, value) => {
+    await page.screenshot({ path: \`screenshots/\${value}\${/\\.(png|jpe?g)$/i.test(value) ? '' : '.png'}\` });
+  },
   // A step that still needs a keyword: the test is skipped until the row is replaced.
   note: async () => {
     test.fixme(true, 'This test case has notes that still need a keyword.');
@@ -677,6 +724,53 @@ const keywords = {
   verifyChecked: async (page, target) => {
     await expect(element(page, target)).toBeChecked();
   },
+  // The value is the name of the element to drop on, from the object repository.
+  dragTo: async (page, target, value) => {
+    await element(page, target).dragTo(element(page, value));
+  },
+  waitUntilVisible: async (page, target) => {
+    await element(page, target).waitFor({ state: 'visible' });
+  },
+  waitUntilClickable: async (page, target) => {
+    await element(page, target).waitFor();
+    await expect(element(page, target)).toBeEnabled({ timeout: 30_000 });
+  },
+  waitForText: async (page, target, value) => {
+    await element(page, target).filter({ hasText: value }).first().waitFor();
+  },
+  waitForUrl: async (page, _target, value) => {
+    await page.waitForURL(url => url.href.includes(value));
+  },
+  waitForTitle: async (page, _target, value) => {
+    await expect.poll(() => page.title(), { timeout: 30_000 }).toContain(value);
+  },
+  // A fixed pause in seconds. Prefer a wait for something on the page.
+  pause: async (page, _target, value) => {
+    await page.waitForTimeout(Number(value) * 1000);
+  },
+  goBack: async (page) => {
+    await page.goBack();
+  },
+  goForward: async (page) => {
+    await page.goForward();
+  },
+  reload: async (page) => {
+    await page.reload();
+  },
+  // Playwright handles an alert with a handler set before the step that opens it,
+  // so this row comes before the row that opens the alert.
+  acceptAlert: async (page, _target, value) => {
+    page.once('dialog', dialog => value ? dialog.accept(value) : dialog.accept());
+  },
+  dismissAlert: async (page) => {
+    page.once('dialog', dialog => dialog.dismiss());
+  },
+  runScript: async (page, _target, value) => {
+    await page.evaluate(value);
+  },
+  screenshot: async (page, _target, value) => {
+    await page.screenshot({ path: \`screenshots/\${value}\${/\\.(png|jpe?g)$/i.test(value) ? '' : '.png'}\` });
+  },
   // A step that still needs a keyword: the test is skipped until the row is replaced.
   note: async () => {
     test.fixme(true, 'This test case has notes that still need a keyword.');
@@ -743,7 +837,7 @@ Tests are tables, not code. Each CSV file in \`test-cases/\` is one test, and ea
 | verifyText | login.message | You are logged in. |
 
 - \`object-repository/locators.json\` gives each element a name, such as \`login.username\`, and says how to find it.
-- \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible, verifyUrl, waitUntilGone, waitForPageLoad, doubleClick, rightClick, hover, clear, uncheck, upload, scrollTo, verifyHidden, verifyValue, verifyTitle, verifyCount, verifyEnabled, verifyDisabled and verifyChecked. Add your own there.
+- \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible, verifyUrl, waitUntilGone, waitForPageLoad, doubleClick, rightClick, hover, clear, uncheck, upload, scrollTo, dragTo, verifyHidden, verifyValue, verifyTitle, verifyCount, verifyEnabled, verifyDisabled, verifyChecked, waitUntilVisible, waitUntilClickable, waitForText, waitForUrl, waitForTitle, pause, goBack, goForward, reload, acceptAlert, dismissAlert, runScript and screenshot. Add your own there.
 - \`tests/keywords.spec.${ext}\` runs every table.
 
 To add a test, copy a CSV file in \`test-cases/\` and change the rows. You can edit it in Excel.

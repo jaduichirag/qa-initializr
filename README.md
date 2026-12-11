@@ -80,22 +80,35 @@ Step 7 of the page, **Test cases**, turns test cases into real tests in the lang
 | Clear field, Tick checkbox, Untick checkbox | `label:Remember me` | |
 | Select option, Press key | the field | the option or key |
 | Upload file | `label:Photo` | `files/photo.png` |
+| Drag to | `css:.card` | the element to drop on, such as `css:#done` |
 | Expect text | `role:status` (or nothing for the whole page) | `You are logged in.` |
 | Expect visible, Expect not visible, Expect enabled, Expect disabled, Expect ticked | `css:.error` | |
 | Expect field value | `label:Username` | `demo` |
 | Expect number of elements | `css:.cart li` | `3` |
 | Expect URL contains, Expect title contains | | `login.html` |
-| Wait until gone | `css:.spinner` | |
+| Wait until visible, Wait until clickable, Wait until gone | `css:.spinner` | |
+| Wait for text | `role:status` (or nothing for the whole page) | `Saved` |
+| Wait for URL, Wait for title | | `/dashboard`, `Home` |
 | Wait for page load | | |
+| Pause (seconds) | | `2` (a fixed wait: use it only when nothing on the page tells you it is ready) |
+| Go back, Go forward, Reload page | | |
+| Accept alert, Dismiss alert | | for Accept, the text to type in a prompt (optional) |
+| Switch to frame ... Switch back to the page | `css:iframe#editor` | |
+| Switch to new tab, Switch to first tab | | |
+| Run JavaScript | | `localStorage.clear()` |
+| Take screenshot | | `checkout`, saved as `screenshots/checkout.png` |
 | Save text as | `css:.order-id` | `orderId`, then use `${orderId}` in later values |
-| If visible / If text ... Else ... End | the element (and the text) | |
+| If visible, If not visible, If text, If enabled, If ticked, If URL contains ... Else ... End | the element (or the text) | |
 | Repeat times ... End | | `3`, with the count as `${i}` |
 | For each ... End | | `red; green; blue`, with the value as `${item}` |
+| Repeat while visible ... End | `role:button:Load more` | |
 | Note | | a step in words, for code you write later |
 
-**Waits.** You do not add waits for elements: every step waits for its element. Playwright waits until it can act (visible, enabled, not covered), and its expect steps retry for 5 seconds. The Selenium projects use explicit waits of 10 seconds (`WebDriverWait` in `BasePage`), never `sleep`. Two steps cover the rest: **Wait until gone** waits for an element to be hidden or removed, such as a loading spinner, and **Wait for page load** waits until the browser has loaded the page. To wait for something to appear, use **Expect visible** or **Expect text**, which wait too. When you add test cases with the newer steps to a project made by an older version, its `StepsPage` (Selenium) or `common.steps` file (BDD) gets the methods for them added.
+**Waits.** You do not add waits for elements: every step waits for its element. Playwright waits until it can act (visible, enabled, not covered), and its expect steps retry for 5 seconds. The Selenium projects use explicit waits of 10 seconds (`WebDriverWait` in `BasePage`), never `sleep`. The wait steps cover the rest: **Wait until visible**, **Wait until clickable**, **Wait until gone** (a loading spinner), **Wait for text**, **Wait for URL**, **Wait for title** and **Wait for page load**. In Selenium they are explicit waits with `ExpectedConditions` (or the same check in a `wait.until`), and in Playwright `waitFor`, `waitForURL` and retrying expects. **Pause** is a fixed `sleep` or `waitForTimeout`, for the rare case where nothing on the page says it is ready. Every Selenium wait is a method of `StepsPage`, so you can call them in your own tests too. When you add test cases with the newer steps to a project made by an older version, its `StepsPage` (Selenium) or `common.steps` file (BDD) gets the methods for them added.
 
-**Loops, conditions and variables.** **If visible** and **If text** run the steps up to **End** only when the element is on the page now (they do not wait), with an optional **Else**. **Repeat times** runs its steps a number of times, and **For each** once for each value. **Save text as** keeps the text of an element for later steps. Use the values as `${i}`, `${item}` or `${orderId}` in a later step's value, such as `user${i}@example.com`. In a loop inside a loop, the inner ones are `${i2}` and `${item2}`. These become real `if`, `for` and variables in every language. The editor's **+ If** and **+ Loop** buttons add a block with its End, and the steps inside a block are indented. Keyword-driven tables and BDD feature files have no `if` or loops: there a loop is written out step by step, and If and Save text become notes that still need code.
+**Alerts, frames and tabs.** Put **Accept alert** or **Dismiss alert** right after the step that opens the alert. Selenium handles the alert after that step; Playwright needs its handler before, so its code sets the handler one step earlier. After **Switch to frame**, the steps look inside the frame until **Switch back to the page** (`switchTo().frame()` in Selenium, `contentFrame()` in Playwright). **Switch to new tab** waits for the tab that a click opened and goes on there. Keyword-driven and BDD tables have one page for all their steps, so frame and tab steps become notes there.
+
+**Loops, conditions and variables.** **If visible**, **If not visible**, **If text**, **If enabled**, **If ticked** and **If URL contains** run the steps up to **End** only when that is true now (they do not wait), with an optional **Else**. **Repeat while visible** runs its steps again and again while an element is on the page, such as a "Load more" button, and stops after 100 times so a test cannot run for ever. **Repeat times** runs its steps a number of times, and **For each** once for each value. **Save text as** keeps the text of an element for later steps. Use the values as `${i}`, `${item}` or `${orderId}` in a later step's value, such as `user${i}@example.com`. In a loop inside a loop, the inner ones are `${i2}` and `${item2}`. These become real `if`, `for` and variables in every language. The editor's **+ If** and **+ Loop** buttons add a block with its End, and the steps inside a block are indented. Keyword-driven tables and BDD feature files have no `if` or loops: there Repeat and For each are written out step by step, and If, Repeat while and Save text become notes that still need code.
 
 An element is `label:Username`, `role:button:Log in`, `text:Welcome`, `placeholder:Search`, `testid:submit`, `xpath://h1`, or a CSS selector. Playwright gets its own locators (`getByLabel`, `getByRole`...); Selenium gets the same elements as CSS or XPath. The Files tab shows the generated code as you type.
 
@@ -105,7 +118,7 @@ An element is `label:Username`, `role:button:Log in`, `text:Welcome`, `placehold
 - one row per step, as Jira Xray, TestRail, Zephyr and Azure Test Plans export them,
 - its own format, `Title, Action, Target, Value`, which **Save as CSV** writes.
 
-Written steps such as "Enter demo in the Username field", "Click the Log in button", "Untick the Remember me checkbox", "Hover over Menu", "The error should not be visible" or "Wait until the spinner disappears" become actions. A step it cannot read becomes a Note, and a test with a Note is marked to skip (`test.fixme`, `@Disabled`, `[Ignore]`, `pytest.mark.skip`...) until you replace it.
+Written steps such as "Enter demo in the Username field", "Click the Log in button", "Untick the Remember me checkbox", "Hover over Menu", "The error should not be visible", "Wait until the spinner disappears", "Wait 2 seconds", "Accept the alert" or "Switch to the new tab" become actions. A step it cannot read becomes a Note, and a test with a Note is marked to skip (`test.fixme`, `@Disabled`, `[Ignore]`, `pytest.mark.skip`...) until you replace it.
 
 **In the code editor.** The **Editor** tab opens the files of a project you created or opened: change a test, save it (Ctrl+S), and click **Run tests**. Files in `node_modules`, `.git`, build and report folders are not shown, and nothing outside the project folder can be opened.
 

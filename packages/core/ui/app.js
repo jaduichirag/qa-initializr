@@ -1715,14 +1715,16 @@ function stepProblem(step) {
     if (/^(i|item)\d*$/.test(value.trim()))
       return `${value.trim()} is the name of a loop value. Choose another name.`;
   }
+  if (step.action === 'waitSeconds')
+    return /^\d{1,3}(\.\d{1,3})?$/.test(value.trim()) && Number(value) > 0 && Number(value) <= 300 ? '' : 'Say how many seconds, from 0.1 to 300.';
   if (step.action === 'forEach' && !value.split(/[;\n]/).some(item => item.trim()))
     return 'Add the values, separated by ;, such as red; green; blue.';
-  if (info.value && !value.trim() && step.action !== 'expectValue')
+  if (info.value && !value.trim() && step.action !== 'expectValue' && step.action !== 'acceptAlert')
     return `Add the ${info.value.toLowerCase()}.`;
   return '';
 }
 
-const opensBlock = action => ['ifVisible', 'ifText', 'repeat', 'forEach'].includes(action);
+const opensBlock = action => ['ifVisible', 'ifNotVisible', 'ifText', 'ifEnabled', 'ifChecked', 'ifUrl', 'repeat', 'forEach', 'whileVisible'].includes(action);
 
 /**
  * How far each step is indented: the steps inside an If, Repeat or For each are one level in.
@@ -1748,13 +1750,13 @@ function blockLayout(steps) {
     }
     if (step.action === 'end') {
       if (!open.pop())
-        problem ||= `Step ${i + 1}: End needs an If, Repeat or For each before it.`;
+        problem ||= `Step ${i + 1}: End needs an If or a loop before it.`;
       return open.length;
     }
     return open.length;
   });
   if (open.length && !problem)
-    problem = `Add an End after the steps of each If, Repeat and For each (${open.length} still open).`;
+    problem = `Add an End after the steps of each If and loop (${open.length} still open).`;
   return { depths, problem };
 }
 

@@ -5,8 +5,10 @@ import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
 export type StepAction =
   | 'open' | 'click' | 'doubleClick' | 'rightClick' | 'hover' | 'fill' | 'clear' | 'select' | 'check' | 'uncheck' | 'press' | 'upload' | 'scrollTo'
   | 'expectText' | 'expectVisible' | 'expectHidden' | 'expectValue' | 'expectUrl' | 'expectTitle' | 'expectCount' | 'expectEnabled' | 'expectDisabled' | 'expectChecked'
-  | 'waitGone' | 'waitLoad'
-  | 'store' | 'ifVisible' | 'ifText' | 'else' | 'repeat' | 'forEach' | 'end'
+  | 'dragTo'
+  | 'waitVisible' | 'waitClickable' | 'waitText' | 'waitGone' | 'waitUrl' | 'waitTitle' | 'waitLoad' | 'waitSeconds'
+  | 'goBack' | 'goForward' | 'reload' | 'acceptAlert' | 'dismissAlert' | 'switchFrame' | 'switchPage' | 'switchTab' | 'switchFirstTab' | 'runScript' | 'screenshot'
+  | 'store' | 'ifVisible' | 'ifNotVisible' | 'ifText' | 'ifEnabled' | 'ifChecked' | 'ifUrl' | 'else' | 'repeat' | 'forEach' | 'whileVisible' | 'end'
   | 'note';
 
 /** One step of a test case. `target` says which element, `value` what to type, pick or expect. */
@@ -26,7 +28,7 @@ interface ActionInfo {
   target: 'none' | 'required' | 'optional';
   value: string | null;
   /** The heading the step editor lists the action under. */
-  group: 'Do' | 'Check' | 'Wait' | 'Variables and flow' | 'Other';
+  group: 'Do' | 'Check' | 'Wait' | 'Browser' | 'Variables and flow' | 'Other';
 }
 
 /** What each action needs. The page uses the same list. */
@@ -44,6 +46,7 @@ export const stepActions: Record<StepAction, ActionInfo> = {
   press: { label: 'Press key', target: 'optional', value: 'Key, such as Enter', group: 'Do' },
   upload: { label: 'Upload file', target: 'required', value: 'File path', group: 'Do' },
   scrollTo: { label: 'Scroll to', target: 'required', value: null, group: 'Do' },
+  dragTo: { label: 'Drag to', target: 'required', value: 'Drop on, such as css:#bin', group: 'Do' },
   expectText: { label: 'Expect text', target: 'optional', value: 'Text', group: 'Check' },
   expectVisible: { label: 'Expect visible', target: 'required', value: null, group: 'Check' },
   expectHidden: { label: 'Expect not visible', target: 'required', value: null, group: 'Check' },
@@ -54,21 +57,46 @@ export const stepActions: Record<StepAction, ActionInfo> = {
   expectEnabled: { label: 'Expect enabled', target: 'required', value: null, group: 'Check' },
   expectDisabled: { label: 'Expect disabled', target: 'required', value: null, group: 'Check' },
   expectChecked: { label: 'Expect ticked', target: 'required', value: null, group: 'Check' },
+  waitVisible: { label: 'Wait until visible', target: 'required', value: null, group: 'Wait' },
+  waitClickable: { label: 'Wait until clickable', target: 'required', value: null, group: 'Wait' },
+  waitText: { label: 'Wait for text', target: 'optional', value: 'Text', group: 'Wait' },
   waitGone: { label: 'Wait until gone', target: 'required', value: null, group: 'Wait' },
+  waitUrl: { label: 'Wait for URL', target: 'none', value: 'Part of the URL', group: 'Wait' },
+  waitTitle: { label: 'Wait for title', target: 'none', value: 'Part of the title', group: 'Wait' },
   waitLoad: { label: 'Wait for page load', target: 'none', value: null, group: 'Wait' },
+  waitSeconds: { label: 'Pause (seconds)', target: 'none', value: 'Seconds, such as 2', group: 'Wait' },
+  goBack: { label: 'Go back', target: 'none', value: null, group: 'Browser' },
+  goForward: { label: 'Go forward', target: 'none', value: null, group: 'Browser' },
+  reload: { label: 'Reload page', target: 'none', value: null, group: 'Browser' },
+  acceptAlert: { label: 'Accept alert', target: 'none', value: 'Text to type in a prompt (optional)', group: 'Browser' },
+  dismissAlert: { label: 'Dismiss alert', target: 'none', value: null, group: 'Browser' },
+  switchFrame: { label: 'Switch to frame', target: 'required', value: null, group: 'Browser' },
+  switchPage: { label: 'Switch back to the page', target: 'none', value: null, group: 'Browser' },
+  switchTab: { label: 'Switch to new tab', target: 'none', value: null, group: 'Browser' },
+  switchFirstTab: { label: 'Switch to first tab', target: 'none', value: null, group: 'Browser' },
+  runScript: { label: 'Run JavaScript', target: 'none', value: 'Script, such as localStorage.clear()', group: 'Browser' },
+  screenshot: { label: 'Take screenshot', target: 'none', value: 'File name', group: 'Browser' },
   store: { label: 'Save text as', target: 'required', value: 'Name, such as orderId', group: 'Variables and flow' },
   ifVisible: { label: 'If visible', target: 'required', value: null, group: 'Variables and flow' },
+  ifNotVisible: { label: 'If not visible', target: 'required', value: null, group: 'Variables and flow' },
   ifText: { label: 'If text', target: 'optional', value: 'Text', group: 'Variables and flow' },
+  ifEnabled: { label: 'If enabled', target: 'required', value: null, group: 'Variables and flow' },
+  ifChecked: { label: 'If ticked', target: 'required', value: null, group: 'Variables and flow' },
+  ifUrl: { label: 'If URL contains', target: 'none', value: 'Part of the URL', group: 'Variables and flow' },
   else: { label: 'Else', target: 'none', value: null, group: 'Variables and flow' },
   repeat: { label: 'Repeat times', target: 'none', value: 'How many times', group: 'Variables and flow' },
   forEach: { label: 'For each', target: 'none', value: 'Values, such as red; green; blue', group: 'Variables and flow' },
-  end: { label: 'End (of If, Repeat, For each)', target: 'none', value: null, group: 'Variables and flow' },
+  whileVisible: { label: 'Repeat while visible', target: 'required', value: null, group: 'Variables and flow' },
+  end: { label: 'End (of If or a loop)', target: 'none', value: null, group: 'Variables and flow' },
   note: { label: 'Note (needs code)', target: 'none', value: 'What the step does', group: 'Other' },
 };
 
+const ifActions: StepAction[] = ['ifVisible', 'ifNotVisible', 'ifText', 'ifEnabled', 'ifChecked', 'ifUrl'];
+const isIf = (action: StepAction) => ifActions.includes(action);
 /** Steps that start a block of steps, which an End closes. */
-export const opensBlock = (action: StepAction) => action === 'ifVisible' || action === 'ifText' || action === 'repeat' || action === 'forEach';
-const isIf = (action: StepAction) => action === 'ifVisible' || action === 'ifText';
+export const opensBlock = (action: StepAction) => isIf(action) || action === 'repeat' || action === 'forEach' || action === 'whileVisible';
+/** A While loop stops after this many times, so a test cannot run for ever. */
+const maxWhile = 100;
 
 /** The values of a For each step: "red; green; blue" (or one per line). */
 export function listItems(value: string): string[] {
@@ -91,7 +119,7 @@ export function checkBlocks(steps: TestStep[]): string[] {
       else
         top.hasElse = true;
     } else if (step.action === 'end' && !open.pop()) {
-      errors.push(`step ${i + 1}: End needs an If, Repeat or For each before it.`);
+      errors.push(`step ${i + 1}: End needs an If or a loop before it.`);
     }
   });
   for (const block of open)
@@ -179,7 +207,7 @@ export function validateTestCases(input: unknown): { testCases: TestCase[], erro
         if (parsed.by === 'role' && !/^[a-z]+$/.test(parsed.role ?? ''))
           errors.push(`${at}: "${target}" needs a role, such as role:button:Log in.`);
       }
-      if (info.value && action !== 'press' && action !== 'expectText' && action !== 'expectValue' && !value.trim() && action !== 'note')
+      if (info.value && action !== 'press' && action !== 'expectText' && action !== 'expectValue' && action !== 'acceptAlert' && !value.trim() && action !== 'note')
         errors.push(`${at}: "${info.label}" needs a value (${info.value.toLowerCase()}).`);
       if (action === 'press' && !/^[A-Za-z0-9+]+$/.test(value.trim()))
         errors.push(`${at}: "Press key" needs a key name, such as Enter, Tab or ArrowDown.`);
@@ -191,6 +219,10 @@ export function validateTestCases(input: unknown): { testCases: TestCase[], erro
         errors.push(`${at}: "Expect number of elements" needs a whole number, such as 3.`);
       if (action === 'repeat' && !(/^\d{1,4}$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 1000))
         errors.push(`${at}: "Repeat times" needs a number from 1 to 1000.`);
+      if (action === 'waitSeconds' && !(/^\d{1,3}(\.\d{1,3})?$/.test(value.trim()) && Number(value) > 0 && Number(value) <= 300))
+        errors.push(`${at}: "Pause" needs a number of seconds, from 0.1 to 300.`);
+      if (action === 'dragTo' && value.trim() && /^(role|label|text|placeholder|testid|css|xpath):\s*$/i.test(value.trim()))
+        errors.push(`${at}: "Drag to" needs the element to drop on, such as css:#bin.`);
       if (action === 'forEach' && value.trim() && !listItems(value).length)
         errors.push(`${at}: "For each" needs values separated by ;, such as red; green; blue.`);
       if (action === 'store' && value.trim() && !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value.trim()))
@@ -201,7 +233,7 @@ export function validateTestCases(input: unknown): { testCases: TestCase[], erro
       if (target && info.target !== 'none')
         step.target = target;
       if (info.value)
-        step.value = ['press', 'expectCount', 'repeat', 'store'].includes(action) ? value.trim() : value;
+        step.value = ['press', 'expectCount', 'repeat', 'store', 'waitSeconds', 'dragTo'].includes(action) ? value.trim() : value;
       steps.push(step);
     });
     for (const problem of checkBlocks(steps))
@@ -283,6 +315,29 @@ export function describeStep(step: TestStep): string {
     case 'expectEnabled': return `Expect ${target} to be enabled`;
     case 'expectDisabled': return `Expect ${target} to be disabled`;
     case 'expectChecked': return `Expect ${target} to be ticked`;
+    case 'dragTo': return `Drag ${target} to ${targetLabel(step.value ?? '')}`;
+    case 'waitVisible': return `Wait until ${target} is visible`;
+    case 'waitClickable': return `Wait until ${target} can be clicked`;
+    case 'waitText': return target ? `Wait for "${step.value}" in ${target}` : `Wait for the text "${step.value}"`;
+    case 'waitUrl': return `Wait for the URL to contain "${step.value}"`;
+    case 'waitTitle': return `Wait for the title to contain "${step.value}"`;
+    case 'waitSeconds': return `Pause for ${step.value} seconds`;
+    case 'goBack': return 'Go back';
+    case 'goForward': return 'Go forward';
+    case 'reload': return 'Reload the page';
+    case 'acceptAlert': return step.value ? `Accept the alert, typing "${step.value}"` : 'Accept the alert';
+    case 'dismissAlert': return 'Dismiss the alert';
+    case 'switchFrame': return `Switch to the frame ${target}`;
+    case 'switchPage': return 'Switch back to the page';
+    case 'switchTab': return 'Switch to the new tab';
+    case 'switchFirstTab': return 'Switch to the first tab';
+    case 'runScript': return `Run the script ${step.value}`;
+    case 'screenshot': return `Take a screenshot "${step.value}"`;
+    case 'ifNotVisible': return `If ${target} is not visible`;
+    case 'ifEnabled': return `If ${target} is enabled`;
+    case 'ifChecked': return `If ${target} is ticked`;
+    case 'ifUrl': return `If the URL contains "${step.value}"`;
+    case 'whileVisible': return `Repeat while ${target} is visible (at most ${maxWhile} times)`;
     case 'store': return `Save the text of ${target} as ${step.value}`;
     case 'ifVisible': return `If ${target} is visible`;
     case 'ifText': return target ? `If ${target} contains "${step.value}"` : `If the page contains "${step.value}"`;
@@ -315,7 +370,7 @@ function targetLabel(text: string): string {
   }
 }
 
-const usesTarget = (testCase: TestCase) => testCase.steps.some(s => s.target || s.action === 'expectText' || s.action === 'ifText');
+const usesTarget = (testCase: TestCase) => testCase.steps.some(s => s.target || s.action === 'expectText' || s.action === 'ifText' || s.action === 'waitText');
 const hasNotes = (testCase: TestCase) => testCase.steps.some(s => s.action === 'note');
 const needsCodeReason = 'Some steps are notes that still need code.';
 
@@ -406,13 +461,15 @@ function textExpr(lang: Lang, text: string, scope?: Scope): string {
 /** The code of one step, and the condition of an If, in one language and framework. */
 interface StepWriter {
   lang: Lang;
-  step: (step: TestStep, scope: Scope) => string;
-  condition: (step: TestStep, scope: Scope) => string;
+  /** `index` is the step's place in the test case, for writers that look at the steps around it. */
+  step: (step: TestStep, scope: Scope, index: number) => string;
+  condition: (step: TestStep, scope: Scope, index: number) => string;
 }
 
 /** A step's code with its description as a comment above it, so long locators stay readable. */
 function commented(step: TestStep, code: string, mark: '//' | '#'): string {
-  return step.action === 'note' ? code : `${mark} ${comment(describeStep(step))}\n${code}`;
+  // A step that is only a comment (a note, a frame switch in Playwright) says what it does itself.
+  return !/^(?!\s*(#|\/\/)).*\S/m.test(code) ? code : `${mark} ${comment(describeStep(step))}\n${code}`;
 }
 
 /**
@@ -430,6 +487,8 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string): stri
     out.push(indent + ({ js: `let ${id} = '';`, java: `String ${id} = "";`, cs: `var ${id} = "";`, py: `${id} = ""`, rb: `${id} = ''` })[lang]);
   }
   let depth = 0;
+  /** For each open block, whether it is a While loop. */
+  const whileDepth: boolean[] = [];
   // Python needs a statement in a block that has only comments.
   const statements: number[] = [];
   const pad = () => indent + unit.repeat(depth);
@@ -452,20 +511,41 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string): stri
     if (step.action === 'end') {
       fillEmpty();
       statements.pop();
+      whileDepth.pop();
       depth--;
       if (lang !== 'py')
         push(braces ? '}' : 'end');
       return;
     }
-    if (statements.length && step.action !== 'note')
-      statements[statements.length - 1]++;
     if (!opensBlock(step.action)) {
-      push(writer.step(step, scope));
+      const code = writer.step(step, scope, k);
+      // A step that is only comments (a note) is not a statement.
+      if (statements.length && /^(?!\s*(#|\/\/)).*\S/m.test(code))
+        statements[statements.length - 1]++;
+      push(code);
       return;
     }
+    if (statements.length)
+      statements[statements.length - 1]++;
     const v = starts ? variableName(lang, starts) : '';
     let head: string;
-    if (step.action === 'repeat') {
+    let first = '';
+    if (step.action === 'whileVisible') {
+      // A loop with a limit, so a test cannot run for ever: tries, tries2 in loops inside loops.
+      const n = whileDepth.filter(Boolean).length + 1;
+      const tries = n === 1 ? 'tries' : `tries${n}`;
+      const condition = writer.condition(step, scope, k);
+      head = ({
+        js: `for (let ${tries} = 1; ${tries} <= ${maxWhile} && (${condition}); ${tries}++)`,
+        java: `for (int ${tries} = 1; ${tries} <= ${maxWhile} && (${condition}); ${tries}++)`,
+        cs: `for (var ${tries} = 1; ${tries} <= ${maxWhile} && (${condition}); ${tries}++)`,
+        py: `for _ in range(${maxWhile})`, rb: `${maxWhile}.times do`,
+      })[lang];
+      if (lang === 'py')
+        first = `if not (${condition}):\n    break`;
+      else if (lang === 'rb')
+        first = `break unless ${condition}`;
+    } else if (step.action === 'repeat') {
       const n = step.value ?? '1';
       head = ({
         js: `for (let ${v} = 1; ${v} <= ${n}; ${v}++)`, java: `for (int ${v} = 1; ${v} <= ${n}; ${v}++)`, cs: `for (var ${v} = 1; ${v} <= ${n}; ${v}++)`,
@@ -478,13 +558,16 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string): stri
         py: `for ${v} in [${items}]`, rb: `[${items}].each do |${v}|`,
       })[lang];
     } else {
-      const condition = writer.condition(step, scope);
+      const condition = writer.condition(step, scope, k);
       head = ({ js: `if (${condition})`, java: `if (${condition})`, cs: `if (${condition})`, py: `if ${condition}`, rb: `if ${condition}` })[lang];
     }
     push(`${lang === 'py' || lang === 'rb' ? '#' : '//'} ${comment(describeStep(step))}`);
     push(lang === 'cs' ? `${head}\n{` : braces ? `${head} {` : lang === 'py' ? `${head}:` : head);
     depth++;
-    statements.push(0);
+    statements.push(first ? 1 : 0);
+    whileDepth.push(step.action === 'whileVisible');
+    if (first)
+      push(first);
   });
   return out.join('\n');
 }
@@ -508,19 +591,69 @@ function pwLocator(lang: 'js' | 'py' | 'java' | 'cs', page: string, text: string
         return `${page}.getByRole(${js(role)}${t.value ? `, { name: ${js(t.value)} }` : ''})`;
       if (lang === 'py')
         return `${page}.get_by_role(${dq(role)}${t.value ? `, name=${dq(t.value)}` : ''})`;
-      if (lang === 'java')
-        return `${page}.getByRole(AriaRole.${role.toUpperCase()}${t.value ? `, new Page.GetByRoleOptions().setName(${dq(t.value)})` : ''})`;
+      if (lang === 'java') {
+        const options = /contentFrame\(\)$/.test(page) ? 'FrameLocator' : 'Page';
+        return `${page}.getByRole(AriaRole.${role.toUpperCase()}${t.value ? `, new ${options}.GetByRoleOptions().setName(${dq(t.value)})` : ''})`;
+      }
       return `${page}.GetByRole(AriaRole.${role[0].toUpperCase()}${role.slice(1)}${t.value ? `, new() { Name = ${dq(t.value)} }` : ''})`;
     }
   }
 }
 
+/**
+ * Where each step looks for its elements in Playwright: the page, or after "Switch to frame",
+ * the frame (Locator.contentFrame), until "Switch back to the page". This follows the order of
+ * the steps, as Selenium's switchTo().frame() does when the test runs straight through.
+ */
+function pwRoots(steps: TestStep[], lang: 'js' | 'py' | 'java' | 'cs', page: string): string[] {
+  let root = page;
+  return steps.map(step => {
+    const here = root;
+    if (step.action === 'switchFrame' && step.target)
+      root = `${pwLocator(lang, root, step.target)}${({ js: '.contentFrame()', py: '.content_frame', java: '.contentFrame()', cs: '.ContentFrame' })[lang]}`;
+    else if (step.action === 'switchPage')
+      root = page;
+    return here;
+  });
+}
+
+const isDialog = (action: StepAction) => action === 'acceptAlert' || action === 'dismissAlert';
+
+/**
+ * Playwright handles an alert with a handler that must be set before the step that opens it,
+ * while Selenium accepts it after. Test cases put Accept alert after the step that opens the
+ * alert, as testers think of it, so for Playwright it moves one step up.
+ */
+export function dialogsFirst(steps: TestStep[]): TestStep[] {
+  const out: TestStep[] = [];
+  steps.forEach((step, k) => {
+    const before = steps[k - 1]?.action;
+    // Only the alert right after a step moves: a second one is for a later alert, as in Selenium.
+    if (isDialog(step.action) && before && !isDialog(before) && !opensBlock(before) && before !== 'else' && before !== 'end' && before !== 'note')
+      out.splice(out.length - 1, 0, step);
+    else
+      out.push(step);
+  });
+  return out;
+}
+
+/** A step's code in a test.step, named after the step. A step that is only a comment stays as it is. */
+function inTestStep(name: string, code: string): string {
+  if (!/^(?!\s*\/\/).*\S/m.test(code))
+    return code;
+  return `await test.step(${name}, async () => {\n  ${code.replace(/\n/g, '\n  ')}\n});`;
+}
+
+/** The path of a screenshot: screenshots/<name>.png. */
+const screenshotPath = (name: string) => `screenshots/${name}${/\.(png|jpe?g)$/i.test(name) ? '' : '.png'}`;
+
 /** The element for a step, or the whole page body when an "Expect text" step has no target. */
 const targetOrBody = (step: TestStep) => step.target || 'css:body';
 
-function pwJsStep(step: TestStep, scope?: Scope, page = 'page'): string {
-  const L = () => pwLocator('js', page, targetOrBody(step));
+function pwJsStep(step: TestStep, scope?: Scope, page = 'page', root = page): string {
+  const L = () => pwLocator('js', root, targetOrBody(step));
   const v = textExpr('js', step.value ?? '', scope);
+  const pattern = () => `new RegExp(${js(escapeRegExp(step.value ?? ''))})`;
   switch (step.action) {
     case 'open': return `await ${page}.goto(${v});`;
     case 'click': return `await ${L()}.click();`;
@@ -535,19 +668,38 @@ function pwJsStep(step: TestStep, scope?: Scope, page = 'page'): string {
     case 'press': return step.target ? `await ${L()}.press(${v});` : `await ${page}.keyboard.press(${v});`;
     case 'upload': return `await ${L()}.setInputFiles(${v});`;
     case 'scrollTo': return `await ${L()}.scrollIntoViewIfNeeded();`;
+    case 'dragTo': return `await ${L()}.dragTo(${pwLocator('js', root, step.value ?? '')});`;
     case 'expectText': return `await expect(${L()}).toContainText(${v});`;
     case 'expectVisible': return `await expect(${L()}).toBeVisible();`;
     case 'expectHidden': return `await expect(${L()}).toBeHidden();`;
     case 'expectValue': return `await expect(${L()}).toHaveValue(${v});`;
-    case 'expectUrl': return `await expect(${page}).toHaveURL(new RegExp(${js(escapeRegExp(step.value ?? ''))}));`;
-    case 'expectTitle': return `await expect(${page}).toHaveTitle(new RegExp(${js(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectUrl': return `await expect(${page}).toHaveURL(${pattern()});`;
+    case 'expectTitle': return `await expect(${page}).toHaveTitle(${pattern()});`;
     case 'expectCount': return `await expect(${L()}).toHaveCount(${Number(step.value)});`;
     case 'expectEnabled': return `await expect(${L()}).toBeEnabled();`;
     case 'expectDisabled': return `await expect(${L()}).toBeDisabled();`;
     case 'expectChecked': return `await expect(${L()}).toBeChecked();`;
     // Waits up to the test's time limit, as a loading spinner can take longer than an expect.
+    case 'waitVisible': return `await ${L()}.waitFor({ state: 'visible' });`;
+    case 'waitClickable': return `await ${L()}.waitFor();\nawait expect(${L()}).toBeEnabled({ timeout: 30_000 });`;
+    case 'waitText': return `await ${L()}.filter({ hasText: ${v} }).first().waitFor();`;
     case 'waitGone': return `await ${L()}.waitFor({ state: 'hidden' });`;
+    case 'waitUrl': return `await ${page}.waitForURL(${pattern()});`;
+    case 'waitTitle': return `await expect(${page}).toHaveTitle(${pattern()}, { timeout: 30_000 });`;
     case 'waitLoad': return `await ${page}.waitForLoadState('load');`;
+    case 'waitSeconds': return `await ${page}.waitForTimeout(${Math.round(Number(step.value) * 1000)});`;
+    case 'goBack': return `await ${page}.goBack();`;
+    case 'goForward': return `await ${page}.goForward();`;
+    case 'reload': return `await ${page}.reload();`;
+    // Set before the step that opens the alert (see dialogsFirst).
+    case 'acceptAlert': return `${page}.once('dialog', dialog => dialog.accept(${step.value ? v : ''}));`;
+    case 'dismissAlert': return `${page}.once('dialog', dialog => dialog.dismiss());`;
+    case 'switchFrame': return `// ${comment(describeStep(step))}: the steps after this one look inside it.`;
+    case 'switchPage': return `// ${comment(describeStep(step))}: the steps after this one look at the page again.`;
+    case 'switchTab': return `await expect.poll(() => ${page}.context().pages().length).toBeGreaterThan(1);\n${page} = ${page}.context().pages()[${page}.context().pages().length - 1];\nawait ${page}.waitForLoadState();`;
+    case 'switchFirstTab': return `${page} = ${page}.context().pages()[0];\nawait ${page}.bringToFront();`;
+    case 'runScript': return `await ${page}.evaluate(${v});`;
+    case 'screenshot': return `await ${page}.screenshot({ path: ${textExpr('js', screenshotPath(step.value ?? ''), scope)} });`;
     case 'store': return `${variableName('js', { kind: 'saved', name: step.value ?? '' })} = await ${L()}.innerText();`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
     default: return `// ${comment(describeStep(step))}`;
@@ -555,23 +707,33 @@ function pwJsStep(step: TestStep, scope?: Scope, page = 'page'): string {
 }
 
 /** The condition of an If step: it looks at the page now, without waiting. */
-function pwCondition(lang: 'js' | 'py' | 'java' | 'cs', page: string) {
-  return (step: TestStep, scope: Scope): string => {
-    const L = pwLocator(lang, page, targetOrBody(step));
+function pwCondition(lang: 'js' | 'py' | 'java' | 'cs', page: string, roots?: string[]) {
+  return (step: TestStep, scope: Scope, index: number): string => {
+    const L = pwLocator(lang, roots?.[index] ?? page, targetOrBody(step));
     const v = textExpr(lang, step.value ?? '', scope);
-    const text = step.action === 'ifText';
-    switch (lang) {
-      case 'js': return text ? `(await ${L}.first().innerText()).includes(${v})` : `await ${L}.first().isVisible()`;
-      case 'py': return text ? `${v} in ${L}.first.inner_text()` : `${L}.first.is_visible()`;
-      case 'java': return text ? `${L}.first().innerText().contains(${v})` : `${L}.first().isVisible()`;
-      case 'cs': return text ? `(await ${L}.First.InnerTextAsync()).Contains(${v})` : `await ${L}.First.IsVisibleAsync()`;
+    const first = ({ js: `${L}.first()`, py: `${L}.first`, java: `${L}.first()`, cs: `${L}.First` })[lang];
+    const call = (jsName: string, py: string, java: string, cs: string) => ({ js: `await ${first}.${jsName}()`, py: `${first}.${py}()`, java: `${first}.${java}()`, cs: `await ${first}.${cs}Async()` })[lang];
+    // isEnabled and isChecked wait for the element, so look first whether it is there.
+    const there = ({ js: `await ${L}.count() > 0 && `, py: `${L}.count() > 0 and `, java: `${L}.count() > 0 && `, cs: `await ${L}.CountAsync() > 0 && ` })[lang];
+    const not = lang === 'py' ? 'not ' : '!';
+    switch (step.action) {
+      case 'ifText': return ({
+        js: `(await ${first}.innerText()).includes(${v})`, py: `${v} in ${first}.inner_text()`,
+        java: `${first}.innerText().contains(${v})`, cs: `(await ${first}.InnerTextAsync()).Contains(${v})`,
+      })[lang];
+      case 'ifNotVisible': return `${not}${lang === 'cs' || lang === 'js' ? `(${call('isVisible', 'is_visible', 'isVisible', 'IsVisible')})` : call('isVisible', 'is_visible', 'isVisible', 'IsVisible')}`;
+      case 'ifEnabled': return there + call('isEnabled', 'is_enabled', 'isEnabled', 'IsEnabled');
+      case 'ifChecked': return there + call('isChecked', 'is_checked', 'isChecked', 'IsChecked');
+      case 'ifUrl': return ({ js: `${page}.url().includes(${v})`, py: `${v} in ${page}.url`, java: `${page}.url().contains(${v})`, cs: `${page}.Url.Contains(${v})` })[lang];
+      default: return call('isVisible', 'is_visible', 'isVisible', 'IsVisible');
     }
   };
 }
 
-function pwPyStep(step: TestStep, scope?: Scope): string {
-  const L = () => pwLocator('py', 'page', targetOrBody(step));
+function pwPyStep(step: TestStep, scope?: Scope, root = 'page'): string {
+  const L = () => pwLocator('py', root, targetOrBody(step));
   const v = textExpr('py', step.value ?? '', scope);
+  const pattern = () => `re.compile(re.escape(${dq(step.value ?? '')}))`;
   switch (step.action) {
     case 'open': return `page.goto(${v})`;
     case 'click': return `${L()}.click()`;
@@ -586,27 +748,47 @@ function pwPyStep(step: TestStep, scope?: Scope): string {
     case 'press': return step.target ? `${L()}.press(${v})` : `page.keyboard.press(${v})`;
     case 'upload': return `${L()}.set_input_files(${v})`;
     case 'scrollTo': return `${L()}.scroll_into_view_if_needed()`;
+    case 'dragTo': return `${L()}.drag_to(${pwLocator('py', root, step.value ?? '')})`;
     case 'expectText': return `expect(${L()}).to_contain_text(${v})`;
     case 'expectVisible': return `expect(${L()}).to_be_visible()`;
     case 'expectHidden': return `expect(${L()}).to_be_hidden()`;
     case 'expectValue': return `expect(${L()}).to_have_value(${v})`;
-    case 'expectUrl': return `expect(page).to_have_url(re.compile(re.escape(${dq(step.value ?? '')})))`;
-    case 'expectTitle': return `expect(page).to_have_title(re.compile(re.escape(${dq(step.value ?? '')})))`;
+    case 'expectUrl': return `expect(page).to_have_url(${pattern()})`;
+    case 'expectTitle': return `expect(page).to_have_title(${pattern()})`;
     case 'expectCount': return `expect(${L()}).to_have_count(${Number(step.value)})`;
     case 'expectEnabled': return `expect(${L()}).to_be_enabled()`;
     case 'expectDisabled': return `expect(${L()}).to_be_disabled()`;
     case 'expectChecked': return `expect(${L()}).to_be_checked()`;
+    case 'waitVisible': return `${L()}.wait_for(state="visible")`;
+    case 'waitClickable': return `${L()}.wait_for()\nexpect(${L()}).to_be_enabled(timeout=30_000)`;
+    case 'waitText': return `${L()}.filter(has_text=${v}).first.wait_for()`;
     case 'waitGone': return `${L()}.wait_for(state="hidden")`;
+    case 'waitUrl': return `page.wait_for_url(${pattern()})`;
+    case 'waitTitle': return `expect(page).to_have_title(${pattern()}, timeout=30_000)`;
     case 'waitLoad': return 'page.wait_for_load_state("load")';
+    case 'waitSeconds': return `page.wait_for_timeout(${Math.round(Number(step.value) * 1000)})`;
+    case 'goBack': return 'page.go_back()';
+    case 'goForward': return 'page.go_forward()';
+    case 'reload': return 'page.reload()';
+    case 'acceptAlert': return `page.once("dialog", lambda dialog: dialog.accept(${step.value ? v : ''}))`;
+    case 'dismissAlert': return 'page.once("dialog", lambda dialog: dialog.dismiss())';
+    case 'switchFrame': return `# ${comment(describeStep(step))}: the steps after this one look inside it.`;
+    case 'switchPage': return `# ${comment(describeStep(step))}: the steps after this one look at the page again.`;
+    case 'switchTab': return `for _ in range(100):\n    if len(page.context.pages) > 1:\n        break\n    page.wait_for_timeout(100)\npage = page.context.pages[-1]\npage.wait_for_load_state()`;
+    case 'switchFirstTab': return 'page = page.context.pages[0]\npage.bring_to_front()';
+    case 'runScript': return `page.evaluate(${v})`;
+    case 'screenshot': return `page.screenshot(path=${textExpr('py', screenshotPath(step.value ?? ''), scope)})`;
     case 'store': return `${variableName('py', { kind: 'saved', name: step.value ?? '' })} = ${L()}.inner_text()`;
     case 'note': return `# TODO: ${comment(step.value ?? '')}`;
     default: return `# ${comment(describeStep(step))}`;
   }
 }
 
-function pwJavaStep(step: TestStep, scope?: Scope): string {
-  const L = () => pwLocator('java', 'page', targetOrBody(step));
+function pwJavaStep(step: TestStep, scope?: Scope, root = 'page'): string {
+  const L = () => pwLocator('java', root, targetOrBody(step));
   const v = textExpr('java', step.value ?? '', scope);
+  // Playwright sends the pattern text to JavaScript, which does not know Pattern.quote's \Q...\E.
+  const pattern = () => `Pattern.compile(${dq(escapeRegExp(step.value ?? ''))})`;
   switch (step.action) {
     case 'open': return `page.navigate(${v});`;
     case 'click': return `${L()}.click();`;
@@ -621,28 +803,47 @@ function pwJavaStep(step: TestStep, scope?: Scope): string {
     case 'press': return step.target ? `${L()}.press(${v});` : `page.keyboard().press(${v});`;
     case 'upload': return `${L()}.setInputFiles(java.nio.file.Paths.get(${v}));`;
     case 'scrollTo': return `${L()}.scrollIntoViewIfNeeded();`;
+    case 'dragTo': return `${L()}.dragTo(${pwLocator('java', root, step.value ?? '')});`;
     case 'expectText': return `assertThat(${L()}).containsText(${v});`;
     case 'expectVisible': return `assertThat(${L()}).isVisible();`;
     case 'expectHidden': return `assertThat(${L()}).isHidden();`;
     case 'expectValue': return `assertThat(${L()}).hasValue(${v});`;
-    // Playwright sends the pattern text to JavaScript, which does not know Pattern.quote's \\Q...\\E.
-    case 'expectUrl': return `assertThat(page).hasURL(Pattern.compile(${dq(escapeRegExp(step.value ?? ''))}));`;
-    case 'expectTitle': return `assertThat(page).hasTitle(Pattern.compile(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectUrl': return `assertThat(page).hasURL(${pattern()});`;
+    case 'expectTitle': return `assertThat(page).hasTitle(${pattern()});`;
     case 'expectCount': return `assertThat(${L()}).hasCount(${Number(step.value)});`;
     case 'expectEnabled': return `assertThat(${L()}).isEnabled();`;
     case 'expectDisabled': return `assertThat(${L()}).isDisabled();`;
     case 'expectChecked': return `assertThat(${L()}).isChecked();`;
+    case 'waitVisible': return `${L()}.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.VISIBLE));`;
+    case 'waitClickable': return `${L()}.waitFor();\nassertThat(${L()}).isEnabled(new com.microsoft.playwright.assertions.LocatorAssertions.IsEnabledOptions().setTimeout(30_000));`;
+    case 'waitText': return `${L()}.filter(new Locator.FilterOptions().setHasText(${v})).first().waitFor();`;
     case 'waitGone': return `${L()}.waitFor(new Locator.WaitForOptions().setState(WaitForSelectorState.HIDDEN));`;
+    case 'waitUrl': return `page.waitForURL(${pattern()});`;
+    case 'waitTitle': return `assertThat(page).hasTitle(${pattern()}, new com.microsoft.playwright.assertions.PageAssertions.HasTitleOptions().setTimeout(30_000));`;
     case 'waitLoad': return 'page.waitForLoadState(LoadState.LOAD);';
+    case 'waitSeconds': return `page.waitForTimeout(${Math.round(Number(step.value) * 1000)});`;
+    case 'goBack': return 'page.goBack();';
+    case 'goForward': return 'page.goForward();';
+    case 'reload': return 'page.reload();';
+    // Lambdas in Java can only use variables that do not change, so the text is the text as written.
+    case 'acceptAlert': return `page.onceDialog(dialog -> dialog.accept(${step.value ? dq(step.value) : ''}));`;
+    case 'dismissAlert': return 'page.onceDialog(dialog -> dialog.dismiss());';
+    case 'switchFrame': return `// ${comment(describeStep(step))}: the steps after this one look inside it.`;
+    case 'switchPage': return `// ${comment(describeStep(step))}: the steps after this one look at the page again.`;
+    case 'switchTab': return 'for (int t = 0; t < 100 && page.context().pages().size() < 2; t++)\n  page.waitForTimeout(100);\npage = page.context().pages().get(page.context().pages().size() - 1);\npage.waitForLoadState();';
+    case 'switchFirstTab': return 'page = page.context().pages().get(0);\npage.bringToFront();';
+    case 'runScript': return `page.evaluate(${v});`;
+    case 'screenshot': return `page.screenshot(new Page.ScreenshotOptions().setPath(java.nio.file.Paths.get(${textExpr('java', screenshotPath(step.value ?? ''), scope)})));`;
     case 'store': return `${variableName('java', { kind: 'saved', name: step.value ?? '' })} = ${L()}.innerText();`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
     default: return `// ${comment(describeStep(step))}`;
   }
 }
 
-function pwCsStep(step: TestStep, scope?: Scope): string {
-  const L = () => pwLocator('cs', '_page', targetOrBody(step));
+function pwCsStep(step: TestStep, scope?: Scope, root = '_page', index = 0): string {
+  const L = () => pwLocator('cs', root, targetOrBody(step));
   const v = textExpr('cs', step.value ?? '', scope);
+  const pattern = () => `new Regex(${dq(escapeRegExp(step.value ?? ''))})`;
   switch (step.action) {
     case 'open': return `await _page.GotoAsync(${v});`;
     case 'click': return `await ${L()}.ClickAsync();`;
@@ -657,18 +858,41 @@ function pwCsStep(step: TestStep, scope?: Scope): string {
     case 'press': return step.target ? `await ${L()}.PressAsync(${v});` : `await _page.Keyboard.PressAsync(${v});`;
     case 'upload': return `await ${L()}.SetInputFilesAsync(${v});`;
     case 'scrollTo': return `await ${L()}.ScrollIntoViewIfNeededAsync();`;
+    case 'dragTo': return `await ${L()}.DragToAsync(${pwLocator('cs', root, step.value ?? '')});`;
     case 'expectText': return `await Expect(${L()}).ToContainTextAsync(${v});`;
     case 'expectVisible': return `await Expect(${L()}).ToBeVisibleAsync();`;
     case 'expectHidden': return `await Expect(${L()}).ToBeHiddenAsync();`;
     case 'expectValue': return `await Expect(${L()}).ToHaveValueAsync(${v});`;
-    case 'expectUrl': return `await Expect(_page).ToHaveURLAsync(new Regex(${dq(escapeRegExp(step.value ?? ''))}));`;
-    case 'expectTitle': return `await Expect(_page).ToHaveTitleAsync(new Regex(${dq(escapeRegExp(step.value ?? ''))}));`;
+    case 'expectUrl': return `await Expect(_page).ToHaveURLAsync(${pattern()});`;
+    case 'expectTitle': return `await Expect(_page).ToHaveTitleAsync(${pattern()});`;
     case 'expectCount': return `await Expect(${L()}).ToHaveCountAsync(${Number(step.value)});`;
     case 'expectEnabled': return `await Expect(${L()}).ToBeEnabledAsync();`;
     case 'expectDisabled': return `await Expect(${L()}).ToBeDisabledAsync();`;
     case 'expectChecked': return `await Expect(${L()}).ToBeCheckedAsync();`;
+    case 'waitVisible': return `await ${L()}.WaitForAsync(new() { State = WaitForSelectorState.Visible });`;
+    case 'waitClickable': return `await ${L()}.WaitForAsync();\nawait Expect(${L()}).ToBeEnabledAsync(new() { Timeout = 30_000 });`;
+    case 'waitText': return `await ${L()}.Filter(new() { HasText = ${v} }).First.WaitForAsync();`;
     case 'waitGone': return `await ${L()}.WaitForAsync(new() { State = WaitForSelectorState.Hidden });`;
+    case 'waitUrl': return `await _page.WaitForURLAsync(${pattern()});`;
+    case 'waitTitle': return `await Expect(_page).ToHaveTitleAsync(${pattern()}, new() { Timeout = 30_000 });`;
     case 'waitLoad': return 'await _page.WaitForLoadStateAsync(LoadState.Load);';
+    case 'waitSeconds': return `await _page.WaitForTimeoutAsync(${Math.round(Number(step.value) * 1000)});`;
+    case 'goBack': return 'await _page.GoBackAsync();';
+    case 'goForward': return 'await _page.GoForwardAsync();';
+    case 'reload': return 'await _page.ReloadAsync();';
+    // A handler that handles one alert and then removes itself.
+    case 'acceptAlert':
+    case 'dismissAlert': {
+      const name = `HandleAlert${index + 1}`;
+      const handle = step.action === 'acceptAlert' ? `dialog.AcceptAsync(${step.value ? v : ''})` : 'dialog.DismissAsync()';
+      return `void ${name}(object? sender, IDialog dialog)\n{\n    _page.Dialog -= ${name};\n    _ = ${handle};\n}\n_page.Dialog += ${name};`;
+    }
+    case 'switchFrame': return `// ${comment(describeStep(step))}: the steps after this one look inside it.`;
+    case 'switchPage': return `// ${comment(describeStep(step))}: the steps after this one look at the page again.`;
+    case 'switchTab': return 'for (var t = 0; t < 100 && _page.Context.Pages.Count < 2; t++)\n    await _page.WaitForTimeoutAsync(100);\n_page = _page.Context.Pages[^1];\nawait _page.WaitForLoadStateAsync();';
+    case 'switchFirstTab': return '_page = _page.Context.Pages[0];\nawait _page.BringToFrontAsync();';
+    case 'runScript': return `await _page.EvaluateAsync(${v});`;
+    case 'screenshot': return `await _page.ScreenshotAsync(new() { Path = ${textExpr('cs', screenshotPath(step.value ?? ''), scope)} });`;
     case 'store': return `${variableName('cs', { kind: 'saved', name: step.value ?? '' })} = await ${L()}.InnerTextAsync();`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
     default: return `// ${comment(describeStep(step))}`;
@@ -787,6 +1011,24 @@ function seStep(lang: SeLang, step: TestStep, scope?: Scope): string {
     case 'expectChecked': return check(name('isChecked', 'is_checked', 'IsChecked', 'isChecked', 'checked?'), by());
     case 'waitGone': return run('waitUntilGone', 'wait_until_gone', 'WaitUntilGone', 'waitUntilGone', 'wait_until_gone', by());
     case 'waitLoad': return run('waitForPageLoad', 'wait_for_page_load', 'WaitForPageLoad', 'waitForPageLoad', 'wait_for_page_load');
+    case 'dragTo': return run('dragTo', 'drag_to', 'DragTo', 'dragTo', 'drag_to', by(), seBy(lang, step.value ?? ''));
+    case 'waitVisible': return run('waitUntilVisible', 'wait_until_visible', 'WaitUntilVisible', 'waitUntilVisible', 'wait_until_visible', by());
+    case 'waitClickable': return run('waitUntilClickable', 'wait_until_clickable', 'WaitUntilClickable', 'waitUntilClickable', 'wait_until_clickable', by());
+    case 'waitText': return run('waitUntilText', 'wait_until_text', 'WaitUntilText', 'waitUntilText', 'wait_until_text', by(), v);
+    case 'waitUrl': return run('waitUntilUrl', 'wait_until_url', 'WaitUntilUrl', 'waitUntilUrl', 'wait_until_url', v);
+    case 'waitTitle': return run('waitUntilTitle', 'wait_until_title', 'WaitUntilTitle', 'waitUntilTitle', 'wait_until_title', v);
+    case 'waitSeconds': return run('pause', 'pause', 'Pause', 'pause', 'pause', String(Number(step.value)));
+    case 'goBack': return run('goBack', 'go_back', 'GoBack', 'goBack', 'go_back');
+    case 'goForward': return run('goForward', 'go_forward', 'GoForward', 'goForward', 'go_forward');
+    case 'reload': return run('reload', 'reload', 'Reload', 'reload', 'reload');
+    case 'acceptAlert': return run('acceptAlert', 'accept_alert', 'AcceptAlert', 'acceptAlert', 'accept_alert', ...(step.value ? [v] : []));
+    case 'dismissAlert': return run('dismissAlert', 'dismiss_alert', 'DismissAlert', 'dismissAlert', 'dismiss_alert');
+    case 'switchFrame': return run('switchToFrame', 'switch_to_frame', 'SwitchToFrame', 'switchToFrame', 'switch_to_frame', by());
+    case 'switchPage': return run('switchToPage', 'switch_to_page', 'SwitchToPage', 'switchToPage', 'switch_to_page');
+    case 'switchTab': return run('switchToNewTab', 'switch_to_new_tab', 'SwitchToNewTab', 'switchToNewTab', 'switch_to_new_tab');
+    case 'switchFirstTab': return run('switchToFirstTab', 'switch_to_first_tab', 'SwitchToFirstTab', 'switchToFirstTab', 'switch_to_first_tab');
+    case 'runScript': return run('runScript', 'run_script', 'RunScript', 'runScript', 'run_script', v);
+    case 'screenshot': return run('screenshot', 'screenshot', 'Screenshot', 'screenshot', 'screenshot', v);
     case 'store': return `${variableName(lang, { kind: 'saved', name: step.value ?? '' })} = ${call(name('textOf', 'text_of', 'TextOf', 'textOf', 'text_of'), by())}${end}`;
     case 'note': return `${lang === 'py' || lang === 'rb' ? '#' : '//'} TODO: ${comment(step.value ?? '')}`;
     default: return `${lang === 'py' || lang === 'rb' ? '#' : '//'} ${comment(describeStep(step))}`;
@@ -795,7 +1037,7 @@ function seStep(lang: SeLang, step: TestStep, scope?: Scope): string {
 
 /** The condition of an If step in Selenium: it looks at the page now, without waiting. */
 function seCondition(lang: SeLang) {
-  return (step: TestStep, scope: Scope): string => {
+  return (step: TestStep, scope: Scope, _index: number): string => {
     const by = seBy(lang, targetOrBody(step));
     const v = textExpr(lang, step.value ?? '', scope);
     if (step.action === 'ifText') {
@@ -807,12 +1049,18 @@ function seCondition(lang: SeLang) {
         case 'rb': return `steps.current_text(${by}).include?(${v})`;
       }
     }
-    switch (lang) {
-      case 'java': return `steps.isShown(${by})`;
-      case 'py': return `steps.is_shown(${by})`;
-      case 'cs': return `steps.IsShown(${by})`;
-      case 'js': return `await steps.isShown(${by})`;
-      case 'rb': return `steps.shown?(${by})`;
+    const ask = (java: string, py: string, cs: string, jsName: string, rb: string, arg = by) =>
+      ({ java: `steps.${java}(${arg})`, py: `steps.${py}(${arg})`, cs: `steps.${cs}(${arg})`, js: `await steps.${jsName}(${arg})`, rb: `steps.${rb}(${arg})` })[lang];
+    const not = lang === 'py' ? 'not ' : '!';
+    switch (step.action) {
+      case 'ifNotVisible': return not + (lang === 'js' ? `(${ask('isShown', 'is_shown', 'IsShown', 'isShown', 'shown?')})` : ask('isShown', 'is_shown', 'IsShown', 'isShown', 'shown?'));
+      case 'ifEnabled': return ask('isEnabledNow', 'is_enabled_now', 'IsEnabledNow', 'isEnabledNow', 'enabled_now?');
+      case 'ifChecked': return ask('isCheckedNow', 'is_checked_now', 'IsCheckedNow', 'isCheckedNow', 'checked_now?');
+      case 'ifUrl': return ({
+        java: `steps.currentUrl().contains(${v})`, py: `${v} in steps.current_url()`, cs: `steps.CurrentUrl().Contains(${v})`,
+        js: `(await steps.currentUrl()).includes(${v})`, rb: `steps.current_url.include?(${v})`,
+      })[lang];
+      default: return ask('isShown', 'is_shown', 'IsShown', 'isShown', 'shown?');
     }
   };
 }
@@ -919,6 +1167,134 @@ const helperExtras = {
       return "";
     }
   }
+
+  private String firstTab;
+
+  public void waitUntilVisible(By locator) {
+    wait.until(ExpectedConditions.visibilityOfElementLocated(locator));
+  }
+
+  public void waitUntilClickable(By locator) {
+    wait.until(ExpectedConditions.elementToBeClickable(locator));
+  }
+
+  public void waitUntilText(By locator, String text) {
+    wait.until(ExpectedConditions.textToBePresentInElementLocated(locator, text));
+  }
+
+  public void waitUntilUrl(String part) {
+    wait.until(ExpectedConditions.urlContains(part));
+  }
+
+  public void waitUntilTitle(String part) {
+    wait.until(ExpectedConditions.titleContains(part));
+  }
+
+  /** A fixed pause. Prefer a wait for something on the page: a pause is slow, and still too short at times. */
+  public void pause(double seconds) {
+    try {
+      Thread.sleep((long) (seconds * 1000));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  public void goBack() {
+    driver.navigate().back();
+  }
+
+  public void goForward() {
+    driver.navigate().forward();
+  }
+
+  public void reload() {
+    driver.navigate().refresh();
+  }
+
+  public void acceptAlert() {
+    wait.until(ExpectedConditions.alertIsPresent()).accept();
+  }
+
+  /** Types into a prompt, then accepts it. */
+  public void acceptAlert(String text) {
+    org.openqa.selenium.Alert alert = wait.until(ExpectedConditions.alertIsPresent());
+    alert.sendKeys(text);
+    alert.accept();
+  }
+
+  public void dismissAlert() {
+    wait.until(ExpectedConditions.alertIsPresent()).dismiss();
+  }
+
+  /** The steps after this look inside the frame, until switchToPage. */
+  public void switchToFrame(By locator) {
+    wait.until(ExpectedConditions.frameToBeAvailableAndSwitchToIt(locator));
+  }
+
+  public void switchToPage() {
+    driver.switchTo().defaultContent();
+  }
+
+  /** Waits for a second tab or window, and switches to the newest one. */
+  public void switchToNewTab() {
+    String current = driver.getWindowHandle();
+    if (firstTab == null)
+      firstTab = current;
+    wait.until(d -> d.getWindowHandles().size() > 1);
+    String newest = current;
+    for (String handle : driver.getWindowHandles()) {
+      if (!handle.equals(current))
+        newest = handle;
+    }
+    driver.switchTo().window(newest);
+  }
+
+  public void switchToFirstTab() {
+    driver.switchTo().window(firstTab != null ? firstTab : driver.getWindowHandles().iterator().next());
+  }
+
+  public void runScript(String script) {
+    ((org.openqa.selenium.JavascriptExecutor) driver).executeScript(script);
+  }
+
+  /** Saves a screenshot of the page in screenshots/. */
+  public void screenshot(String name) {
+    java.nio.file.Path path = java.nio.file.Paths.get("screenshots", name.matches("(?i).*\\\\.(png|jpe?g)$") ? name : name + ".png");
+    try {
+      java.nio.file.Files.createDirectories(path.getParent());
+      java.nio.file.Files.write(path, ((org.openqa.selenium.TakesScreenshot) driver).getScreenshotAs(org.openqa.selenium.OutputType.BYTES));
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  public void dragTo(By from, By to) {
+    new org.openqa.selenium.interactions.Actions(driver).dragAndDrop(find(from), find(to)).perform();
+  }
+
+  /** Whether the element is enabled now, without waiting, for an If step. */
+  public boolean isEnabledNow(By locator) {
+    try {
+      java.util.List<WebElement> found = driver.findElements(locator);
+      return !found.isEmpty() && found.get(0).isEnabled();
+    } catch (org.openqa.selenium.StaleElementReferenceException e) {
+      return false;
+    }
+  }
+
+  /** Whether the checkbox is ticked now, without waiting, for an If step. */
+  public boolean isCheckedNow(By locator) {
+    try {
+      java.util.List<WebElement> found = driver.findElements(locator);
+      return !found.isEmpty() && found.get(0).isSelected();
+    } catch (org.openqa.selenium.StaleElementReferenceException e) {
+      return false;
+    }
+  }
+
+  public String currentUrl() {
+    return driver.getCurrentUrl();
+  }
 `,
   seleniumPython: `
     def wait_until_gone(self, locator: Locator) -> None:
@@ -1000,6 +1376,98 @@ const helperExtras = {
             return found[0].text if found else ""
         except StaleElementReferenceException:
             return ""
+
+    def wait_until_visible(self, locator: Locator) -> None:
+        self.wait.until(EC.visibility_of_element_located(locator))
+
+    def wait_until_clickable(self, locator: Locator) -> None:
+        self.wait.until(EC.element_to_be_clickable(locator))
+
+    def wait_until_text(self, locator: Locator, text: str) -> None:
+        self.wait.until(EC.text_to_be_present_in_element(locator, text))
+
+    def wait_until_url(self, part: str) -> None:
+        self.wait.until(EC.url_contains(part))
+
+    def wait_until_title(self, part: str) -> None:
+        self.wait.until(EC.title_contains(part))
+
+    def pause(self, seconds: float) -> None:
+        """A fixed pause. Prefer a wait for something on the page: a pause is slow, and still too short at times."""
+        import time
+        time.sleep(seconds)
+
+    def go_back(self) -> None:
+        self.driver.back()
+
+    def go_forward(self) -> None:
+        self.driver.forward()
+
+    def reload(self) -> None:
+        self.driver.refresh()
+
+    def accept_alert(self, text: "str | None" = None) -> None:
+        """Accepts the alert. With text, types it into a prompt first."""
+        alert = self.wait.until(EC.alert_is_present())
+        if text is not None:
+            alert.send_keys(text)
+        alert.accept()
+
+    def dismiss_alert(self) -> None:
+        self.wait.until(EC.alert_is_present()).dismiss()
+
+    def switch_to_frame(self, locator: Locator) -> None:
+        """The steps after this look inside the frame, until switch_to_page."""
+        self.wait.until(EC.frame_to_be_available_and_switch_to_it(locator))
+
+    def switch_to_page(self) -> None:
+        self.driver.switch_to.default_content()
+
+    def switch_to_new_tab(self) -> None:
+        """Waits for a second tab or window, and switches to the newest one."""
+        current = self.driver.current_window_handle
+        if not hasattr(self, "_first_tab"):
+            self._first_tab = current
+        self.wait.until(lambda d: len(d.window_handles) > 1)
+        self.driver.switch_to.window([h for h in self.driver.window_handles if h != current][-1])
+
+    def switch_to_first_tab(self) -> None:
+        self.driver.switch_to.window(getattr(self, "_first_tab", self.driver.window_handles[0]))
+
+    def run_script(self, script: str) -> None:
+        self.driver.execute_script(script)
+
+    def screenshot(self, name: str) -> None:
+        """Saves a screenshot of the page in screenshots/."""
+        import os
+        os.makedirs("screenshots", exist_ok=True)
+        file = name if os.path.splitext(name)[1].lower() in (".png", ".jpg", ".jpeg") else name + ".png"
+        self.driver.save_screenshot(os.path.join("screenshots", file))
+
+    def drag_to(self, source: Locator, target: Locator) -> None:
+        from selenium.webdriver.common.action_chains import ActionChains
+        ActionChains(self.driver).drag_and_drop(self.find(source), self.find(target)).perform()
+
+    def is_enabled_now(self, locator: Locator) -> bool:
+        """Whether the element is enabled now, without waiting, for an If step."""
+        from selenium.common.exceptions import StaleElementReferenceException
+        try:
+            found = self.driver.find_elements(*locator)
+            return bool(found) and found[0].is_enabled()
+        except StaleElementReferenceException:
+            return False
+
+    def is_checked_now(self, locator: Locator) -> bool:
+        """Whether the checkbox is ticked now, without waiting, for an If step."""
+        from selenium.common.exceptions import StaleElementReferenceException
+        try:
+            found = self.driver.find_elements(*locator)
+            return bool(found) and found[0].is_selected()
+        except StaleElementReferenceException:
+            return False
+
+    def current_url(self) -> str:
+        return self.driver.current_url
 `,
   seleniumCsharp: `
     /// <summary>Waits until the element is hidden or removed, such as a loading spinner.</summary>
@@ -1084,6 +1552,128 @@ const helperExtras = {
             return "";
         }
     }
+
+    private string? _firstTab;
+
+    public void WaitUntilVisible(By locator) => Wait.Until(d =>
+    {
+        var found = d.FindElements(locator);
+        return found.Count > 0 && found[0].Displayed;
+    });
+
+    public void WaitUntilClickable(By locator) => Wait.Until(d =>
+    {
+        var found = d.FindElements(locator);
+        return found.Count > 0 && found[0].Displayed && found[0].Enabled;
+    });
+
+    public void WaitUntilText(By locator, string text) => Wait.Until(d => d.FindElements(locator).Any(e => e.Text.Contains(text)));
+
+    public void WaitUntilUrl(string part) => Wait.Until(d => d.Url.Contains(part));
+
+    public void WaitUntilTitle(string part) => Wait.Until(d => d.Title.Contains(part));
+
+    /// <summary>A fixed pause. Prefer a wait for something on the page: a pause is slow, and still too short at times.</summary>
+    public void Pause(double seconds) => System.Threading.Thread.Sleep(TimeSpan.FromSeconds(seconds));
+
+    public void GoBack() => Driver.Navigate().Back();
+
+    public void GoForward() => Driver.Navigate().Forward();
+
+    public void Reload() => Driver.Navigate().Refresh();
+
+    /// <summary>Accepts the alert. With text, types it into a prompt first.</summary>
+    public void AcceptAlert(string? text = null)
+    {
+        var alert = WaitForAlert();
+        if (text != null)
+            alert.SendKeys(text);
+        alert.Accept();
+    }
+
+    public void DismissAlert() => WaitForAlert().Dismiss();
+
+    private IAlert WaitForAlert() => Wait.Until(d =>
+    {
+        try
+        {
+            return d.SwitchTo().Alert();
+        }
+        catch (NoAlertPresentException)
+        {
+            return null;
+        }
+    })!;
+
+    /// <summary>The steps after this look inside the frame, until SwitchToPage.</summary>
+    public void SwitchToFrame(By locator) => Wait.Until(d =>
+    {
+        try
+        {
+            d.SwitchTo().Frame(d.FindElement(locator));
+            return true;
+        }
+        catch (NoSuchFrameException)
+        {
+            return false;
+        }
+    });
+
+    public void SwitchToPage() => Driver.SwitchTo().DefaultContent();
+
+    /// <summary>Waits for a second tab or window, and switches to the newest one.</summary>
+    public void SwitchToNewTab()
+    {
+        var current = Driver.CurrentWindowHandle;
+        _firstTab ??= current;
+        Wait.Until(d => d.WindowHandles.Count > 1);
+        Driver.SwitchTo().Window(Driver.WindowHandles.Last(h => h != current));
+    }
+
+    public void SwitchToFirstTab() => Driver.SwitchTo().Window(_firstTab ?? Driver.WindowHandles[0]);
+
+    public void RunScript(string script) => ((IJavaScriptExecutor)Driver).ExecuteScript(script);
+
+    /// <summary>Saves a screenshot of the page in screenshots/.</summary>
+    public void Screenshot(string name)
+    {
+        System.IO.Directory.CreateDirectory("screenshots");
+        var ext = System.IO.Path.GetExtension(name).ToLowerInvariant();
+        var file = ext is ".png" or ".jpg" or ".jpeg" ? name : name + ".png";
+        ((ITakesScreenshot)Driver).GetScreenshot().SaveAsFile(System.IO.Path.Combine("screenshots", file));
+    }
+
+    public void DragTo(By from, By to) => new OpenQA.Selenium.Interactions.Actions(Driver).DragAndDrop(Find(from), Find(to)).Perform();
+
+    /// <summary>Whether the element is enabled now, without waiting, for an If step.</summary>
+    public bool IsEnabledNow(By locator)
+    {
+        try
+        {
+            var found = Driver.FindElements(locator);
+            return found.Count > 0 && found[0].Enabled;
+        }
+        catch (StaleElementReferenceException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Whether the checkbox is ticked now, without waiting, for an If step.</summary>
+    public bool IsCheckedNow(By locator)
+    {
+        try
+        {
+            var found = Driver.FindElements(locator);
+            return found.Count > 0 && found[0].Selected;
+        }
+        catch (StaleElementReferenceException)
+        {
+            return false;
+        }
+    }
+
+    public string CurrentUrl() => Driver.Url;
 `,
   seleniumTs: `
   /** Waits until the element is hidden or removed, such as a loading spinner. */
@@ -1200,6 +1790,133 @@ const helperExtras = {
       return '';
     }
   }
+
+  private firstTab: string | undefined;
+
+  async waitUntilVisible(locator: Locator) {
+    const element = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.wait(until.elementIsVisible(element), this.timeout);
+  }
+
+  async waitUntilClickable(locator: Locator) {
+    const element = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.wait(until.elementIsVisible(element), this.timeout);
+    await this.driver.wait(until.elementIsEnabled(element), this.timeout);
+  }
+
+  async waitUntilText(locator: Locator, text: string) {
+    await this.driver.wait(async () => {
+      try {
+        for (const element of await this.driver.findElements(locator)) {
+          if ((await element.getText()).includes(text))
+            return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    }, this.timeout);
+  }
+
+  async waitUntilUrl(part: string) {
+    await this.driver.wait(until.urlContains(part), this.timeout);
+  }
+
+  async waitUntilTitle(part: string) {
+    await this.driver.wait(until.titleContains(part), this.timeout);
+  }
+
+  /** A fixed pause. Prefer a wait for something on the page: a pause is slow, and still too short at times. */
+  async pause(seconds: number) {
+    await this.driver.sleep(seconds * 1000);
+  }
+
+  async goBack() {
+    await this.driver.navigate().back();
+  }
+
+  async goForward() {
+    await this.driver.navigate().forward();
+  }
+
+  async reload() {
+    await this.driver.navigate().refresh();
+  }
+
+  /** Accepts the alert. With text, types it into a prompt first. */
+  async acceptAlert(text?: string) {
+    const alert = await this.driver.wait(until.alertIsPresent(), this.timeout);
+    if (text !== undefined)
+      await alert.sendKeys(text);
+    await alert.accept();
+  }
+
+  async dismissAlert() {
+    const alert = await this.driver.wait(until.alertIsPresent(), this.timeout);
+    await alert.dismiss();
+  }
+
+  /** The steps after this look inside the frame, until switchToPage. */
+  async switchToFrame(locator: Locator) {
+    await this.driver.wait(until.ableToSwitchToFrame(locator), this.timeout);
+  }
+
+  async switchToPage() {
+    await this.driver.switchTo().defaultContent();
+  }
+
+  /** Waits for a second tab or window, and switches to the newest one. */
+  async switchToNewTab() {
+    const current = await this.driver.getWindowHandle();
+    this.firstTab ??= current;
+    await this.driver.wait(async () => (await this.driver.getAllWindowHandles()).length > 1, this.timeout);
+    const others = (await this.driver.getAllWindowHandles()).filter(handle => handle !== current);
+    await this.driver.switchTo().window(others[others.length - 1]);
+  }
+
+  async switchToFirstTab() {
+    await this.driver.switchTo().window(this.firstTab ?? (await this.driver.getAllWindowHandles())[0]);
+  }
+
+  async runScript(script: string) {
+    await this.driver.executeScript(script);
+  }
+
+  /** Saves a screenshot of the page in screenshots/. */
+  async screenshot(name: string) {
+    const fs = await import('node:fs');
+    fs.mkdirSync('screenshots', { recursive: true });
+    const file = /\\.(png|jpe?g)$/i.test(name) ? name : \`\${name}.png\`;
+    fs.writeFileSync(\`screenshots/\${file}\`, await this.driver.takeScreenshot(), 'base64');
+  }
+
+  async dragTo(from: Locator, to: Locator) {
+    await this.driver.actions({ async: true }).dragAndDrop(await this.find(from), await this.find(to)).perform();
+  }
+
+  /** Whether the element is enabled now, without waiting, for an If step. */
+  async isEnabledNow(locator: Locator): Promise<boolean> {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 && await found[0].isEnabled();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the checkbox is ticked now, without waiting, for an If step. */
+  async isCheckedNow(locator: Locator): Promise<boolean> {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 && await found[0].isSelected();
+    } catch {
+      return false;
+    }
+  }
+
+  async currentUrl(): Promise<string> {
+    return this.driver.getCurrentUrl();
+  }
 `,
   seleniumRuby: `
   # Waits until the element is hidden or removed, such as a loading spinner.
@@ -1291,6 +2008,125 @@ const helperExtras = {
     found.empty? ? '' : found.first.text
   rescue Selenium::WebDriver::Error::StaleElementReferenceError
     ''
+  end
+
+  def wait_until_visible(locator)
+    @wait.until { @driver.find_elements(*locator).first&.displayed? }
+  end
+
+  def wait_until_clickable(locator)
+    @wait.until do
+      element = @driver.find_elements(*locator).first
+      element&.displayed? && element.enabled?
+    end
+  end
+
+  def wait_until_text(locator, text)
+    @wait.until do
+      @driver.find_elements(*locator).any? { |element| element.text.include?(text) }
+    rescue Selenium::WebDriver::Error::StaleElementReferenceError
+      false
+    end
+  end
+
+  def wait_until_url(part)
+    @wait.until { @driver.current_url.include?(part) }
+  end
+
+  def wait_until_title(part)
+    @wait.until { @driver.title.include?(part) }
+  end
+
+  # A fixed pause. Prefer a wait for something on the page: a pause is slow, and still too short at times.
+  def pause(seconds)
+    sleep(seconds)
+  end
+
+  def go_back
+    @driver.navigate.back
+  end
+
+  def go_forward
+    @driver.navigate.forward
+  end
+
+  def reload
+    @driver.navigate.refresh
+  end
+
+  # Accepts the alert. With text, types it into a prompt first.
+  def accept_alert(text = nil)
+    alert = wait_for_alert
+    alert.send_keys(text) if text
+    alert.accept
+  end
+
+  def dismiss_alert
+    wait_for_alert.dismiss
+  end
+
+  def wait_for_alert
+    @wait.until do
+      @driver.switch_to.alert
+    rescue Selenium::WebDriver::Error::NoSuchAlertError
+      nil
+    end
+  end
+
+  # The steps after this look inside the frame, until switch_to_page.
+  def switch_to_frame(locator)
+    @driver.switch_to.frame(@wait.until { @driver.find_element(*locator) })
+  end
+
+  def switch_to_page
+    @driver.switch_to.default_content
+  end
+
+  # Waits for a second tab or window, and switches to the newest one.
+  def switch_to_new_tab
+    current = @driver.window_handle
+    @first_tab ||= current
+    @wait.until { @driver.window_handles.size > 1 }
+    @driver.switch_to.window((@driver.window_handles - [current]).last)
+  end
+
+  def switch_to_first_tab
+    @driver.switch_to.window(@first_tab || @driver.window_handles.first)
+  end
+
+  def run_script(script)
+    @driver.execute_script(script)
+  end
+
+  # Saves a screenshot of the page in screenshots/.
+  def screenshot(name)
+    Dir.mkdir('screenshots') unless Dir.exist?('screenshots')
+    file = name.match?(/\\.(png|jpe?g)\\z/i) ? name : "#{name}.png"
+    @driver.save_screenshot(File.join('screenshots', file))
+  end
+
+  def drag_to(from, to)
+    @driver.action.drag_and_drop(find(from), find(to)).perform
+  end
+
+  # Whether the element is enabled now, without waiting, for an If step.
+  def enabled_now?(locator)
+    found = @driver.find_elements(*locator)
+    !found.empty? && found.first.enabled?
+  rescue Selenium::WebDriver::Error::StaleElementReferenceError
+    false
+  end
+
+  # Whether the checkbox is ticked now, without waiting, for an If step.
+  def checked_now?(locator)
+    found = @driver.find_elements(*locator)
+    !found.empty? && found.first.selected?
+  rescue Selenium::WebDriver::Error::StaleElementReferenceError
+    false
+  end
+
+  def current_url
+    @driver.current_url
   end
 `,
   seleniumJs: `
@@ -1407,6 +2243,133 @@ const helperExtras = {
     } catch {
       return '';
     }
+  }
+
+  firstTab = undefined;
+
+  async waitUntilVisible(locator) {
+    const element = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.wait(until.elementIsVisible(element), this.timeout);
+  }
+
+  async waitUntilClickable(locator) {
+    const element = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.wait(until.elementIsVisible(element), this.timeout);
+    await this.driver.wait(until.elementIsEnabled(element), this.timeout);
+  }
+
+  async waitUntilText(locator, text) {
+    await this.driver.wait(async () => {
+      try {
+        for (const element of await this.driver.findElements(locator)) {
+          if ((await element.getText()).includes(text))
+            return true;
+        }
+        return false;
+      } catch {
+        return false;
+      }
+    }, this.timeout);
+  }
+
+  async waitUntilUrl(part) {
+    await this.driver.wait(until.urlContains(part), this.timeout);
+  }
+
+  async waitUntilTitle(part) {
+    await this.driver.wait(until.titleContains(part), this.timeout);
+  }
+
+  /** A fixed pause. Prefer a wait for something on the page: a pause is slow, and still too short at times. */
+  async pause(seconds) {
+    await this.driver.sleep(seconds * 1000);
+  }
+
+  async goBack() {
+    await this.driver.navigate().back();
+  }
+
+  async goForward() {
+    await this.driver.navigate().forward();
+  }
+
+  async reload() {
+    await this.driver.navigate().refresh();
+  }
+
+  /** Accepts the alert. With text, types it into a prompt first. */
+  async acceptAlert(text) {
+    const alert = await this.driver.wait(until.alertIsPresent(), this.timeout);
+    if (text !== undefined)
+      await alert.sendKeys(text);
+    await alert.accept();
+  }
+
+  async dismissAlert() {
+    const alert = await this.driver.wait(until.alertIsPresent(), this.timeout);
+    await alert.dismiss();
+  }
+
+  /** The steps after this look inside the frame, until switchToPage. */
+  async switchToFrame(locator) {
+    await this.driver.wait(until.ableToSwitchToFrame(locator), this.timeout);
+  }
+
+  async switchToPage() {
+    await this.driver.switchTo().defaultContent();
+  }
+
+  /** Waits for a second tab or window, and switches to the newest one. */
+  async switchToNewTab() {
+    const current = await this.driver.getWindowHandle();
+    this.firstTab ??= current;
+    await this.driver.wait(async () => (await this.driver.getAllWindowHandles()).length > 1, this.timeout);
+    const others = (await this.driver.getAllWindowHandles()).filter(handle => handle !== current);
+    await this.driver.switchTo().window(others[others.length - 1]);
+  }
+
+  async switchToFirstTab() {
+    await this.driver.switchTo().window(this.firstTab ?? (await this.driver.getAllWindowHandles())[0]);
+  }
+
+  async runScript(script) {
+    await this.driver.executeScript(script);
+  }
+
+  /** Saves a screenshot of the page in screenshots/. */
+  async screenshot(name) {
+    const fs = await import('node:fs');
+    fs.mkdirSync('screenshots', { recursive: true });
+    const file = /\\.(png|jpe?g)$/i.test(name) ? name : \`\${name}.png\`;
+    fs.writeFileSync(\`screenshots/\${file}\`, await this.driver.takeScreenshot(), 'base64');
+  }
+
+  async dragTo(from, to) {
+    await this.driver.actions({ async: true }).dragAndDrop(await this.find(from), await this.find(to)).perform();
+  }
+
+  /** Whether the element is enabled now, without waiting, for an If step. */
+  async isEnabledNow(locator) {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 && await found[0].isEnabled();
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the checkbox is ticked now, without waiting, for an If step. */
+  async isCheckedNow(locator) {
+    try {
+      const found = await this.driver.findElements(locator);
+      return found.length > 0 && await found[0].isSelected();
+    } catch {
+      return false;
+    }
+  }
+
+  async currentUrl() {
+    return this.driver.getCurrentUrl();
   }
 `,
 };
@@ -1809,6 +2772,73 @@ Then('{string} is disabled', ${target} {
 Then('{string} is ticked', ${target} {
   await expect(locate(page, target)).toBeChecked();
 });
+
+When('I drag {string} to {string}', async ({ page }, from${type('string')}, to${type('string')}) => {
+  await locate(page, from).dragTo(locate(page, to));
+});
+
+When('I wait until {string} is visible', ${target} {
+  await locate(page, target).waitFor({ state: 'visible' });
+});
+
+When('I wait until {string} is clickable', ${target} {
+  await locate(page, target).waitFor();
+  await expect(locate(page, target)).toBeEnabled({ timeout: 30_000 });
+});
+
+When('I wait for {string} in {string}', async ({ page }, text${type('string')}, target${type('string')}) => {
+  await locate(page, target).filter({ hasText: text }).first().waitFor();
+});
+
+When('I wait for the text {string}', async ({ page }, text${type('string')}) => {
+  await page.locator('body').filter({ hasText: text }).waitFor();
+});
+
+When('I wait for the URL to contain {string}', async ({ page }, part${type('string')}) => {
+  await page.waitForURL(url => url.href.includes(part));
+});
+
+When('I wait for the title to contain {string}', async ({ page }, part${type('string')}) => {
+  await expect.poll(() => page.title(), { timeout: 30_000 }).toContain(part);
+});
+
+// A fixed pause. Prefer a wait for something on the page: a pause is slow, and still too short at times.
+When('I pause for {float} seconds', async ({ page }, seconds${type('number')}) => {
+  await page.waitForTimeout(seconds * 1000);
+});
+
+When('I go back', async ({ page }) => {
+  await page.goBack();
+});
+
+When('I go forward', async ({ page }) => {
+  await page.goForward();
+});
+
+When('I reload the page', async ({ page }) => {
+  await page.reload();
+});
+
+// Playwright handles an alert with a handler set before the step that opens it.
+When('I accept the next alert', async ({ page }) => {
+  page.once('dialog', dialog => dialog.accept());
+});
+
+When('I accept the next alert with {string}', async ({ page }, text${type('string')}) => {
+  page.once('dialog', dialog => dialog.accept(text));
+});
+
+When('I dismiss the next alert', async ({ page }) => {
+  page.once('dialog', dialog => dialog.dismiss());
+});
+
+When('I run the script {string}', async ({ page }, script${type('string')}) => {
+  await page.evaluate(script);
+});
+
+When('I take a screenshot {string}', async ({ page }, name${type('string')}) => {
+  await page.screenshot({ path: \`screenshots/\${name}\${/\\.(png|jpe?g)$/i.test(name) ? '' : '.png'}\` });
+});
 `;
 }
 
@@ -1854,6 +2884,20 @@ function gherkinStep(step: TestStep, first: boolean): string {
     case 'expectEnabled': return `Then ${t} is enabled`;
     case 'expectDisabled': return `Then ${t} is disabled`;
     case 'expectChecked': return `Then ${t} is ticked`;
+    case 'dragTo': return `When I drag ${t} to ${v}`;
+    case 'waitVisible': return `And I wait until ${t} is visible`;
+    case 'waitClickable': return `And I wait until ${t} is clickable`;
+    case 'waitText': return step.target ? `And I wait for ${v} in ${t}` : `And I wait for the text ${v}`;
+    case 'waitUrl': return `And I wait for the URL to contain ${v}`;
+    case 'waitTitle': return `And I wait for the title to contain ${v}`;
+    case 'waitSeconds': return `And I pause for ${Number(step.value)} seconds`;
+    case 'goBack': return 'When I go back';
+    case 'goForward': return 'When I go forward';
+    case 'reload': return 'When I reload the page';
+    case 'acceptAlert': return step.value ? `When I accept the next alert with ${v}` : 'When I accept the next alert';
+    case 'dismissAlert': return 'When I dismiss the next alert';
+    case 'runScript': return `When I run the script ${v}`;
+    case 'screenshot': return `And I take a screenshot ${v}`;
     case 'note': return `# TODO: ${comment(step.value ?? '')}`;
     // Feature files have no If or loops; tableSteps turns those into steps and notes first.
     default: return `# ${comment(describeStep(step))}`;
@@ -1869,6 +2913,9 @@ const keywordOf: Partial<Record<StepAction, string>> = {
   doubleClick: 'doubleClick', rightClick: 'rightClick', hover: 'hover', clear: 'clear', uncheck: 'uncheck', upload: 'upload', scrollTo: 'scrollTo',
   expectHidden: 'verifyHidden', expectValue: 'verifyValue', expectTitle: 'verifyTitle', expectCount: 'verifyCount',
   expectEnabled: 'verifyEnabled', expectDisabled: 'verifyDisabled', expectChecked: 'verifyChecked',
+  dragTo: 'dragTo', waitVisible: 'waitUntilVisible', waitClickable: 'waitUntilClickable', waitText: 'waitForText', waitUrl: 'waitForUrl',
+  waitTitle: 'waitForTitle', waitSeconds: 'pause', goBack: 'goBack', goForward: 'goForward', reload: 'reload',
+  acceptAlert: 'acceptAlert', dismissAlert: 'dismissAlert', runScript: 'runScript', screenshot: 'screenshot',
 };
 
 /** Rows of a table go one after another, so the most rows that a Repeat or For each is written out to. */
@@ -1879,7 +2926,9 @@ const maxTableSteps = 300;
  * no If or loops: a Repeat or For each is written out once for each time, with its ${i} or
  * ${item} filled in, and If, Else and Save text become notes, which still need code.
  */
-export function tableSteps(steps: TestStep[]): TestStep[] {
+export function tableSteps(input: TestStep[]): TestStep[] {
+  // The tables are for Playwright, which handles an alert before the step that opens it.
+  const steps = dialogsFirst(input);
   const out: TestStep[] = [];
   const blockEnd = (from: number) => {
     let depth = 0;
@@ -1914,7 +2963,9 @@ export function tableSteps(steps: TestStep[]): TestStep[] {
         }
         k = end;
       } else if (opensBlock(step.action)) {
-        out.push({ action: 'note', value: `${describeStep(fill(step, values))}: tables have no If, so this needs code. Until End, the steps run only then.` });
+        out.push({ action: 'note', value: `${describeStep(fill(step, values))}: tables have no If or While, so this needs code. Until End, the steps run only then.` });
+      } else if (['switchFrame', 'switchPage', 'switchTab', 'switchFirstTab'].includes(step.action)) {
+        out.push({ action: 'note', value: `${describeStep(step)}: the steps of a table all look at one page, so this needs code.` });
       } else if (step.action === 'else') {
         out.push({ action: 'note', value: 'Else: the steps until End run only when the If above is not true.' });
       } else if (step.action === 'end') {
@@ -1933,7 +2984,9 @@ export function tableSteps(steps: TestStep[]): TestStep[] {
 /** The keywords that generated rows can use, as the keyword-driven template defines them. */
 export const generatedKeywords = ['open', 'type', 'click', 'select', 'check', 'press', 'verifyText', 'verifyContains', 'verifyVisible', 'verifyUrl', 'waitUntilGone', 'waitForPageLoad',
   'doubleClick', 'rightClick', 'hover', 'clear', 'uncheck', 'upload', 'scrollTo',
-  'verifyHidden', 'verifyValue', 'verifyTitle', 'verifyCount', 'verifyEnabled', 'verifyDisabled', 'verifyChecked'];
+  'verifyHidden', 'verifyValue', 'verifyTitle', 'verifyCount', 'verifyEnabled', 'verifyDisabled', 'verifyChecked',
+  'dragTo', 'waitUntilVisible', 'waitUntilClickable', 'waitForText', 'waitForUrl', 'waitForTitle', 'pause', 'goBack', 'goForward', 'reload',
+  'acceptAlert', 'dismissAlert', 'runScript', 'screenshot'];
 
 function elementDef(text: string): Record<string, string> {
   const t = parseTarget(text);
@@ -2030,25 +3083,31 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
         const slug = slugOf(testCase.title);
         const names = new Map<string, string>();
         const rows = ['keyword,target,value,description'];
-        tableSteps(testCase.steps).forEach(step => {
-          let targetName = '';
-          if (step.target) {
-            targetName = names.get(step.target) ?? '';
-            if (!targetName) {
-              const base = `${slug}.${camelOf(parseTarget(step.target).value || parseTarget(step.target).role || 'element')}`;
-              targetName = base;
-              for (let n = 2; targetName in repository || targetName in added; n++)
-                targetName = `${base}${n}`;
-              names.set(step.target, targetName);
-              added[targetName] = elementDef(step.target);
-            }
+        /** The name of an element in the object repository, added the first time it is used. */
+        const nameOf = (target: string) => {
+          let name = names.get(target) ?? '';
+          if (!name) {
+            const base = `${slug}.${camelOf(parseTarget(target).value || parseTarget(target).role || 'element')}`;
+            name = base;
+            for (let n = 2; name in repository || name in added; n++)
+              name = `${base}${n}`;
+            names.set(target, name);
+            added[name] = elementDef(target);
           }
+          return name;
+        };
+        tableSteps(testCase.steps).forEach(step => {
+          let targetName = step.target ? nameOf(step.target) : '';
           if (step.action === 'note') {
             rows.push(['note', '', '', `TODO: ${step.value}`].map(csvCell).join(','));
             return;
           }
           const keyword = step.action === 'expectText' && !step.target ? 'verifyContains' : keywordOf[step.action]!;
-          if (step.action === 'expectText' && !step.target) {
+          if (step.action === 'dragTo') {
+            rows.push([keyword, targetName, nameOf(step.value ?? ''), describeStep(step)].map(csvCell).join(','));
+            return;
+          }
+          if ((step.action === 'expectText' || step.action === 'waitText') && !step.target) {
             const bodyName = `${slug}.page`;
             added[bodyName] = { css: 'body' };
             targetName = bodyName;
@@ -2071,7 +3130,7 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
     }
 
     if (config.pattern === 'bdd') {
-      helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I double-click \{string\}/, snippet: bddExtraSteps(ts), at: 'file-end' });
+      helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I take a screenshot \{string\}/, snippet: bddExtraSteps(ts), at: 'file-end' });
       for (const testCase of testCases) {
         const steps = tableSteps(testCase.steps);
         const lines = [`Feature: ${comment(testCase.title)}`, '', ...(steps.some(s => s.action === 'note') ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
@@ -2117,17 +3176,19 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
         const dataFile = free(n => `test-data/${slug}${n ? `-${n}` : ''}.json`);
         add(dataFile, JSON.stringify([row], null, 2) + '\n');
         const fileName = dataFile.slice('test-data/'.length);
-        const body = writeSteps(testCase.steps, {
+        const steps = dialogsFirst(testCase.steps);
+        const roots = pwRoots(steps, 'js', 'page');
+        const body = writeSteps(steps, {
           lang: 'js',
-          condition: pwCondition('js', 'page'),
-          step: (step, scope) => {
+          condition: pwCondition('js', 'page', roots),
+          step: (step, scope, k) => {
             const field = fieldOf.get(step);
-            const code = field ? pwJsStep({ ...step, value: '\u0000' }).replace(js('\u0000'), `row.${field}`) : pwJsStep(step, scope);
+            const code = field ? pwJsStep({ ...step, value: '\u0000' }, undefined, 'page', roots[k]).replace(js('\u0000'), `row.${field}`) : pwJsStep(step, scope, 'page', roots[k]);
             // The step name shows the value of this row, not the value the test case was written with.
             const name = field
               ? '`' + describeStep({ ...step, value: '\u0000' }).replace(/[`\\]|\$\{/g, m => `\\${m}`).replace('\u0000', `\${row.${field}}`) + '`'
               : textExpr('js', describeStep(step), scope);
-            return step.action === 'note' ? code : `await test.step(${name}, async () => {\n  ${code}\n});`;
+            return step.action === 'note' ? code : inTestStep(name, code);
           },
         }, '    ');
         const type = ts ? `\n\ninterface Row {\n${Object.keys(row).map(k => `  ${k}: string;`).join('\n')}\n}` : '';
@@ -2151,13 +3212,15 @@ ${body}
 
     // Page objects, hybrid: one spec file per test case, with a test.step for each step.
     for (const testCase of testCases) {
-      const body = writeSteps(testCase.steps, {
+      const steps = dialogsFirst(testCase.steps);
+      const roots = pwRoots(steps, 'js', 'page');
+      const body = writeSteps(steps, {
         lang: 'js',
-        condition: pwCondition('js', 'page'),
+        condition: pwCondition('js', 'page', roots),
         // A step inside a loop has the loop's value in its name: Fill in ... with "red".
-        step: (step, scope) => step.action === 'note'
+        step: (step, scope, k) => step.action === 'note'
           ? pwJsStep(step, scope)
-          : `await test.step(${textExpr('js', describeStep(step), scope)}, async () => {\n  ${pwJsStep(step, scope)}\n});`,
+          : inTestStep(textExpr('js', describeStep(step), scope), pwJsStep(step, scope, 'page', roots[k])),
       }, '  ');
       const imports = ts ? `import { test, expect } from '@playwright/test';` : `const { test, expect } = require('@playwright/test');`;
       add(free(n => `tests/${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`), `${imports}
@@ -2173,8 +3236,10 @@ ${body}
   if (config.framework === 'playwright' && config.language === 'python') {
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
-      const usesRe = testCase.steps.some(s => s.action === 'expectUrl' || s.action === 'expectTitle');
-      const body = writeSteps(testCase.steps, { lang: 'py', condition: pwCondition('py', 'page'), step: (step, scope) => commented(step, pwPyStep(step, scope), '#') }, '    ');
+      const usesRe = testCase.steps.some(s => ['expectUrl', 'expectTitle', 'waitUrl', 'waitTitle'].includes(s.action));
+      const steps = dialogsFirst(testCase.steps);
+      const roots = pwRoots(steps, 'py', 'page');
+      const body = writeSteps(steps, { lang: 'py', condition: pwCondition('py', 'page', roots), step: (step, scope, k) => commented(step, pwPyStep(step, scope, roots[k]), '#') }, '    ');
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
 
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(page: Page) -> None:
@@ -2190,9 +3255,11 @@ ${body}
       const cls = `${pascalOf(testCase.title)}Test`;
       const path = free(n => `src/test/java/com/example/tests/${cls}${n}.java`);
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
-      const usesRole = testCase.steps.some(s => s.target && parseTarget(s.target).by === 'role');
-      const usesUrl = testCase.steps.some(s => s.action === 'expectUrl' || s.action === 'expectTitle');
-      const usesGone = testCase.steps.some(s => s.action === 'waitGone');
+      const usesRole = testCase.steps.some(s => (s.target && parseTarget(s.target).by === 'role') || (s.action === 'dragTo' && parseTarget(s.value ?? '').by === 'role'));
+      const steps = dialogsFirst(testCase.steps);
+      const roots = pwRoots(steps, 'java', 'page');
+      const usesUrl = testCase.steps.some(s => ['expectUrl', 'expectTitle', 'waitUrl', 'waitTitle'].includes(s.action));
+      const usesGone = testCase.steps.some(s => ['waitGone', 'waitVisible', 'waitText'].includes(s.action));
       const usesLoad = testCase.steps.some(s => s.action === 'waitLoad');
       const usesRight = testCase.steps.some(s => s.action === 'rightClick');
       const imports = [
@@ -2207,8 +3274,9 @@ ${body}
         ...(usesGone || usesRight ? ['import com.microsoft.playwright.Locator;'] : []),
         ...(usesRole ? ['import com.microsoft.playwright.options.AriaRole;'] : []),
         ...(usesLoad ? ['import com.microsoft.playwright.options.LoadState;'] : []),
+        ...(steps.some(s => s.action === 'switchFrame') && usesRole ? ['import com.microsoft.playwright.FrameLocator;'] : []),
         ...(usesRight ? ['import com.microsoft.playwright.options.MouseButton;'] : []),
-        ...(usesGone ? ['import com.microsoft.playwright.options.WaitForSelectorState;'] : []),
+        ...(steps.some(s => s.action === 'waitGone' || s.action === 'waitVisible') ? ['import com.microsoft.playwright.options.WaitForSelectorState;'] : []),
         ...(usesUrl ? ['import java.util.regex.Pattern;'] : []),
         'import org.junit.jupiter.api.AfterAll;',
         'import org.junit.jupiter.api.AfterEach;',
@@ -2252,7 +3320,7 @@ ${hasNotes(testCase) ? `\n  @Disabled(${dq(needsCodeReason)})` : ''}
     browser = BrowserFactory.launch(playwright, browserName);
     context = browser.newContext(new Browser.NewContextOptions().setBaseURL(Settings.baseUrl()));
     Page page = context.newPage();
-${writeSteps(testCase.steps, { lang: 'java', condition: pwCondition('java', 'page'), step: (step, scope) => commented(step, pwJavaStep(step, scope), '//') }, '    ')}
+${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots), step: (step, scope, k) => commented(step, pwJavaStep(step, scope, roots[k]), '//') }, '    ')}
   }
 }
 `);
@@ -2264,7 +3332,9 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: pwCondition('java', 'pag
     for (const testCase of testCases) {
       const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
       const className = path.slice('Tests/'.length, -'.cs'.length);
-      const usesUrl = testCase.steps.some(s => s.action === 'expectUrl' || s.action === 'expectTitle');
+      const usesUrl = testCase.steps.some(s => ['expectUrl', 'expectTitle', 'waitUrl', 'waitTitle'].includes(s.action));
+      const steps = dialogsFirst(testCase.steps);
+      const roots = pwRoots(steps, 'cs', '_page');
       add(path, `using Microsoft.Playwright;
 using NUnit.Framework;
 using QaTests.Support;
@@ -2297,7 +3367,7 @@ public class ${className}(string browserName)
     [Test(Description = ${dq(testCase.title)})]${hasNotes(testCase) ? `\n    [Ignore(${dq(needsCodeReason)})]` : ''}
     public async Task ${pascalOf(testCase.title)}()
     {
-${writeSteps(testCase.steps, { lang: 'cs', condition: pwCondition('cs', '_page'), step: (step, scope) => commented(step, pwCsStep(step, scope), '//') }, '        ')}
+${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), step: (step, scope, k) => commented(step, pwCsStep(step, scope, roots[k], k), '//') }, '        ')}
     }
 }
 `);
@@ -2307,7 +3377,7 @@ ${writeSteps(testCase.steps, { lang: 'cs', condition: pwCondition('cs', '_page')
 
   // ---------- Selenium ----------
   if (config.language === 'java') {
-    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bcurrentText\s*\(/, snippet: helperExtras.seleniumJava, at: 'class-end' });
+    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bswitchToFirstTab\s*\(/, snippet: helperExtras.seleniumJava, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => `src/test/java/com/example/tests/${pascalOf(testCase.title)}${n}Test.java`);
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
@@ -2346,7 +3416,7 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), ste
   }
 
   if (config.language === 'python') {
-    helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef current_text\b/, snippet: helperExtras.seleniumPython, at: 'file-end' });
+    helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumPython, at: 'file-end' });
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${hasNotes(testCase) ? 'import pytest\n' : ''}${usesTarget(testCase) ? 'from selenium.webdriver.common.by import By\n' : ''}from selenium.webdriver.remote.webdriver import WebDriver
@@ -2363,7 +3433,7 @@ ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (
   }
 
   if (config.language === 'csharp') {
-    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bCurrentText\s*\(/, snippet: helperExtras.seleniumCsharp, at: 'class-end' });
+    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bSwitchToFirstTab\s*\(/, snippet: helperExtras.seleniumCsharp, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
       const className = path.slice('Tests/'.length, -'.cs'.length);
@@ -2402,7 +3472,7 @@ ${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (
   }
 
   if (node) {
-    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bcurrentText\s*\(/, snippet: ts ? helperExtras.seleniumTs : helperExtras.seleniumJs, at: 'class-end' });
+    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bswitchToFirstTab\s*\(/, snippet: ts ? helperExtras.seleniumTs : helperExtras.seleniumJs, at: 'class-end' });
     for (const testCase of testCases) {
       const imports = ts
         ? `import assert from 'node:assert/strict';\nimport { ${usesTarget(testCase) ? 'By, ' : ''}type WebDriver } from 'selenium-webdriver';\nimport { StepsPage } from '../pages/StepsPage';\nimport { createDriver } from '../support/driverFactory';\nimport { BROWSERS } from '../support/settings';`
@@ -2430,7 +3500,7 @@ ${writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (
   }
 
   // Ruby
-  helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef current_text\b/, snippet: helperExtras.seleniumRuby, at: 'ruby-end' });
+  helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumRuby, at: 'ruby-end' });
   for (const testCase of testCases) {
     add(free(n => `spec/${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`), `require_relative '../pages/steps_page'
 
@@ -2645,6 +3715,15 @@ function keywordStep(keyword: string, target: string, value: string): TestStep |
     verifyhidden: 'expectHidden', verifynotvisible: 'expectHidden', verifyvalue: 'expectValue', verifytitle: 'expectTitle', verifycount: 'expectCount',
     verifyenabled: 'expectEnabled', verifydisabled: 'expectDisabled', verifychecked: 'expectChecked',
     savetext: 'store', storetext: 'store', if: 'ifVisible', endif: 'end', endloop: 'end', endfor: 'end', loop: 'repeat', times: 'repeat', for: 'forEach',
+    endwhile: 'end', while: 'whileVisible', ifnot: 'ifNotVisible', ifnotvisible: 'ifNotVisible',
+    dragto: 'dragTo', draganddrop: 'dragTo', waituntilvisible: 'waitVisible', waitvisible: 'waitVisible', waituntilclickable: 'waitClickable',
+    waitclickable: 'waitClickable', waitfortext: 'waitText', waittext: 'waitText', waitforurl: 'waitUrl', waiturl: 'waitUrl',
+    waitfortitle: 'waitTitle', waittitle: 'waitTitle', pause: 'waitSeconds', sleep: 'waitSeconds', wait: 'waitSeconds',
+    back: 'goBack', goback: 'goBack', navigateback: 'goBack', forward: 'goForward', goforward: 'goForward', refresh: 'reload', reload: 'reload',
+    acceptalert: 'acceptAlert', accept: 'acceptAlert', dismissalert: 'dismissAlert', dismiss: 'dismissAlert',
+    switchtoframe: 'switchFrame', frame: 'switchFrame', switchtopage: 'switchPage', switchtodefault: 'switchPage', defaultcontent: 'switchPage',
+    switchtonewtab: 'switchTab', switchtab: 'switchTab', newtab: 'switchTab', switchtowindow: 'switchTab', switchtofirsttab: 'switchFirstTab',
+    executescript: 'runScript', runscript: 'runScript', javascript: 'runScript', takescreenshot: 'screenshot', screenshot: 'screenshot',
   };
   const action = map[keyword.toLowerCase().replace(/[\s_-]/g, '')];
   if (!action)
@@ -2695,10 +3774,36 @@ export function parseStepText(text: string, expected = false): TestStep {
     return { action: 'upload', target: `label:${clean(m[2])}`, value: clean(m[1]) };
   if ((m = new RegExp(`^scroll\\s+(?:down\\s+|up\\s+)?to\\s+(?:the\\s+)?${q('.+?')}$`, 'i').exec(line)))
     return { action: 'scrollTo', target: `text:${clean(m[1])}` };
-  if ((m = /(?:page\s+)?title\s+(?:should\s+)?(?:be|is|contains?|includes?|has)\s+["“”'‘’]?(.+?)["“”'‘’]?$/i.exec(line)))
+  if (!/^wait\b/i.test(line) && (m = /(?:page\s+)?title\s+(?:should\s+)?(?:be|is|contains?|includes?|has)\s+["“”'‘’]?(.+?)["“”'‘’]?$/i.exec(line)))
     return { action: 'expectTitle', value: m[1].trim() };
   if ((m = /^(?:the\s+)?(.+?)\s+(?:should\s+not\s+be|is\s+not|isn't|must\s+not\s+be)\s+(?:visible|shown|displayed|present)$/i.exec(line)))
     return { action: 'expectHidden', target: `text:${clean(m[1])}` };
+  if ((m = /^(?:wait|pause|sleep)\s+(?:for\s+)?(\d{1,3}(?:\.\d+)?)\s*(?:s|secs?|seconds?)$/i.exec(line)))
+    return { action: 'waitSeconds', value: m[1] };
+  if ((m = new RegExp(`^wait\\s+(?:until|for|till)\\s+(?:the\\s+)?${q('.+?')}(?:\\s+(button|link))?\\s+(?:is\\s+|to\\s+be\\s+|becomes\\s+)?(visible|displayed|shown|clickable|enabled)$`, 'i').exec(line))) {
+    const kind = (m[2] ?? '').toLowerCase();
+    return { action: /clickable|enabled/i.test(m[3]) ? 'waitClickable' : 'waitVisible', target: kind ? `role:${kind}:${clean(m[1])}` : `text:${clean(m[1])}` };
+  }
+  if ((m = /^wait\s+(?:until|for|till)\s+(?:the\s+)?(?:url|address)\s+(?:to\s+)?(?:contains?|includes?|has)\s+["“”'‘’]?(.+?)["“”'‘’]?$/i.exec(line)))
+    return { action: 'waitUrl', value: m[1].trim() };
+  if ((m = /^wait\s+(?:until|for|till)\s+(?:the\s+)?(?:page\s+)?title\s+(?:to\s+)?(?:contains?|includes?|has|is|be)\s+["“”'‘’]?(.+?)["“”'‘’]?$/i.exec(line)))
+    return { action: 'waitTitle', value: m[1].trim() };
+  if (/^(?:go|navigate)\s+back(?:\s+to\s+the\s+previous\s+page)?$|^(?:click|press)\s+(?:the\s+)?(?:browser'?s?\s+)?back(?:\s+button)?$/i.test(line))
+    return { action: 'goBack' };
+  if (/^(?:go|navigate)\s+forward$/i.test(line))
+    return { action: 'goForward' };
+  if (/^(?:reload|refresh)\s*(?:the\s+)?(?:page|browser)?$/i.test(line))
+    return { action: 'reload' };
+  if (/^(?:accept|confirm|ok)\s+(?:the\s+)?(?:alert|popup|pop-up|dialog|confirmation)$|^click\s+ok\s+(?:on|in)\s+the\s+(?:alert|popup|dialog)$/i.test(line))
+    return { action: 'acceptAlert' };
+  if (/^(?:dismiss|cancel|close)\s+(?:the\s+)?(?:alert|popup|pop-up|dialog|confirmation)$/i.test(line))
+    return { action: 'dismissAlert' };
+  if (/^switch\s+to\s+(?:the\s+)?(?:new|other|second|next)\s+(?:tab|window)$/i.test(line))
+    return { action: 'switchTab' };
+  if (/^switch\s+(?:back\s+)?to\s+(?:the\s+)?(?:first|main|original)\s+(?:tab|window)$/i.test(line))
+    return { action: 'switchFirstTab' };
+  if ((m = /^(?:take|capture)\s+(?:a\s+)?screenshot(?:\s+(?:named|called|as))?\s*["“”'‘’]?([^"“”'‘’]*)["“”'‘’]?$/i.exec(line)))
+    return { action: 'screenshot', value: m[1].trim() || 'screenshot' };
   if ((m = /^(?:press|hit)\s+(?:the\s+)?(enter|tab|escape|esc|space|backspace|delete)(?:\s+key)?$/i.exec(line)))
     return { action: 'press', value: { esc: 'Escape', space: 'Space' }[m[1].toLowerCase()] ?? m[1][0].toUpperCase() + m[1].slice(1).toLowerCase() };
   if ((m = new RegExp(`^(?:click|tap|press|select)\\s+(?:on\\s+)?(?:the\\s+)?${q('.+?')}(?:\\s+(button|link|tab|menu item|checkbox))?$`, 'i').exec(line)) && !expected) {

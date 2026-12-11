@@ -406,3 +406,11 @@ body.importing #zip-button, body.importing #create-button, body.importing #insta
   .editor-side { border-right: none; border-bottom: 1px solid var(--border); max-height: 220px; }
 }
 .small-text { font-size: 12.5px; margin: 0; }
+
+/* Opened without the token: only the explanation is shown. */
+.needs-token { margin: 32px auto; max-width: 620px; padding: 22px 24px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
+.needs-token[hidden] { display: none; }
+.needs-token h2 { font-size: 17px; margin-bottom: 12px; }
+.needs-token p { margin: 0 0 10px; }
+.needs-token pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; margin: 0 0 10px; overflow-x: auto; }
+body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions { display: none; }

@@ -81,7 +81,9 @@ async function api(path, body) {
     try {
       message = (await response.json()).error || message;
     } catch {}
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
@@ -1572,10 +1574,26 @@ function setUpEditor() {
   });
 }
 
+/**
+ * The page was opened without its key, or with the key of an earlier run of the tool.
+ * The key keeps other web pages from using this local server, so it cannot be looked up here.
+ */
+function showNeedsToken() {
+  sessionStorage.removeItem('qa-token');
+  document.body.classList.add('no-token');
+  $('banner').hidden = true;
+  $('needs-token-url').textContent = `http://127.0.0.1:${location.port}/?token=...`;
+  $('needs-token').hidden = false;
+}
+
 async function start() {
   try {
     state.catalog = await (await api('/api/catalog')).json();
   } catch (error) {
+    if (error.status === 403) {
+      showNeedsToken();
+      return;
+    }
     showBanner(error.message);
     return;
   }

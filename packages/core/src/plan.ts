@@ -1,6 +1,9 @@
+import { dotnetFiles } from './templates/dotnet.ts';
+import { javaFiles } from './templates/java.ts';
 import { playwrightNodeFiles } from './templates/playwrightNode.ts';
 import { pythonFiles } from './templates/python.ts';
-import { seleniumJavaFiles } from './templates/seleniumJava.ts';
+import { rubyFiles } from './templates/ruby.ts';
+import { seleniumNodeFiles } from './templates/seleniumNode.ts';
 import type { Combo, Platform, PlannedCommand, ProjectConfig, ProjectPlan } from './types.ts';
 
 function cmd(label: string, command: string, ...args: string[]): PlannedCommand {
@@ -12,6 +15,13 @@ export function currentPlatform(): Platform {
 }
 
 export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platform = currentPlatform()): ProjectPlan {
+  if ((config.language === 'typescript' || config.language === 'javascript') && config.framework === 'selenium') {
+    return {
+      files: seleniumNodeFiles(config, combo),
+      setupCommands: [cmd('Install packages', 'npm', 'install')],
+      testCommand: cmd('Run the tests', 'npm', 'test'),
+    };
+  }
   if (config.language === 'typescript' || config.language === 'javascript') {
     return {
       files: playwrightNodeFiles(config, combo),
@@ -37,8 +47,22 @@ export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platfor
       testCommand: cmd('Run the tests', venvPython, '-m', 'pytest'),
     };
   }
+  if (config.language === 'csharp') {
+    return {
+      files: dotnetFiles(config, combo),
+      setupCommands: [cmd('Download packages and build', 'dotnet', 'build')],
+      testCommand: cmd('Run the tests', 'dotnet', 'test', '--no-build'),
+    };
+  }
+  if (config.language === 'ruby') {
+    return {
+      files: rubyFiles(config, combo),
+      setupCommands: [cmd('Install gems', 'bundle', 'install')],
+      testCommand: cmd('Run the tests', 'bundle', 'exec', 'rspec'),
+    };
+  }
   return {
-    files: seleniumJavaFiles(config, combo),
+    files: javaFiles(config, combo),
     setupCommands: [cmd('Download packages and compile', 'mvn', '-B', 'test-compile')],
     testCommand: cmd('Run the tests', 'mvn', '-B', 'test'),
   };

@@ -16,7 +16,57 @@ const state = {
   selectedFile: null,
   projectDir: null,
   busy: false,
+  /**
+   * none: no standard. authored: the user is writing one. imported: loaded from a file, so its
+   * locks apply. server: the tool was started with --preset, and the server enforces it.
+   */
+  standardMode: 'none',
+  /** What the user typed in the team standard section. */
+  draft: { name: '', locked: [], policy: 'any' },
+  /** Ranges of an imported standard, kept when its lead edits it with the "custom" policy. */
+  customRanges: {},
+  /** "name|range" -> versions in that range, from the server */
+  rangedVersions: {},
 };
+
+const lockLabels = { language: 'Language', packages: 'Package versions', extras: 'Packages and features on or off', browsers: 'Browsers' };
+const policyLabels = {
+  any: 'Any version',
+  patch: 'Same minor version (~), patch updates allowed',
+  minor: 'Same major version (^), minor updates allowed',
+  exact: 'Exactly the chosen versions',
+  custom: 'Keep the ranges from the imported file',
+};
+
+function isLocked(field) {
+  const standard = state.config && state.config.standard;
+  return !!standard && state.standardMode !== 'authored' && standard.locked.includes(field);
+}
+
+function rangeFor(policy, version) {
+  return policy === 'exact' ? version : `${policy === 'patch' ? '~' : '^'}${version}`;
+}
+
+/** Builds config.standard from what the lead typed. */
+function updateStandard() {
+  if (state.standardMode !== 'authored')
+    return;
+  const { name, locked, policy } = state.draft;
+  if (!name.trim() && !locked.length && policy === 'any') {
+    delete state.config.standard;
+    return;
+  }
+  const versionRanges = {};
+  for (const [pkg, version] of Object.entries(state.config.packages)) {
+    if (policy === 'custom') {
+      if (state.customRanges[pkg])
+        versionRanges[pkg] = state.customRanges[pkg];
+    } else if (policy !== 'any') {
+      versionRanges[pkg] = rangeFor(policy, version);
+    }
+  }
+  state.config.standard = { name: name.trim(), locked: ['language', 'packages', 'extras', 'browsers'].filter(f => locked.includes(f)), versionRanges };
+}
 
 async function api(path, body) {
   const response = await fetch(path, {
@@ -82,6 +132,7 @@ function renderLanguages() {
     type: 'button',
     class: 'card',
     role: 'radio',
+    disabled: isLocked('language') && combo.id !== state.combo.id,
     'aria-checked': String(combo.id === state.combo.id),
     onclick: () => selectCombo(combo.id),
   }, el('strong', {}, combo.languageLabel), el('span', {}, combo.runnerLabel))));
@@ -93,15 +144,33 @@ function switchControl(checked, disabled, label, onchange) {
       el('span'));
 }
 
+/** The versions to offer: only those in the standard's range, when a standard applies. */
+function versionInfo(pkg) {
+  const standard = state.config.standard;
+  const range = standard && state.standardMode !== 'authored' ? standard.versionRanges[pkg.name] : null;
+  if (!range)
+    return state.versions[pkg.name];
+  const key = `${pkg.name}|${range}`;
+  if (!(key in state.rangedVersions)) {
+    state.rangedVersions[key] = undefined;
+    const params = new URLSearchParams({ combo: state.combo.id, package: pkg.name, range });
+    api(`/api/versions?${params}`).then(r => r.json()).then(info => {
+      state.rangedVersions[key] = info;
+      renderPackages();
+    }).catch(() => {});
+  }
+  return state.rangedVersions[key];
+}
+
 function versionSelect(pkg, enabled) {
   const current = state.config.packages[pkg.name] || pkg.fallbackVersion;
-  const info = state.versions[pkg.name];
+  const info = versionInfo(pkg);
   const versions = info ? [...info.versions] : [];
   if (!versions.includes(current))
     versions.unshift(current);
   const select = el('select', {
     'aria-label': `Version of ${pkg.name}`,
-    disabled: !enabled,
+    disabled: !enabled || isLocked('packages'),
     onchange: event => {
       state.config.packages[pkg.name] = event.target.value;
       refresh();
@@ -131,14 +200,16 @@ function renderPackages() {
 
 function packageRow(pkg, on, required, extra) {
   const info = state.versions[pkg.name];
+  const range = state.config.standard && state.config.standard.versionRanges[pkg.name];
   const current = state.config.packages[pkg.name] || pkg.fallbackVersion;
   const outdated = info && info.live && current !== info.latest;
   return el('div', { class: `package ${on ? '' : 'off'}` },
-      switchControl(on, required, `Install ${pkg.name}`, () => toggleExtra(extra.id)),
+      switchControl(on, required || isLocked('extras'), `Install ${pkg.name}`, () => toggleExtra(extra.id)),
       el('div', {},
           el('div', { class: 'package-name' }, pkg.name,
               required ? el('span', { class: 'badge' }, 'required') : el('span', { class: 'badge' }, extra.label),
-              on && outdated ? el('span', { class: 'badge warn', title: `Latest is ${info.latest}` }, 'not latest') : null),
+              on && outdated ? el('span', { class: 'badge warn', title: `Latest is ${info.latest}` }, 'not latest') : null,
+              on && range ? el('span', { class: 'badge', title: 'Allowed by the team standard' }, range) : null),
           el('div', { class: 'package-desc' }, pkg.description)),
       versionSelect(pkg, on));
 }
@@ -146,7 +217,7 @@ function packageRow(pkg, on, required, extra) {
 function renderFeatures() {
   const features = state.combo.extras.filter(e => !e.packages.length);
   $('features').replaceChildren(...features.map(extra => el('label', { class: 'toggle' },
-      switchControl(state.config.extras.includes(extra.id), false, extra.label, () => toggleExtra(extra.id)),
+      switchControl(state.config.extras.includes(extra.id), isLocked('extras'), extra.label, () => toggleExtra(extra.id)),
       el('span', {}, el('strong', {}, extra.label), el('small', {}, extra.description)))));
 }
 
@@ -155,6 +226,7 @@ function renderBrowsers() {
       el('input', {
         type: 'checkbox',
         checked: state.config.browsers.includes(browser),
+        disabled: isLocked('browsers'),
         onchange: event => {
           const set = new Set(state.config.browsers);
           if (event.target.checked)
@@ -168,13 +240,88 @@ function renderBrowsers() {
       browser)));
 }
 
+function renderStandard() {
+  const root = $('standard');
+  const standard = state.config.standard;
+  const banner = $('standard-banner');
+  if (standard && (state.standardMode === 'imported' || state.standardMode === 'server')) {
+    const locked = standard.locked.map(f => lockLabels[f].toLowerCase());
+    banner.textContent = `Team standard${standard.name ? ` "${standard.name}"` : ''} is active.` +
+        (locked.length ? ` Locked: ${locked.join(', ')}.` : '') +
+        (Object.keys(standard.versionRanges).length ? ' Version lists show only the allowed versions.' : '');
+    banner.hidden = false;
+    $('standard-help').hidden = true;
+    const ranges = Object.entries(standard.versionRanges);
+    root.replaceChildren(
+        el('dl', {},
+            el('dt', {}, 'Name'), el('dd', {}, standard.name || '(no name)'),
+            el('dt', {}, 'Locked'), el('dd', {}, standard.locked.length ? standard.locked.map(f => lockLabels[f]).join(', ') : 'Nothing'),
+            el('dt', {}, 'Versions'), el('dd', {}, ranges.length ? ranges.map(([p, r]) => `${p} ${r}`).join('\n') : 'Any')),
+        state.standardMode === 'imported'
+          ? el('div', {}, el('button', {
+            type: 'button',
+            class: 'ghost',
+            title: 'For team leads: change this standard, then export it again',
+            onclick: () => {
+              state.draft = { name: standard.name, locked: [...standard.locked], policy: 'custom' };
+              state.customRanges = { ...standard.versionRanges };
+              state.standardMode = 'authored';
+              refresh();
+            },
+          }, 'Edit standard'))
+          : el('p', { class: 'muted small' }, 'This standard came with the tool (--preset), so it cannot be changed here.'));
+    return;
+  }
+  banner.hidden = true;
+  $('standard-help').hidden = false;
+  if (document.activeElement && root.contains(document.activeElement) && document.activeElement.id === 'standard-name')
+    return;
+  const draft = state.draft;
+  const onDraftChange = () => {
+    state.standardMode = 'authored';
+    refresh();
+  };
+  const policies = ['any', 'patch', 'minor', 'exact', ...(draft.policy === 'custom' ? ['custom'] : [])];
+  root.replaceChildren(
+      el('label', { class: 'field' }, el('span', {}, 'Name of the standard'),
+          el('input', {
+            id: 'standard-name',
+            value: draft.name,
+            placeholder: 'For example: ACME web QA standard',
+            maxlength: '100',
+            oninput: event => {
+              draft.name = event.target.value;
+              onDraftChange();
+            },
+          })),
+      el('div', { class: 'field' }, el('span', {}, 'Lock these choices'),
+          el('div', { class: 'locks' }, Object.entries(lockLabels).map(([field, label]) => el('label', { class: 'chip' },
+              el('input', {
+                type: 'checkbox',
+                checked: draft.locked.includes(field),
+                onchange: event => {
+                  draft.locked = event.target.checked ? [...draft.locked, field] : draft.locked.filter(f => f !== field);
+                  onDraftChange();
+                },
+              }), label)))),
+      el('label', { class: 'field' }, el('span', {}, 'Allowed versions'),
+          el('select', {
+            onchange: event => {
+              draft.policy = event.target.value;
+              onDraftChange();
+            },
+          }, policies.map(p => el('option', { value: p, selected: p === draft.policy }, policyLabels[p])))));
+}
+
 function renderForm() {
+  updateStandard();
   renderLanguages();
   if (document.activeElement !== $('project-name'))
     $('project-name').value = state.config.projectName;
   renderPackages();
   renderFeatures();
   renderBrowsers();
+  renderStandard();
 }
 
 // ---------- Rendering the preview ----------
@@ -320,11 +467,17 @@ async function useLatest(combo) {
   refresh();
 }
 
-function selectCombo(id, config) {
+function selectCombo(id, config, mode) {
   const combo = state.catalog.combos.find(c => c.id === id);
   const projectName = state.config ? state.config.projectName : 'my-tests';
   state.combo = combo;
   state.config = config ? structuredClone(config) : { ...structuredClone(state.catalog.defaults[id]), projectName };
+  if (mode)
+    state.standardMode = mode;
+  else if (state.standardMode === 'imported')
+    state.standardMode = 'none';
+  else if (state.standardMode === 'authored' && state.draft.policy === 'custom')
+    state.draft.policy = 'any'; // The imported ranges were for the other language.
   state.touchedVersions = !!config;
   state.projectDir = null;
   refresh();
@@ -347,15 +500,19 @@ async function importConfig(file) {
     if (!result.config)
       throw new Error(`${file.name} cannot be used:\n- ${result.errors.join('\n- ')}`);
     const combo = state.catalog.combos.find(c => c.framework === result.config.framework && c.language === result.config.language && c.runner === result.config.runner);
-    selectCombo(combo.id, result.config);
-    showBanner(`Loaded ${file.name}. Versions and features now follow that config.`, 'info');
+    if (state.standardMode === 'server')
+      throw new Error('This tool was started with a team standard (--preset), so another config cannot be imported.');
+    state.draft = { name: '', locked: [], policy: 'any' };
+    selectCombo(combo.id, result.config, result.config.standard ? 'imported' : 'none');
+    showBanner('');
+    setStatus(`Loaded ${file.name}.`, 'ok');
   } catch (error) {
     showBanner(error.message);
   }
 }
 
 function exportConfig() {
-  const json = JSON.stringify(state.config, null, 2) + '\n';
+  const json = JSON.stringify({ $schema: 'https://raw.githubusercontent.com/jaduichirag/qa-initializr/main/schema/qa-standard.schema.json', ...state.config }, null, 2) + '\n';
   download('qa-standard.json', new Blob([json], { type: 'application/json' }));
   setStatus('Saved qa-standard.json. Share it so your team starts from the same setup.', 'ok');
 }
@@ -480,7 +637,10 @@ async function start() {
       state.touchedVersions = true;
   }, true);
 
-  selectCombo(state.catalog.combos[0].id);
+  if (state.catalog.preset)
+    selectCombo(state.catalog.combos[0].id, state.catalog.preset, state.catalog.preset.standard ? 'server' : 'none');
+  else
+    selectCombo(state.catalog.combos[0].id);
 }
 
 start();

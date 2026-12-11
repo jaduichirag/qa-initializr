@@ -2,12 +2,12 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { allPackages, combosFor } from './catalog.ts';
-import { defaultConfig, validateConfig } from './config.ts';
+import { allPackages, combosFor, findCombo } from './catalog.ts';
+import { checkAgainstStandard, defaultConfig, validateConfig } from './config.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
-import type { Framework } from './types.ts';
-import { getVersions } from './versions.ts';
+import type { Framework, ProjectConfig } from './types.ts';
+import { getVersions, isValidRange, satisfies } from './versions.ts';
 import { createZip } from './zip.ts';
 
 export interface ServerOptions {
@@ -16,6 +16,8 @@ export interface ServerOptions {
   port: number;
   toolName: string;
   toolVersion: string;
+  /** A checked config to start from. Its standard, if it has one, is enforced. */
+  preset?: ProjectConfig;
 }
 
 export interface RunningServer {
@@ -62,12 +64,17 @@ async function readJson(req: http.IncomingMessage): Promise<any> {
 export function startServer(options: ServerOptions): Promise<RunningServer> {
   const token = randomBytes(24).toString('hex');
   const createdDirs = new Set<string>();
-  const combos = combosFor(options.framework);
+  const preset = options.preset;
+  // A preset is made for one language, so only that language is offered.
+  const combos = preset ? [findCombo(preset.framework, preset.language, preset.runner)!] : combosFor(options.framework);
 
   function checkConfig(input: unknown) {
     const result = validateConfig(input, options.framework);
     if (!result.config || !result.combo)
       throw new HttpError(400, result.errors.join('\n'));
+    const broken = preset ? checkAgainstStandard(preset, result.config) : [];
+    if (broken.length)
+      throw new HttpError(400, broken.join('\n'));
     return { config: result.config, combo: result.combo };
   }
 
@@ -86,7 +93,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         tool: { name: options.toolName, version: options.toolVersion },
         framework: options.framework,
         combos,
-        defaults: Object.fromEntries(combos.map(c => [c.id, defaultConfig(c)])),
+        defaults: Object.fromEntries(combos.map(c => [c.id, preset ?? defaultConfig(c)])),
+        preset: preset ?? null,
         parentDir: process.cwd(),
       });
       return;
@@ -96,7 +104,15 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       const def = combo && allPackages(combo).find(p => p.name === url.searchParams.get('package'));
       if (!def)
         throw new HttpError(404, 'Unknown package.');
-      sendJson(res, 200, await getVersions(def));
+      const list = await getVersions(def);
+      const range = url.searchParams.get('range');
+      if (range && isValidRange(range)) {
+        // Only offer the versions that the standard allows.
+        const versions = list.versions.filter(v => satisfies(v, range));
+        sendJson(res, 200, { ...list, versions, latest: versions[0] ?? list.latest });
+        return;
+      }
+      sendJson(res, 200, list);
       return;
     }
     if (req.method !== 'POST')

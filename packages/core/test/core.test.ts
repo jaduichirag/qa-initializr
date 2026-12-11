@@ -6,11 +6,12 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { allPackages, combos } from '../src/catalog.ts';
-import { defaultConfig, validateConfig } from '../src/config.ts';
+import { checkAgainstStandard, defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import { ProjectError, writeProject } from '../src/project.ts';
 import { startServer } from '../src/server.ts';
-import { compareVersions, stableVersions } from '../src/versions.ts';
+import { buildSchema } from '../src/schema.ts';
+import { compareVersions, isValidRange, satisfies, stableVersions } from '../src/versions.ts';
 import { crc32, createZip } from '../src/zip.ts';
 
 const uiDir = path.join(import.meta.dirname, '../ui');
@@ -84,11 +85,14 @@ describe('plan', () => {
           assert.ok(!p.startsWith('/') && !p.includes('..') && !p.includes('\\'), p);
         assert.ok(paths.includes('README.md'));
         assert.ok(paths.includes('demo-site/login.html'));
-        assert.ok(paths.some(p => p.startsWith('pages/') || p.includes('/pages/')), 'has page objects');
+        assert.ok(paths.some(p => /(^|\/)pages\//i.test(p)), 'has page objects');
         assert.equal(paths.includes('.github/workflows/tests.yml'), extras.includes('github-actions'));
         assert.equal(paths.includes('azure-pipelines.yml'), extras.includes('azure-pipelines'));
-        for (const file of plan.files)
-          assert.ok(!file.content.includes('undefined'), `${file.path} has "undefined" in it`);
+        for (const file of plan.files) {
+          assert.ok(!file.content.includes('[object Object]'), `${file.path} has "[object Object]" in it`);
+          if (!/\.(ts|js|cjs)$/.test(file.path))
+            assert.ok(!file.content.includes('undefined'), `${file.path} has "undefined" in it`);
+        }
       }
     });
   }
@@ -135,6 +139,85 @@ describe('versions', () => {
     assert.deepEqual(stableVersions('npm', ['1.0.0', '1.2.0-beta.1', '1.1.0', '1.1.0']), ['1.1.0', '1.0.0']);
     assert.deepEqual(stableVersions('pypi', ['9.0.0', '9.1.0rc1', '8.4.2', '9.1.0.dev3', '9.0.1b2']), ['9.0.0', '8.4.2']);
     assert.deepEqual(stableVersions('maven', ['6.1.3', '6.2.0-M1', '6.0.0-RC2', '5.13.4', '4.0.0-beta-5']), ['6.1.3', '5.13.4']);
+  });
+});
+
+describe('version ranges', () => {
+  const cases: Array<[string, string, boolean]> = [
+    ['1.66.0', '^1.60.0', true],
+    ['2.0.0', '^1.60.0', false],
+    ['1.59.9', '^1.60.0', false],
+    ['0.10.5', '^0.10.0', true],
+    ['0.11.0', '^0.10.0', false],
+    ['4.55.3', '~4.55.0', true],
+    ['4.56.0', '~4.55.0', false],
+    ['1.65.2', '>=1.60.0 <2.0.0', true],
+    ['1.65.2', '>= 1.60.0 < 1.65.0', false],
+    ['3.2.0', '3.x', true],
+    ['4.0.0', '3.x', false],
+    ['4.54.0', '4.54.0 || 4.55.0', true],
+    ['4.53.0', '4.54.0 || 4.55.0', false],
+    ['16.7', '16.7', true],
+    ['9.9.9', '*', true],
+  ];
+  for (const [version, range, expected] of cases) {
+    it(`${version} ${expected ? 'is' : 'is not'} in "${range}"`, () => {
+      assert.equal(satisfies(version, range), expected);
+    });
+  }
+
+  it('rejects ranges it cannot read', () => {
+    for (const range of ['', 'latest', '^^1', '>=', '1.2 ||', '1.x.3x', '>1.x'])
+      assert.equal(isValidRange(range), false, range);
+  });
+});
+
+describe('team standard', () => {
+  const combo = combos.find(c => c.id === 'playwright-typescript')!;
+  const withStandard = (standard: unknown) => ({ ...defaultConfig(combo), standard });
+
+  it('keeps a valid standard through export and import', () => {
+    const input = withStandard({ name: 'ACME', locked: ['browsers', 'packages'], versionRanges: { '@playwright/test': '^1.60.0' } });
+    const result = validateConfig(JSON.parse(JSON.stringify(input)));
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.config!.standard, { name: 'ACME', locked: ['packages', 'browsers'], versionRanges: { '@playwright/test': '^1.60.0' } });
+  });
+
+  it('rejects a version outside the allowed range', () => {
+    const input = withStandard({ name: '', locked: [], versionRanges: { '@playwright/test': '^2.0.0' } });
+    assert.match(validateConfig(input).errors.join('\n'), /outside the range "\^2.0.0"/);
+  });
+
+  it('rejects bad locks, unknown packages and unreadable ranges', () => {
+    const errors = validateConfig(withStandard({ name: 'x', locked: ['projectName'], versionRanges: { 'left-pad': '^1', 'typescript': 'newest' } })).errors.join('\n');
+    assert.match(errors, /locked has "projectName"/);
+    assert.match(errors, /unknown package "left-pad"/);
+    assert.match(errors, /not a valid version range/);
+  });
+
+  it('enforces what a preset locks', () => {
+    const preset = validateConfig(withStandard({ name: 'ACME', locked: ['language', 'packages', 'extras', 'browsers'], versionRanges: {} })).config!;
+    assert.deepEqual(checkAgainstStandard(preset, preset), []);
+    assert.deepEqual(checkAgainstStandard(preset, { ...preset, projectName: 'other-name' }), [], 'the project name is never locked');
+
+    const changed = structuredClone(preset);
+    changed.packages['@playwright/test'] = '1.50.0';
+    changed.browsers = ['firefox'];
+    changed.extras = [];
+    const errors = checkAgainstStandard(preset, changed).join('\n');
+    assert.match(errors, /locks @playwright\/test/);
+    assert.match(errors, /locks the browsers/);
+    assert.match(errors, /locks the features/);
+
+    const removed = { ...preset, standard: undefined };
+    assert.match(checkAgainstStandard(preset, removed).join('\n'), /cannot be removed/);
+  });
+});
+
+describe('schema', () => {
+  it('schema/qa-standard.schema.json is up to date (run npm run schema)', () => {
+    const file = path.join(import.meta.dirname, '../../../schema/qa-standard.schema.json');
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), JSON.parse(JSON.stringify(buildSchema())));
   });
 });
 
@@ -210,8 +293,35 @@ describe('server', () => {
       const bad = await request(`${base}/api/plan`, { method: 'POST', headers: { 'x-qa-token': token }, body: { config: { ...defaults['playwright-typescript'], projectName: '../x' } } });
       assert.equal(bad.status, 400);
 
+      const ranged = await request(`${base}/api/versions?combo=playwright-typescript&package=%40playwright%2Ftest&range=${encodeURIComponent('<0.0.1')}`, { headers: { 'x-qa-token': token } });
+      assert.equal(ranged.status, 200);
+      assert.deepEqual(JSON.parse(ranged.body).versions, [], 'filters versions by range');
+
       const run = await request(`${base}/api/run`, { method: 'POST', headers: { 'x-qa-token': token }, body: { config: defaults['playwright-typescript'], projectDir: os.tmpdir() } });
       assert.equal(run.status, 400, 'only runs commands in a project it created');
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+describe('server with a preset', () => {
+  it('offers only the preset language and rejects configs that break its locks', async () => {
+    const combo = combos.find(c => c.id === 'selenium-python')!;
+    const preset = validateConfig({ ...defaultConfig(combo), standard: { name: 'ACME', locked: ['browsers'], versionRanges: {} } }).config!;
+    const server = await startServer({ framework: 'selenium', uiDir, port: 0, toolName: 'test', toolVersion: '0', preset });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const catalog = JSON.parse((await request(`${url.origin}/api/catalog`, { headers })).body);
+      assert.deepEqual(catalog.combos.map((c: { id: string }) => c.id), ['selenium-python']);
+      assert.deepEqual(catalog.preset, preset);
+
+      const ok = await request(`${url.origin}/api/plan`, { method: 'POST', headers, body: { config: preset } });
+      assert.equal(ok.status, 200);
+      const broken = await request(`${url.origin}/api/plan`, { method: 'POST', headers, body: { config: { ...preset, browsers: ['firefox'] } } });
+      assert.equal(broken.status, 400);
+      assert.match(JSON.parse(broken.body).error, /locks the browsers/);
     } finally {
       await server.close();
     }

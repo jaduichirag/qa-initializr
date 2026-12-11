@@ -25,6 +25,7 @@
   </header>
 
   <div id="banner" class="banner" role="alert" hidden></div>
+  <div id="standard-banner" class="banner info" role="status" hidden></div>
 
   <main class="layout">
     <form id="form" class="panel form" autocomplete="off">
@@ -61,6 +62,12 @@
       <section>
         <h2><span class="step">5</span> Browsers</h2>
         <div id="browsers" class="chips" role="group" aria-label="Browsers"></div>
+      </section>
+
+      <section>
+        <h2><span class="step">6</span> Team standard <span class="optional">optional</span></h2>
+        <p class="muted small" id="standard-help">For team leads: lock choices and set the allowed versions, then click <strong>Export config</strong> and share the file. People who import it cannot change what is locked.</p>
+        <div id="standard" class="standard"></div>
       </section>
     </form>
 

@@ -21,6 +21,7 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "node --test \"packages/*/test/**/*.test.ts\"",
     "start:playwright": "node packages/playwright-initializr/dist/cli.js",
-    "start:selenium": "node packages/selenium-initializr/dist/cli.js"
+    "start:selenium": "node packages/selenium-initializr/dist/cli.js",
+    "schema": "node scripts/schema.ts"
   }
 }

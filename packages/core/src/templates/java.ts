@@ -7,12 +7,13 @@ function artifactId(projectName: string): string {
   return projectName.toLowerCase().replace(/[^a-z0-9._-]/g, '-');
 }
 
-function version(config: ProjectConfig, name: string): string {
-  return config.packages[name];
-}
-
 function pom(config: ProjectConfig): string {
+  const v = (name: string) => config.packages[name];
   const dotenv = has(config, 'dotenv');
+  const playwright = config.framework === 'playwright';
+  const main = playwright
+    ? { group: 'com.microsoft.playwright', artifact: 'playwright', property: 'playwright.version', version: v('com.microsoft.playwright:playwright') }
+    : { group: 'org.seleniumhq.selenium', artifact: 'selenium-java', property: 'selenium.version', version: v('org.seleniumhq.selenium:selenium-java') };
   return `<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -26,15 +27,15 @@ function pom(config: ProjectConfig): string {
   <properties>
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <selenium.version>${version(config, 'org.seleniumhq.selenium:selenium-java')}</selenium.version>
-    <junit.version>${version(config, 'org.junit.jupiter:junit-jupiter')}</junit.version>
-${dotenv ? `    <dotenv.version>${version(config, 'io.github.cdimascio:dotenv-java')}</dotenv.version>\n` : ''}  </properties>
+    <${main.property}>${main.version}</${main.property}>
+    <junit.version>${v('org.junit.jupiter:junit-jupiter')}</junit.version>
+${dotenv ? `    <dotenv.version>${v('io.github.cdimascio:dotenv-java')}</dotenv.version>\n` : ''}  </properties>
 
   <dependencies>
     <dependency>
-      <groupId>org.seleniumhq.selenium</groupId>
-      <artifactId>selenium-java</artifactId>
-      <version>\${selenium.version}</version>
+      <groupId>${main.group}</groupId>
+      <artifactId>${main.artifact}</artifactId>
+      <version>\${${main.property}}</version>
       <scope>test</scope>
     </dependency>
     <dependency>
@@ -56,12 +57,12 @@ ${dotenv ? `    <dependency>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-compiler-plugin</artifactId>
-        <version>${version(config, 'org.apache.maven.plugins:maven-compiler-plugin')}</version>
+        <version>${v('org.apache.maven.plugins:maven-compiler-plugin')}</version>
       </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
-        <version>${version(config, 'org.apache.maven.plugins:maven-surefire-plugin')}</version>
+        <version>${v('org.apache.maven.plugins:maven-surefire-plugin')}</version>
       </plugin>
     </plugins>
   </build>
@@ -71,6 +72,9 @@ ${dotenv ? `    <dependency>
 
 function settings(config: ProjectConfig): string {
   const dotenv = has(config, 'dotenv');
+  // Playwright runs headless by default, as in its other languages. Selenium shows the browser
+  // unless it runs in CI.
+  const headlessDefault = config.framework === 'playwright' ? 'true' : 'get("CI") != null';
   return `package com.example.support;
 
 ${dotenv ? 'import io.github.cdimascio.dotenv.Dotenv;\n' : ''}import java.nio.file.Path;
@@ -95,12 +99,12 @@ ${dotenv ? '  private static final Dotenv ENV = Dotenv.configure().ignoreIfMissi
     return value != null ? value : Path.of("demo-site").toAbsolutePath().toUri().toString();
   }
 
-  /** Headless in CI; set HEADLESS=false to watch the browser. */
+  /** Set HEADLESS=${config.framework === 'playwright' ? 'false' : 'true or false'} to ${config.framework === 'playwright' ? 'watch the browser' : 'choose; by default the browser is hidden only in CI'}. */
   public static boolean headless() {
     String value = get("HEADLESS");
     if (value != null)
       return Boolean.parseBoolean(value);
-    return get("CI") != null;
+    return ${headlessDefault};
   }
 
   /** The browsers for a parameterized test. */
@@ -111,7 +115,9 @@ ${dotenv ? '  private static final Dotenv ENV = Dotenv.configure().ignoreIfMissi
 `;
 }
 
-const driverFactory = `package com.example.support;
+// ---------- Selenium ----------
+
+const seleniumDriverFactory = `package com.example.support;
 
 import org.openqa.selenium.WebDriver;
 import org.openqa.selenium.chrome.ChromeDriver;
@@ -154,7 +160,7 @@ public final class DriverFactory {
 }
 `;
 
-const basePage = `package com.example.pages;
+const seleniumBasePage = `package com.example.pages;
 
 import com.example.support.Settings;
 import java.net.URI;
@@ -200,7 +206,7 @@ public abstract class BasePage {
 }
 `;
 
-const loginPage = `package com.example.pages;
+const seleniumLoginPage = `package com.example.pages;
 
 import org.openqa.selenium.By;
 import org.openqa.selenium.WebDriver;
@@ -232,7 +238,7 @@ public class LoginPage extends BasePage {
 }
 `;
 
-const loginTest = `package com.example.tests;
+const seleniumLoginTest = `package com.example.tests;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -275,15 +281,167 @@ class LoginTest {
 }
 `;
 
-export function seleniumJavaFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
+// ---------- Playwright ----------
+
+const playwrightBrowserFactory = `package com.example.support;
+
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserType;
+import com.microsoft.playwright.Playwright;
+
+/** Starts browsers. Playwright downloads them the first time it runs. */
+public final class BrowserFactory {
+  private BrowserFactory() {
+  }
+
+  public static Browser launch(Playwright playwright, String name) {
+    BrowserType type = switch (name) {
+      case "chromium" -> playwright.chromium();
+      case "firefox" -> playwright.firefox();
+      case "webkit" -> playwright.webkit();
+      default -> throw new IllegalArgumentException("Unknown browser: " + name);
+    };
+    return type.launch(new BrowserType.LaunchOptions().setHeadless(Settings.headless()));
+  }
+}
+`;
+
+const playwrightBasePage = `package com.example.pages;
+
+import com.microsoft.playwright.Page;
+
+/** Code that every page object shares. */
+public abstract class BasePage {
+  protected final Page page;
+
+  protected BasePage(Page page) {
+    this.page = page;
+  }
+
+  /** Opens a path relative to the base URL of the browser context. */
+  protected void open(String path) {
+    page.navigate(path);
+  }
+}
+`;
+
+const playwrightLoginPage = `package com.example.pages;
+
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.options.AriaRole;
+
+public class LoginPage extends BasePage {
+  private final Locator username;
+  private final Locator password;
+  private final Locator submit;
+  private final Locator message;
+
+  public LoginPage(Page page) {
+    super(page);
+    username = page.getByLabel("Username");
+    password = page.getByLabel("Password");
+    submit = page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Log in"));
+    message = page.getByRole(AriaRole.STATUS);
+  }
+
+  public LoginPage goTo() {
+    open("login.html");
+    return this;
+  }
+
+  public void login(String user, String pass) {
+    username.fill(user);
+    password.fill(pass);
+    submit.click();
+  }
+
+  public Locator message() {
+    return message;
+  }
+}
+`;
+
+const playwrightLoginTest = `package com.example.tests;
+
+import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+
+import com.example.pages.LoginPage;
+import com.example.support.BrowserFactory;
+import com.example.support.Settings;
+import com.microsoft.playwright.Browser;
+import com.microsoft.playwright.BrowserContext;
+import com.microsoft.playwright.Playwright;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+class LoginTest {
+  private static Playwright playwright;
+  private Browser browser;
+  private BrowserContext context;
+
+  @BeforeAll
+  static void startPlaywright() {
+    playwright = Playwright.create();
+  }
+
+  @AfterAll
+  static void stopPlaywright() {
+    playwright.close();
+  }
+
+  private LoginPage openLoginPage(String browserName) {
+    browser = BrowserFactory.launch(playwright, browserName);
+    context = browser.newContext(new Browser.NewContextOptions().setBaseURL(Settings.baseUrl()));
+    return new LoginPage(context.newPage()).goTo();
+  }
+
+  @AfterEach
+  void closeBrowser() {
+    if (context != null)
+      context.close();
+    if (browser != null)
+      browser.close();
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("com.example.support.Settings#browsers")
+  void logsInWithTheRightPassword(String browserName) {
+    LoginPage loginPage = openLoginPage(browserName);
+    loginPage.login("${demoUser}", "${demoPassword}");
+    assertThat(loginPage.message()).hasText("${successText}");
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("com.example.support.Settings#browsers")
+  void showsAnErrorForAWrongPassword(String browserName) {
+    LoginPage loginPage = openLoginPage(browserName);
+    loginPage.login("${demoUser}", "wrong-password");
+    assertThat(loginPage.message()).hasText("${errorText}");
+  }
+}
+`;
+
+export function javaFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
+  const playwright = config.framework === 'playwright';
   const files: PlannedFile[] = [];
   const add = (path: string, content: string) => files.push({ path, content });
   add('pom.xml', pom(config));
   add(`${javaRoot}/support/Settings.java`, settings(config));
-  add(`${javaRoot}/support/DriverFactory.java`, driverFactory);
-  add(`${javaRoot}/pages/BasePage.java`, basePage);
-  add(`${javaRoot}/pages/LoginPage.java`, loginPage);
-  add(`${javaRoot}/tests/LoginTest.java`, loginTest);
+  if (playwright) {
+    add(`${javaRoot}/support/BrowserFactory.java`, playwrightBrowserFactory);
+    add(`${javaRoot}/pages/BasePage.java`, playwrightBasePage);
+    add(`${javaRoot}/pages/LoginPage.java`, playwrightLoginPage);
+    add(`${javaRoot}/tests/LoginTest.java`, playwrightLoginTest);
+  } else {
+    add(`${javaRoot}/support/DriverFactory.java`, seleniumDriverFactory);
+    add(`${javaRoot}/pages/BasePage.java`, seleniumBasePage);
+    add(`${javaRoot}/pages/LoginPage.java`, seleniumLoginPage);
+    add(`${javaRoot}/tests/LoginTest.java`, seleniumLoginTest);
+  }
   if (has(config, 'parallel')) {
     add('src/test/resources/junit-platform.properties', `# Run test classes at the same time. Each test creates its own browser.
 junit.jupiter.execution.parallel.enabled=true
@@ -326,9 +484,12 @@ junit.jupiter.execution.parallel.mode.classes.default=concurrent
       testResultsFiles: '**/surefire-reports/TEST-*.xml'
 `));
   }
+  const factory = playwright ? 'BrowserFactory.java' : 'DriverFactory.java';
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs JDK 17 or newer and Maven 3.9 or newer.', 'mvn -B test-compile'],
-    test: 'mvn test\n# Set HEADLESS=true to hide the browser.',
+    test: playwright
+      ? 'mvn test\n# Playwright downloads its browsers the first time. Set HEADLESS=false to watch the browser.'
+      : 'mvn test\n# Set HEADLESS=true to hide the browser.',
     layout: `
 pom.xml
 src/test/java/com/example/
@@ -336,7 +497,7 @@ src/test/java/com/example/
     BasePage.java
     LoginPage.java
   support/
-    DriverFactory.java
+    ${factory}
     Settings.java
   tests/
     LoginTest.java

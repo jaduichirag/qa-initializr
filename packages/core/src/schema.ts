@@ -1,0 +1,48 @@
+import { combos } from './catalog.ts';
+import { lockableFields, schemaUrl } from './config.ts';
+
+const uniq = (values: string[]) => [...new Set(values)];
+
+/** The JSON Schema of qa-standard.json, built from the catalog so that it stays in step. */
+export function buildSchema() {
+  return {
+    $schema: 'https://json-schema.org/draft/2020-12/schema',
+    $id: schemaUrl,
+    title: 'qa-initializr project config',
+    description: 'The choices for a Playwright or Selenium test project, made with playwright-initializr or selenium-initializr. Add "standard" to make it a team standard.',
+    type: 'object',
+    required: ['schemaVersion', 'framework', 'language', 'runner', 'projectName', 'packages', 'extras', 'browsers'],
+    properties: {
+      $schema: { type: 'string' },
+      schemaVersion: { const: 1 },
+      framework: { enum: uniq(combos.map(c => c.framework)) },
+      language: { enum: uniq(combos.map(c => c.language)) },
+      runner: { enum: uniq(combos.map(c => c.runner)) },
+      projectName: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$' },
+      packages: {
+        type: 'object',
+        description: 'Package name to exact version.',
+        propertyNames: { enum: uniq(combos.flatMap(c => [...c.packages, ...c.extras.flatMap(e => e.packages)]).map(p => p.name)).sort() },
+        additionalProperties: { type: 'string', pattern: '^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$' },
+      },
+      extras: { type: 'array', uniqueItems: true, items: { enum: uniq(combos.flatMap(c => c.extras.map(e => e.id))).sort() } },
+      browsers: { type: 'array', minItems: 1, uniqueItems: true, items: { enum: uniq(combos.flatMap(c => c.browsers)) } },
+      standard: {
+        type: 'object',
+        description: 'Rules for a team. People who import this config cannot change what is locked.',
+        required: ['name', 'locked', 'versionRanges'],
+        properties: {
+          name: { type: 'string', maxLength: 100 },
+          locked: { type: 'array', uniqueItems: true, items: { enum: lockableFields } },
+          versionRanges: {
+            type: 'object',
+            description: 'Allowed versions per package, such as "^1.60.0", "~4.55.0", "1.x" or ">=1.60.0 <2.0.0".',
+            additionalProperties: { type: 'string', maxLength: 200 },
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+    additionalProperties: false,
+  };
+}

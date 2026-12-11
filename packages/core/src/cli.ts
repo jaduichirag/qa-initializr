@@ -3,11 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { combosFor } from './catalog.ts';
-import { defaultConfig, validateConfig } from './config.ts';
+import { checkAgainstStandard, defaultConfig, schemaUrl, validateConfig } from './config.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
 import { startServer } from './server.ts';
-import type { Framework } from './types.ts';
+import type { Framework, ProjectConfig } from './types.ts';
 
 export interface CliOptions {
   framework: Framework;
@@ -25,6 +25,30 @@ function openBrowser(url: string) {
   child.unref();
 }
 
+/** Reads a config from a file, or from an https address. */
+export async function loadConfigSource(source: string): Promise<unknown> {
+  let text: string;
+  if (/^https?:\/\//i.test(source)) {
+    const url = new URL(source);
+    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
+    if (url.protocol !== 'https:' && !local)
+      throw new Error('Use an https:// address, so nobody can change the standard on the way.');
+    const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: 'follow' });
+    if (!response.ok)
+      throw new Error(`${url.href} answered ${response.status}.`);
+    text = await response.text();
+  } else {
+    text = fs.readFileSync(source, 'utf8');
+  }
+  if (text.length > 1_000_000)
+    throw new Error('The config is larger than 1 MB.');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error('The config is not valid JSON.');
+  }
+}
+
 function help(o: CliOptions): string {
   const languages = combosFor(o.framework).map(c => c.language).join(', ');
   return `${o.toolName} ${o.toolVersion}
@@ -36,10 +60,13 @@ Usage:
       Create a project from a saved config, without the browser.
   ${o.toolName} --example <language>
       Print a starter config. Languages: ${languages}.
+  ${o.toolName} --preset <file or https URL>
+      Open the setup page with a team standard. Its locked choices cannot be changed.
 
 Options:
   --port <number>   Port for the setup page (default: a free port)
   --no-open         Do not open the browser; print the address only
+  --preset <source> Team standard to start from and to enforce (file or https:// URL)
   --out <folder>    Folder in which to create the project (default: the current folder)
   --install         After creating the project, run its setup commands
   --test            After setting up, run the sample tests (implies --install)
@@ -61,6 +88,7 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
         'install': { type: 'boolean' },
         'test': { type: 'boolean' },
         'example': { type: 'string' },
+        'preset': { type: 'string' },
         'help': { type: 'boolean', short: 'h' },
         'version': { type: 'boolean', short: 'v' },
       },
@@ -85,14 +113,27 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
       console.error(`No ${o.framework} template for "${values.example}". Choose from: ${combosFor(o.framework).map(c => c.language).join(', ')}.`);
       return 2;
     }
-    console.log(JSON.stringify(defaultConfig(combo), null, 2));
+    console.log(JSON.stringify({ $schema: schemaUrl, ...defaultConfig(combo) }, null, 2));
     return 0;
+  }
+
+  let preset: ProjectConfig | undefined;
+  if (values.preset) {
+    try {
+      const result = validateConfig(await loadConfigSource(values.preset), o.framework);
+      if (!result.config)
+        throw new Error(`It is not a valid config:\n- ${result.errors.join('\n- ')}`);
+      preset = result.config;
+    } catch (error) {
+      console.error(`Could not use the preset ${values.preset}: ${(error as Error).message}`);
+      return 2;
+    }
   }
 
   if (values.config) {
     let input: unknown;
     try {
-      input = JSON.parse(fs.readFileSync(values.config, 'utf8'));
+      input = await loadConfigSource(values.config);
     } catch (error) {
       console.error(`Could not read ${values.config}: ${(error as Error).message}`);
       return 2;
@@ -101,6 +142,11 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
     if (!config || !combo) {
       console.error(`${values.config} is not a valid config:\n- ${errors.join('\n- ')}`);
       return 2;
+    }
+    const broken = preset ? checkAgainstStandard(preset, config) : [];
+    if (broken.length) {
+      console.error(`${values.config} does not follow the preset:\n- ${broken.join('\n- ')}`);
+      return 1;
     }
     const plan = buildPlan(config, combo);
     let projectDir: string;
@@ -127,7 +173,7 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
     console.error(`--port must be a number from 0 to 65535.`);
     return 2;
   }
-  const server = await startServer({ framework: o.framework, uiDir: o.uiDir, port, toolName: o.toolName, toolVersion: o.toolVersion });
+  const server = await startServer({ framework: o.framework, uiDir: o.uiDir, port, toolName: o.toolName, toolVersion: o.toolVersion, preset });
   console.log(`${o.toolName} is running at:\n\n  ${server.url}\n\nPress Ctrl+C to stop.`);
   if (!values['no-open'])
     openBrowser(server.url);

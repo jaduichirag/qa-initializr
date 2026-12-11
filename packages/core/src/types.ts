@@ -1,10 +1,10 @@
 export type Framework = 'playwright' | 'selenium';
-export type Language = 'typescript' | 'javascript' | 'python' | 'java';
-export type Registry = 'npm' | 'pypi' | 'maven';
+export type Language = 'typescript' | 'javascript' | 'python' | 'java' | 'csharp' | 'ruby';
+export type Registry = 'npm' | 'pypi' | 'maven' | 'nuget' | 'rubygems';
 
 /** One package that a project can install. */
 export interface PackageDef {
-  /** Name as the user sees it: npm or PyPI name, or Maven "group:artifact". */
+  /** Name as the user sees it: the npm, PyPI, NuGet or RubyGems name, or Maven "group:artifact". */
   name: string;
   registry: Registry;
   /** Used when the registry cannot be reached. */
@@ -38,6 +38,21 @@ export interface Combo {
   defaultBrowsers: string[];
 }
 
+export type LockableField = 'language' | 'packages' | 'extras' | 'browsers';
+
+/** Rules that a team lead adds to a config, so that a team uses the same setup. */
+export interface Standard {
+  /** For example "ACME QA standard". */
+  name: string;
+  /**
+   * Choices that people cannot change: the language and runner, every package version,
+   * the extras that are on, and the browsers.
+   */
+  locked: LockableField[];
+  /** Allowed versions per package, such as "^1.60.0", "~4.55.0" or ">=1.60.0 <2.0.0". */
+  versionRanges: Record<string, string>;
+}
+
 /** What the user chose. This is also the file that export and import use. */
 export interface ProjectConfig {
   schemaVersion: 1;
@@ -50,6 +65,8 @@ export interface ProjectConfig {
   /** Ids of the extras that are turned on. */
   extras: string[];
   browsers: string[];
+  /** Present when the config is a team standard. */
+  standard?: Standard;
 }
 
 export interface PlannedFile {

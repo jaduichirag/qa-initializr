@@ -54,13 +54,52 @@ export function runCommand(command: PlannedCommand, cwd: string, onOutput: (text
   });
 }
 
+const toolNames: Record<string, string> = {
+  python: 'Python 3', python3: 'Python 3', py: 'Python 3', pip: 'Python 3',
+  mvn: 'Maven (and a Java JDK 17 or newer)', java: 'a Java JDK 17 or newer',
+  dotnet: 'the .NET SDK', bundle: 'Ruby and Bundler', ruby: 'Ruby', gem: 'Ruby',
+  npm: 'Node.js', npx: 'Node.js', node: 'Node.js',
+};
+
+/**
+ * Explains the most common reasons a setup or test command fails, in one line,
+ * from the command's output. Returns undefined when the cause is not clear.
+ */
+export function failureHint(command: PlannedCommand, output: string, platform: string = process.platform): string | undefined {
+  const tool = command.command.replace(/\.(cmd|exe)$/i, '').replace(/^.*[\\/]/, '').toLowerCase();
+  const toolMissing = new RegExp(`'${tool}' is not recognized|${tool}: (command )?not found|spawn ${tool} ENOENT|Could not start ${tool}`, 'i');
+  if (toolMissing.test(output))
+    return `${toolNames[tool] ?? tool} is not installed, or it is not on the PATH. Install it, open a new terminal, and try again.`;
+  if (/ENAMETOOLONG|filename or extension is too long|path too long|File name too long/i.test(output))
+    return platform === 'win32'
+      ? 'A file path is too long for Windows. Create the project in a shorter folder, such as C:\\tests, or turn on long paths in Windows.'
+      : 'A file path is too long. Create the project in a shorter folder.';
+  if (/Executable doesn't exist at .*ms-playwright|Please run the following command to download new browsers/i.test(output))
+    return 'The Playwright browsers are not downloaded. Run "npx playwright install" (or "playwright install" for Python, Java and C#) and try again.';
+  if (/browserType\.launch: spawn (UNKNOWN|EPERM|EACCES)|Unable to obtain browser driver|selenium-manager[^\n]*(UNKNOWN|EPERM|EACCES|Access is denied)|SessionNotCreated/i.test(output))
+    return platform === 'win32'
+      ? 'The project is set up, but the browser could not start: Windows or security software stopped it. In Windows Security, check App & browser control (Smart App Control) and Protection history, then run the tests again.'
+      : 'The project is set up, but the browser could not start. Check that the browser is installed and that security software allows it, then run the tests again.';
+  if (/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|getaddrinfo|Could not resolve host|Could not transfer artifact|Unable to load the service index|Connection timed out|network is unreachable/i.test(output))
+    return 'A download failed because the network could not be reached. Check the internet connection or the proxy settings (HTTPS_PROXY), and try again.';
+  return undefined;
+}
+
 /** Runs the setup commands, then the tests. Stops at the first command that fails. */
 export async function runSetup(plan: ProjectPlan, cwd: string, runTests: boolean, onOutput: (text: string) => void): Promise<boolean> {
   const commands = runTests ? [...plan.setupCommands, plan.testCommand] : plan.setupCommands;
   for (const command of commands) {
-    const code = await runCommand(command, cwd, onOutput);
+    // Keep the end of this command's output, to explain a failure.
+    let output = '';
+    const code = await runCommand(command, cwd, text => {
+      output = (output + text).slice(-200_000);
+      onOutput(text);
+    });
     if (code !== 0) {
       onOutput(`\n"${command.label}" failed with exit code ${code}.\n`);
+      const hint = failureHint(command, output);
+      if (hint)
+        onOutput(`Hint: ${hint}\n`);
       return false;
     }
   }

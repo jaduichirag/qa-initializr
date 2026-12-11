@@ -105,6 +105,11 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+/** A package name that may wrap after "/", ":" or ".", never in the middle of a word. */
+function breakableName(name) {
+  return name.split(/(?<=[/:.])/).flatMap((part, i) => i ? [el('wbr'), part] : [part]);
+}
+
 function showBanner(message, kind = 'error') {
   const banner = $('banner');
   banner.textContent = message;
@@ -126,6 +131,7 @@ const progress = {
 
   start(title, steps) {
     this.steps = steps.map(step => ({ ...step, state: 'pending' }));
+    $('progress-hint').hidden = true;
     this.started = Date.now();
     $('progress').hidden = false;
     $('progress').classList.remove('done');
@@ -150,8 +156,14 @@ const progress = {
       setStatus(`${step.label}...`, 'busy');
   },
 
-  finish(ok, title) {
+  /** Ends the checklist. `hint` explains a failure, when the tool knows the likely cause. */
+  finish(ok, title, hint) {
     clearInterval(this.timer);
+    // The hint says what went wrong, so the title does not need to point at the output.
+    if (hint)
+      title = title.replace(' The output below says why.', '');
+    $('progress-hint').textContent = hint ?? '';
+    $('progress-hint').hidden = !hint;
     this.renderTime();
     for (const step of this.steps) {
       if (step.state === 'active')
@@ -205,6 +217,7 @@ function renderLanguages() {
     role: 'radio',
     disabled: isLocked('language') && combo.id !== state.combo.id,
     'aria-checked': String(combo.id === state.combo.id),
+    'aria-label': `${combo.languageLabel}, ${combo.runnerLabel}`,
     onclick: () => selectCombo(combo.id),
   }, el('strong', {}, combo.languageLabel), el('span', {}, combo.runnerLabel))));
 }
@@ -268,6 +281,7 @@ function renderPatterns() {
       class: 'card',
       role: 'radio',
       'aria-checked': String(pattern.id === state.config.pattern),
+      'aria-label': available ? pattern.label : `${pattern.label}, coming soon for ${state.combo.languageLabel}`,
       disabled: !available || (isLocked('pattern') && pattern.id !== state.config.pattern),
       title: available ? pattern.description : `Coming soon for ${state.combo.languageLabel}`,
       onclick: () => selectPattern(pattern.id),
@@ -318,7 +332,7 @@ function packageRow(pkg, on, required, extra, requiredBy) {
   return el('div', { class: `package ${on ? '' : 'off'}` },
       switchControl(on, required || isLocked('extras'), `Install ${pkg.name}`, () => toggleExtra(extra.id)),
       el('div', {},
-          el('div', { class: 'package-name' }, pkg.name,
+          el('div', { class: 'package-name' }, breakableName(pkg.name),
               required ? el('span', { class: 'badge' }, requiredBy ? `needed for ${requiredBy}` : 'required') : el('span', { class: 'badge' }, extra.label),
               on && outdated ? el('span', { class: 'badge warn', title: `Latest is ${info.latest}` }, 'not latest') : null,
               on && range ? el('span', { class: 'badge', title: 'Allowed by the team standard' }, range) : null),
@@ -754,28 +768,12 @@ async function createProject(install) {
       return;
     }
     progress.reach(1);
-    const response = await api('/api/run', { config: state.config, projectDir, runTests });
-    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let all = '';
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done)
-        break;
-      all += value;
-      output.textContent += value;
-      // Each command starts with a "$ command" line; move the checklist along.
-      for (const match of value.matchAll(/^\$ (.+)$/gm)) {
-        const index = commands.findIndex(c => c.line === match[1].trim());
-        if (index >= 0)
-          progress.reach(index + 1);
-      }
-      output.parentElement.scrollTop = output.parentElement.scrollHeight;
-    }
-    if (all.includes('[qa-initializr] success')) {
+    const { ok, hint } = await streamCommands('/api/run', { config: state.config, projectDir, runTests }, commands, 1);
+    if (ok) {
       progress.finish(true, runTests ? 'Your framework is ready, and the sample tests passed' : 'Your framework is ready');
       setStatus(`Ready: ${projectDir}`, 'ok');
     } else {
-      progress.finish(false, 'A step failed. The output below says why.');
+      progress.finish(false, 'A step failed. The output below says why.', hint);
       setStatus('A setup command failed. See the output.', 'error');
     }
   } catch (error) {
@@ -790,6 +788,10 @@ async function createProject(install) {
 // ---------- Importing a project from Git ----------
 
 function showGitPanel(on) {
+  // A message from the other view does not apply any more.
+  showBanner('');
+  if (!on)
+    selectTab('files');
   $('form').classList.toggle('importing', on);
   document.body.classList.toggle('importing', on);
   $('git-panel').hidden = !on;
@@ -853,7 +855,10 @@ async function openLocalProject() {
   }
 }
 
-/** Runs setup commands on the server and moves the checklist along as each one starts. */
+/**
+ * Runs setup commands on the server and moves the checklist along as each one starts.
+ * Resolves with whether they all worked, and the server's hint when one failed.
+ */
 async function streamCommands(pathname, body, commands, firstStep) {
   const output = $('output');
   const response = await api(pathname, body);
@@ -872,7 +877,7 @@ async function streamCommands(pathname, body, commands, firstStep) {
         progress.reach(index + firstStep);
     }
   }
-  return all.includes('[qa-initializr] success');
+  return { ok: all.includes('[qa-initializr] success'), hint: all.match(/^Hint: (.+)$/m)?.[1] };
 }
 
 async function importFromGit() {
@@ -934,12 +939,12 @@ function renderFound(project) {
   const outdated = project.packages.filter(p => p.status === 'outdated' || (p.status === 'missing' && p.required));
   const render = () => card.replaceChildren(
       el('h3', {}, `${combo.framework === 'playwright' ? 'Playwright' : 'Selenium'} · ${combo.languageLabel} · ${pattern ? pattern.label : project.config.pattern}`),
-      el('p', { class: 'muted small' }, `Folder: ${project.dir}`),
+      el('p', { class: 'muted small path' }, `Folder: ${project.dir}`),
       project.notes.length ? el('ul', {}, project.notes.map(n => el('li', {}, n))) : null,
       el('table', { class: 'pkg-table' },
           el('thead', {}, el('tr', {}, el('th', {}, 'Package'), el('th', {}, 'Project uses'), el('th', {}, 'Newest'), el('th', {}, ''))),
           el('tbody', {}, project.packages.map(p => el('tr', {},
-              el('td', {}, p.name),
+              el('td', {}, breakableName(p.name)),
               el('td', {}, p.current ?? (p.spec || '-')),
               el('td', {}, p.latest ?? '-'),
               el('td', {}, el('span', { class: `state ${p.status}` }, statusLabel[p.status]),
@@ -979,8 +984,8 @@ async function runImported(project) {
   progress.start(`Setting up ${project.config.projectName}`, commands.map(c => c === project.testCommand ? { label: 'Running the tests' } : stepLabel(c)));
   progress.reach(0);
   try {
-    const ok = await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0);
-    progress.finish(ok, ok ? 'Installed, and the tests passed' : 'A step failed. The output below says why.');
+    const { ok, hint } = await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0);
+    progress.finish(ok, ok ? 'Installed, and the tests passed' : 'A step failed. The output below says why.', hint);
     setStatus(ok ? `Ready: ${project.dir}` : 'A command failed. See the output.', ok ? 'ok' : 'error');
   } catch (error) {
     progress.finish(false, 'Could not run the project');

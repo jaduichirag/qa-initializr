@@ -27,9 +27,12 @@ export interface GitSource {
 
 export class ImportError extends Error {}
 
-/** True when the text looks like a link (scheme://...) and not a folder path. */
+/** A link copied without "https://", such as github.com/owner/repo, on a host the tool knows. */
+const knownHostLink = /^(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|dev\.azure\.com|[a-z0-9-]+\.visualstudio\.com)\//i;
+
+/** True when the text looks like a link (scheme://... or a known Git host) and not a folder path. */
 export function looksLikeUrl(text: string): boolean {
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(text.trim());
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(text.trim()) || knownHostLink.test(text.trim());
 }
 
 /** Checks a folder on this computer to open as a project, and returns its full path. */
@@ -56,7 +59,9 @@ const branchPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
  * no ssh, file or other git transports, and no passwords in the link (use the token field).
  */
 export function parseGitUrl(input: string): GitSource {
-  const text = input.trim();
+  let text = input.trim();
+  if (knownHostLink.test(text))
+    text = `https://${text}`;
   let url: URL;
   try {
     url = new URL(text);
@@ -406,13 +411,14 @@ export async function packageReport(project: DetectedProject, dir: string): Prom
     if (!declared)
       return { name: pkg.name, current: null, spec: '', latest, required, status: 'missing' as const, major: false };
     const inFile = versionFromSpec(declared.spec);
-    const status = declared.version === latest ? 'up-to-date' as const
+    const current = declared.version;
+    const status = current === latest ? 'up-to-date' as const
       : inFile === latest ? 'updated' as const
-      : declared.version === null ? 'unknown' as const
+      : current === null ? 'unknown' as const
       : 'outdated' as const;
     const majorOf = (v: string | null) => Number(/^\d+/.exec(v ?? '')?.[0] ?? NaN);
-    const major = status === 'outdated' && majorOf(latest) > majorOf(declared.version);
-    return { name: pkg.name, current: declared.version, spec: declared.spec, latest, required, status, major };
+    const major = status === 'outdated' && majorOf(latest) > majorOf(current);
+    return { name: pkg.name, current, spec: declared.spec, latest, required, status, major };
   }));
 }
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Registry } from './types.ts';
+import { isValidRange, satisfies } from './versions.ts';
 
 /** One package as an existing project declares it. */
 export interface DeclaredPackage {
@@ -53,7 +54,9 @@ function readNpm(dir: string): ProjectManifest | null {
   for (const field of ['dependencies', 'devDependencies']) {
     for (const [name, spec] of Object.entries(json[field] ?? {}) as Array<[string, string]>) {
       // The lock file has the version that is installed; package.json may have only a range.
-      const version = locked[`node_modules/${name}`]?.version ?? versionFromSpec(spec);
+      // A lock version outside that range is out of date: the next install follows package.json.
+      const lockVersion = locked[`node_modules/${name}`]?.version;
+      const version = lockVersion && (!isValidRange(spec) || satisfies(lockVersion, spec)) ? lockVersion : versionFromSpec(spec);
       packages.set(name, { name, version, spec, file: 'package.json' });
     }
   }

@@ -9,7 +9,7 @@ import { allPackages, combos } from '../src/catalog.ts';
 import { checkProject, installHint, updateProject } from '../src/check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
-import { ProjectError, writeProject } from '../src/project.ts';
+import { failureHint, ProjectError, writeProject } from '../src/project.ts';
 import { startServer } from '../src/server.ts';
 import { versionFromSpec } from '../src/manifest.ts';
 import { buildSchema } from '../src/schema.ts';
@@ -562,10 +562,43 @@ describe('samples', () => {
 });
 
 describe('import', async () => {
-  const { detectProjects, detectPattern, parseGitUrl, gitEnvironment, ImportError, looksLikeUrl, localProjectDir } = await import('../src/import.ts');
+  const { detectProjects, detectPattern, parseGitUrl, gitEnvironment, ImportError, looksLikeUrl, localProjectDir, packageReport } = await import('../src/import.ts');
+
+  it('reports the package file version when the lock file is out of date', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-lock-'));
+    try {
+      const combo = combos.find(c => c.id === 'playwright-typescript')!;
+      const dir = writeProject(buildPlan({ ...defaultConfig(combo), projectName: 'p' }, combo), parent, 'p');
+      const setVersions = (spec: string, locked: string) => {
+        const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+        pkg.devDependencies['@playwright/test'] = spec;
+        fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg));
+        fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ lockfileVersion: 3, packages: { 'node_modules/@playwright/test': { version: locked } } }));
+      };
+      const current = async () => (await packageReport(detectProjects(dir)[0], dir)).find(r => r.name === '@playwright/test')!.current;
+      // Someone set an older version in package.json; the next install brings it back.
+      setVersions('1.60.0', '1.66.0');
+      assert.equal(await current(), '1.60.0');
+      // Updating to 1.66.0 changes package.json, even though the lock file already says 1.66.0.
+      const standard = { ...defaultConfig(combo), packages: { ...defaultConfig(combo).packages, '@playwright/test': '1.66.0' }, standard: { name: 't', locked: ['packages' as const], versionRanges: {} } };
+      const update = updateProject(standard, combo, dir, true);
+      assert.ok(update.changes.some(c => c.includes('@playwright/test 1.60.0 -> 1.66.0')), update.changes.join('\n'));
+      // The lock file matches the range: it says what is installed.
+      setVersions('^1.60.0', '1.66.0');
+      assert.equal(await current(), '1.66.0');
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts a known host link without https://', () => {
+    assert.equal(parseGitUrl('github.com/owner/repo').cloneUrl, 'https://github.com/owner/repo.git');
+    assert.equal(parseGitUrl(' gitlab.com/group/repo ').repoName, 'repo');
+    assert.throws(() => parseGitUrl('example.com/owner/repo'), ImportError);
+  });
 
   it('tells links from local folders', () => {
-    for (const link of ['https://github.com/o/r', 'HTTP://x', 'ssh://git@host/r', 'file:///C:/x'])
+    for (const link of ['https://github.com/o/r', 'HTTP://x', 'ssh://git@host/r', 'file:///C:/x', 'github.com/o/r', 'dev.azure.com/org/p/_git/r'])
       assert.equal(looksLikeUrl(link), true, link);
     for (const folder of ['D:\\projects\\tests', 'C:/tests', './tests', '/home/me/tests', 'tests', '"D:\\my tests"'])
       assert.equal(looksLikeUrl(folder), false, folder);
@@ -705,5 +738,28 @@ describe('import endpoints', () => {
       await server.close();
       fs.rmSync(parent, { recursive: true, force: true });
     }
+  });
+});
+
+describe('failure hints', () => {
+  const cmd = (command: string) => ({ label: 'x', command, args: [] });
+  it('explain the common reasons a step fails', () => {
+    const cases: [string, string, string, RegExp][] = [
+      ['npx', 'Error: browserType.launch: spawn UNKNOWN\nCall log:', 'win32', /Smart App Control/],
+      ['npm', 'Error: Unable to obtain browser driver.', 'linux', /browser could not start/],
+      ['npx', "Error: browserType.launch: Executable doesn't exist at C:\\Users\\me\\AppData\\Local\\ms-playwright\\chromium-1/chrome.exe", 'win32', /npx playwright install/],
+      ['mvn', "'mvn' is not recognized as an internal or external command,", 'win32', /Maven/],
+      ['python', 'Could not start python: spawn python ENOENT', 'linux', /Python 3 is not installed/],
+      ['dotnet', 'bash: dotnet: command not found', 'linux', /\.NET SDK/],
+      ['npm', 'npm error code ENOTFOUND\nnpm error network request failed', 'linux', /network could not be reached/],
+      ['pip', 'OSError: [Errno 2] ... ENAMETOOLONG', 'win32', /shorter folder/],
+    ];
+    for (const [command, output, platform, expected] of cases)
+      assert.match(failureHint(cmd(command), output, platform) ?? '', expected, output);
+  });
+  it('say nothing when the cause is not clear', () => {
+    assert.equal(failureHint(cmd('npm'), '  1 failed\n    expect(received).toBe(expected)', 'win32'), undefined);
+    // Another tool's name in the output is not this tool missing.
+    assert.equal(failureHint(cmd('npm'), "'mvn' is not recognized", 'win32'), undefined);
   });
 });

@@ -13,6 +13,7 @@ import { failureHint, ProjectError, writeProject } from '../src/project.ts';
 import { startServer } from '../src/server.ts';
 import { versionFromSpec } from '../src/manifest.ts';
 import { buildSchema } from '../src/schema.ts';
+import { onPath, scanProject } from '../src/scan.ts';
 import { compareVersions, isValidRange, satisfies, stableVersions } from '../src/versions.ts';
 import { crc32, createZip } from '../src/zip.ts';
 
@@ -727,6 +728,8 @@ describe('import endpoints', () => {
       const result = JSON.parse(response.body);
       assert.equal(result.repoDir, path.resolve(parent));
       assert.deepEqual(result.projects.map((p: any) => [p.path, p.comboId, p.dir]), [['local-tests', 'selenium-python', projectDir]]);
+      assert.equal(typeof result.projects[0].scan.tests.testCount, 'number');
+      assert.equal(result.projects[0].scan.installed, false);
       // Nothing was copied.
       assert.deepEqual(fs.readdirSync(parent), ['local-tests']);
 
@@ -828,6 +831,55 @@ describe('project files and test cases', () => {
     } finally {
       await server.close();
       fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('project scan', () => {
+  it('finds the tests, folders, packages, config and what is needed', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-scan-'));
+    try {
+      for (const id of ['playwright-typescript', 'selenium-python', 'selenium-java', 'playwright-csharp', 'selenium-ruby']) {
+        const combo = combos.find(c => c.id === id)!;
+        const config = { ...defaultConfig(combo), projectName: id, samples: true };
+        const dir = writeProject(buildPlan(config, combo), parent, config.projectName);
+        const scan = scanProject(dir, combo, config);
+        assert.equal(scan.tests.testCount, 2, id);
+        assert.ok(scan.tests.fileCount >= 1, id);
+        assert.ok(scan.dependencies.length >= 2, id);
+        assert.ok(scan.folders.some(f => /pages/i.test(f.name)), id);
+        assert.deepEqual(scan.ci, ['GitHub Actions'], id);
+        assert.ok(scan.tools.length >= 1, id);
+      }
+      const dir = path.join(parent, 'playwright-typescript');
+      let scan = scanProject(dir, combos.find(c => c.id === 'playwright-typescript')!, defaultConfig(combos.find(c => c.id === 'playwright-typescript')!));
+      assert.equal(scan.installed, false);
+      assert.deepEqual(scan.browsers, ['chromium']);
+      assert.ok(scan.configFiles.includes('playwright.config.ts'));
+      fs.mkdirSync(path.join(dir, 'node_modules'));
+      fs.writeFileSync(path.join(dir, '.env'), 'BASE_URL=https://staging.example.test/\n');
+      fs.writeFileSync(path.join(dir, 'playwright.config.ts'), "export default { use: { baseURL: process.env.BASE_URL ?? 'https://app.example.test' }, projects: [{ name: 'chromium' }, { name: 'setup' }, { name: 'Mobile Safari' }] };");
+      fs.writeFileSync(path.join(dir, 'tests/more.spec.ts'), "test.describe('x', () => { test('a', () => {}); test.skip('b', () => {}); test.step('no', () => {}); it(\"c\", () => {}); });");
+      scan = scanProject(dir, combos.find(c => c.id === 'playwright-typescript')!, defaultConfig(combos.find(c => c.id === 'playwright-typescript')!));
+      assert.equal(scan.installed, true);
+      assert.equal(scan.baseUrl, 'https://app.example.test');
+      assert.deepEqual(scan.browsers, ['chromium', 'Mobile Safari']);
+      assert.equal(scan.tests.testCount, 5);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('finds programs on the PATH without running them', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-path-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'mytool.exe'), '');
+      fs.writeFileSync(path.join(dir, 'other'), '');
+      assert.equal(onPath('mytool', { PATH: dir, PATHEXT: '.EXE;.CMD' }, 'win32'), true);
+      assert.equal(onPath('other', { PATH: dir }, 'linux'), true);
+      assert.equal(onPath('missing', { PATH: dir }, 'linux'), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

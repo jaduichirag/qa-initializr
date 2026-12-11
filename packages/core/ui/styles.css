@@ -436,3 +436,16 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 .folder-error { margin: 0; color: var(--danger); background: var(--danger-soft); border-radius: 6px; padding: 6px 10px; font-size: 13px; }
 .folder-error[hidden] { display: none; }
 .folder-foot .small-text { flex: 1; }
+
+/* ---------- Project scan ---------- */
+.found-sub { margin: 4px 0 0; font-size: 13px; }
+.scan { display: flex; flex-direction: column; gap: 8px; }
+.scan-list { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; font-size: 13px; }
+.scan-list dt { color: var(--muted); }
+.scan-list dd { margin: 0; overflow-wrap: anywhere; }
+.scan-list .state { margin-left: 4px; }
+.scan-more { font-size: 13px; }
+.scan-more summary { cursor: pointer; }
+.scan-more ul { margin: 6px 0 0; padding-left: 18px; max-height: 220px; overflow: auto; }
+.scan-more .link { margin: 0; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; text-align: left; }
+.scan-more .pkg-table { margin-top: 6px; }

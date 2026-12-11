@@ -11,6 +11,7 @@ import { notReadyReason, ProjectError, runSetup, writeProject } from './project.
 import type { Combo, Framework, ProjectConfig, ProjectPlan } from './types.ts';
 import { getVersions, isValidRange, satisfies } from './versions.ts';
 import { FolderError, listFolders, makeFolder } from './folders.ts';
+import { scanProject } from './scan.ts';
 import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addTestCases, listProjectFiles, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
@@ -221,6 +222,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       config: project.config,
       notes: project.notes,
       packages: await packageReport(project, dir),
+      scan: scanProject(dir, project.combo, project.config),
       setupCommands: plan.setupCommands.map(c => ({ label: c.label, line: commandLine(c) })),
       testCommand: { label: plan.testCommand.label, line: commandLine(plan.testCommand) },
     };

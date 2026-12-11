@@ -6,6 +6,7 @@ import { combosFor, findCombo } from './catalog.ts';
 import { checkProject, updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, schemaUrl, validateConfig } from './config.ts';
 import { cloneRepo, detectProject, detectProjects, importedPlan, latestConfig, localProjectDir, looksLikeUrl, packageReport, parseGitUrl } from './import.ts';
+import { scanProject, type ProjectScan } from './scan.ts';
 import { buildPlan, commandLine } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
 import { startServer } from './server.ts';
@@ -287,6 +288,24 @@ interface ImportOptions {
   json: boolean;
 }
 
+/** The scan of a project as short lines, for the terminal. */
+function scanSummary(scan: ProjectScan): string[] {
+  const tests = scan.tests.scenarioCount
+    ? `${scan.tests.scenarioCount} scenarios in ${scan.tests.fileCount ? `${scan.tests.fileCount} test files and ` : ''}feature files`
+    : `${scan.tests.testCount} tests in ${scan.tests.fileCount} files`;
+  return [
+    `Tests: ${tests}`,
+    scan.folders.length ? `Folders: ${scan.folders.map(f => `${f.name} (${f.files})`).join(', ')}` : '',
+    `Packages: ${scan.dependencies.length}${scan.dependencyFile ? ` in ${scan.dependencyFile}` : ''}`,
+    scan.baseUrl ? `Base URL: ${scan.baseUrl} (${scan.baseUrlFile})` : '',
+    scan.browsers.length ? `${scan.browserKind === 'projects' ? 'Test projects' : 'Browsers'}: ${scan.browsers.join(', ')}` : '',
+    scan.ci.length ? `CI: ${scan.ci.join(', ')}` : '',
+    scan.reports.length ? `Reports: ${scan.reports.join(', ')}` : '',
+    `Needs: ${scan.tools.map(t => `${t.name}${t.found ? '' : ' (not found)'}`).join(', ')}`,
+    scan.installedHint,
+  ].filter(Boolean);
+}
+
 async function runImport(link: string, options: ImportOptions): Promise<number> {
   let target: string;
   let subdir = '';
@@ -335,7 +354,8 @@ async function runImport(link: string, options: ImportOptions): Promise<number> 
       update = updateProject(latestConfig(project, packages), project.combo, dir);
       packages = await packageReport(detectProject(dir) ?? project, dir);
     }
-    results.push({ path: project.path || '.', dir, combo: project.combo.id, pattern: project.config.pattern, notes: project.notes, packages, update });
+    const scan = scanProject(dir, project.combo, project.config);
+    results.push({ path: project.path || '.', dir, combo: project.combo.id, pattern: project.config.pattern, notes: project.notes, scan, packages, update });
   }
   if (options.json) {
     console.log(JSON.stringify({ repoDir: target, projects: results }, null, 2));
@@ -344,6 +364,8 @@ async function runImport(link: string, options: ImportOptions): Promise<number> 
       console.log(`\nFound ${r.combo} (${r.pattern}) in ${r.path}`);
       for (const note of r.notes)
         console.log(`  ${note}`);
+      for (const line of scanSummary(r.scan))
+        console.log(`  ${line}`);
       for (const p of r.packages) {
         const mark = p.status === 'up-to-date' ? 'ok      ' : p.status === 'outdated' ? 'update  ' : p.status === 'missing' ? 'missing ' : '?       ';
         console.log(`  ${mark}${p.name} ${p.current ?? p.spec ?? '-'}${p.status === 'up-to-date' ? '' : ` -> ${p.latest}`}`);

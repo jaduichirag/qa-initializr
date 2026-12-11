@@ -106,9 +106,14 @@ Click **Open project**. Choose **From this computer** to open a project folder o
 **From Git:** paste a repository link from GitHub, Azure Repos, GitLab or Bitbucket. A link to a folder works too, such as `https://github.com/owner/repo/tree/main/e2e`. The tool downloads the newest commit and finds the test project in it, up to three folders deep. Then it shows:
 
 - the framework, language and design pattern it found,
+- what the project already has: how many tests and in which files (BDD projects: scenarios), the framework folders (pages, steps, test-data...), every package, the base URL and where it is set, the browsers or Playwright projects, config files, CI (GitHub Actions, Azure Pipelines, GitLab, Jenkins...) and reports (Allure, HTML...),
+- what it needs on this computer (Node.js, Python, Java and Maven, .NET, Ruby), and whether each one was found,
+- whether it is ready to run: its packages are installed (node_modules, .venv),
 - each package's version next to the newest one, with major updates marked.
 
-From there you can update the packages to the newest versions, install the project and run its tests, or load its choices into the form to export them as a team standard.
+The scan only reads files; it runs nothing. Click a test file to open it in the editor.
+
+From there you can run the tests straight away (**Run tests**, shown when the packages are installed), install the project and run its tests, update the packages to the newest versions, add test cases, or load its choices into the form to export them as a team standard.
 
 From the command line, `--import` takes a link or a folder:
 

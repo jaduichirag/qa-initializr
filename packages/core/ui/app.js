@@ -100,7 +100,7 @@ function el(tag, props = {}, ...children) {
     else if (value !== false && value !== undefined && value !== null)
       node.setAttribute(key, value === true ? '' : value);
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child !== null && child !== undefined && child !== false)
       node.append(child);
   }
@@ -969,6 +969,8 @@ function renderFound(project) {
       el('h3', {}, `${combo.framework === 'playwright' ? 'Playwright' : 'Selenium'} · ${combo.languageLabel} · ${pattern ? pattern.label : project.config.pattern}`),
       el('p', { class: 'muted small path' }, `Folder: ${project.dir}`),
       project.notes.length ? el('ul', {}, project.notes.map(n => el('li', {}, n))) : null,
+      project.scan ? scanSummary(project) : null,
+      el('h4', { class: 'found-sub' }, 'Main packages'),
       el('table', { class: 'pkg-table' },
           el('thead', {}, el('tr', {}, el('th', {}, 'Package'), el('th', {}, 'Project uses'), el('th', {}, 'Newest'), el('th', {}, ''))),
           el('tbody', {}, project.packages.map(p => el('tr', {},
@@ -982,7 +984,8 @@ function renderFound(project) {
               `Update ${outdated.length} package${outdated.length === 1 ? '' : 's'} to newest`)
             : project.packages.some(p => p.status === 'updated') ? el('span', { class: 'state updated' }, 'Updated: install to apply')
             : el('span', { class: 'state up-to-date' }, 'All packages are up to date'),
-          el('button', { type: 'button', class: 'ghost', onclick: () => runImported(project) }, 'Install and run tests'),
+          project.scan?.installed ? el('button', { type: 'button', class: 'primary', title: `Runs ${project.testCommand.line}, without installing first`, onclick: () => runTestsOnly(project.dir, project.config.projectName, project.testCommand.line) }, 'Run tests') : null,
+          el('button', { type: 'button', class: project.scan && !project.scan.installed && !outdated.length ? 'primary' : 'ghost', onclick: () => runImported(project) }, 'Install and run tests'),
           el('button', { type: 'button', class: 'ghost', onclick: () => toggleProjectCases(project, card) }, 'Add test cases'),
           el('button', { type: 'button', class: 'ghost', onclick: () => {
             setWorkspace(project.dir, project.config.projectName);
@@ -994,6 +997,59 @@ function renderFound(project) {
   render();
   card.rerender = render;
   return card;
+}
+
+/** What the scan found in an opened project: tests, folders, config, CI, reports and what it needs. */
+function scanSummary(project) {
+  const scan = project.scan;
+  const tests = scan.tests.scenarioCount
+    ? `${scan.tests.scenarioCount} scenario${scan.tests.scenarioCount === 1 ? '' : 's'} in feature files`
+    : `${scan.tests.testCount} test${scan.tests.testCount === 1 ? '' : 's'} in ${scan.tests.fileCount} file${scan.tests.fileCount === 1 ? '' : 's'}`;
+  const missingTools = scan.tools.filter(t => !t.found);
+  const row = (label, ...value) => [el('dt', {}, label), el('dd', {}, ...value)];
+  return el('div', { class: 'scan' },
+      el('h4', { class: 'found-sub' }, 'What is in this project'),
+      el('dl', { class: 'scan-list' },
+          row('Tests', tests),
+          scan.folders.length ? row('Folders', scan.folders.map(f => `${f.name} (${f.files})`).join(', ')) : null,
+          row('Packages', `${scan.dependencies.length}${scan.dependencyFile ? ` in ${scan.dependencyFile}` : ''}`),
+          scan.baseUrl ? row('Base URL', el('code', {}, scan.baseUrl), el('span', { class: 'muted' }, ` from ${scan.baseUrlFile}`)) : null,
+          scan.browsers.length ? row(scan.browserKind === 'projects' ? 'Test projects' : 'Browsers', scan.browsers.join(', ')) : null,
+          scan.configFiles.length ? row('Config', scan.configFiles.join(', ')) : null,
+          row('CI', scan.ci.length ? scan.ci.join(', ') : 'none found'),
+          scan.reports.length ? row('Reports', scan.reports.join(', ')) : null,
+          row('Needs', scan.tools.map((t, i) => [i ? ', ' : '', t.name, t.found ? '' : el('span', { class: 'state missing' }, 'not found')])),
+          row('Ready to run', el('span', { class: `state ${scan.installed ? 'up-to-date' : 'outdated'}` }, scan.installed ? 'yes' : 'install first'), ' ', scan.installedHint)),
+      missingTools.length ? el('p', { class: 'trust' }, `Install ${missingTools.map(t => t.name).join(' and ')} first, then open a new terminal and start the tool again, so it finds ${missingTools.length === 1 ? 'it' : 'them'}.`) : null,
+      scan.tests.fileCount ? el('details', { class: 'scan-more' },
+          el('summary', {}, `Test files (${scan.tests.fileCount})`),
+          el('ul', {}, scan.tests.files.map(f => el('li', {}, el('button', { type: 'button', class: 'link', onclick: () => {
+            setWorkspace(project.dir, project.config.projectName, f);
+            selectTab('editor');
+          } }, f)))),
+          scan.tests.fileCount > scan.tests.files.length ? el('p', { class: 'muted small-text' }, `and ${scan.tests.fileCount - scan.tests.files.length} more`) : null) : null,
+      scan.dependencies.length ? el('details', { class: 'scan-more' },
+          el('summary', {}, `All packages (${scan.dependencies.length})`),
+          el('table', { class: 'pkg-table' }, el('tbody', {}, scan.dependencies.map(d => el('tr', {}, el('td', {}, breakableName(d.name)), el('td', {}, d.spec || '-')))))) : null);
+}
+
+/** Runs only the test command of a project whose packages are installed. */
+async function runTestsOnly(dir, label, testCommand) {
+  setBusy(true);
+  selectTab('output');
+  $('output').textContent = '';
+  progress.start(`Testing ${label}`, [{ label: 'Running the tests', hint: testCommand }]);
+  progress.reach(0);
+  try {
+    const { ok, hint } = await streamCommands('/api/project/test', { projectDir: dir }, [{ line: testCommand }], 0);
+    progress.finish(ok, ok ? 'The tests passed' : 'Some tests failed, or the tests could not run. The output below says why.', hint);
+    setStatus(ok ? 'The tests passed.' : 'The tests did not pass. See the output.', ok ? 'ok' : 'error');
+  } catch (error) {
+    progress.finish(false, 'Could not run the tests');
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
 }
 
 async function updateImported(project, card) {
@@ -1522,22 +1578,7 @@ async function runWorkspaceTests() {
   const ws = state.workspace;
   if (!ws || !(await saveEditorFile()))
     return;
-  setBusy(true);
-  selectTab('output');
-  $('output').textContent = '';
-  const command = { line: ws.testCommand, label: 'Running the tests' };
-  progress.start(`Testing ${ws.label}`, [{ label: 'Running the tests', hint: ws.testCommand }]);
-  progress.reach(0);
-  try {
-    const { ok, hint } = await streamCommands('/api/project/test', { projectDir: ws.dir }, [command], 0);
-    progress.finish(ok, ok ? 'The tests passed' : 'Some tests failed, or the tests could not run. The output below says why.', hint);
-    setStatus(ok ? 'The tests passed.' : 'The tests did not pass. See the output.', ok ? 'ok' : 'error');
-  } catch (error) {
-    progress.finish(false, 'Could not run the tests');
-    showBanner(error.message);
-  } finally {
-    setBusy(false);
-  }
+  await runTestsOnly(ws.dir, ws.label, ws.testCommand);
 }
 
 function setUpEditor() {

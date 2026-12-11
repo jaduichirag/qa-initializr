@@ -68,6 +68,8 @@ const toolNames: Record<string, string> = {
 export function failureHint(command: PlannedCommand, output: string, platform: string = process.platform): string | undefined {
   const tool = command.command.replace(/\.(cmd|exe)$/i, '').replace(/^.*[\\/]/, '').toLowerCase();
   const toolMissing = new RegExp(`'${tool}' is not recognized|${tool}: (command )?not found|spawn ${tool} ENOENT|Could not start ${tool}`, 'i');
+  if (toolMissing.test(output) && (tool === 'mvn' || tool === 'java'))
+    return `${toolNames[tool]} is not installed, or it is not on the PATH. Click Install Java and Maven to set them up (or run the tool with --install-java), or install them yourself, open a new terminal, and try again.`;
   if (toolMissing.test(output))
     return `${toolNames[tool] ?? tool} is not installed, or it is not on the PATH. Install it, open a new terminal, and try again.`;
   if (/ENAMETOOLONG|filename or extension is too long|path too long|File name too long/i.test(output))

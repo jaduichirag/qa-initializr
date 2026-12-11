@@ -147,7 +147,7 @@ Click **Open project**. Choose **From this computer** to open a project folder o
 
 - the framework, language and design pattern it found,
 - what the project already has: how many tests and in which files (BDD projects: scenarios), the framework folders (pages, steps, test-data...), every package, the base URL and where it is set, the browsers or Playwright projects, config files, CI (GitHub Actions, Azure Pipelines, GitLab, Jenkins...) and reports (Allure, HTML...),
-- what it needs on this computer (Node.js, Python, Java and Maven, .NET, Ruby), and whether each one was found,
+- what it needs on this computer (Node.js, Python, Java and Maven, .NET, Ruby), and whether each one was found. Java and Maven can be installed from there: see below,
 - whether it is ready to run: its packages are installed (node_modules, .venv),
 - each package's version next to the newest one, with major updates marked.
 
@@ -178,6 +178,18 @@ npx playwright-initializr --import D:\projects\my-tests [--update] [--test] [--j
 For a private repository, use a token that can read it. In the page, paste it in the token field. On the command line, set the `QA_GIT_TOKEN` environment variable. Either way the token goes to git for that one download only, and it is never saved in the project, its `.git/config`, the output or the command line. Only `https://` links are accepted.
 
 Installing and running tests runs the project's code on your computer, so do it only for projects you trust.
+
+### Install Java and Maven
+
+Java projects need a Java JDK 17 or newer and Maven. When one of them is missing, the Project home shows **Install Java and Maven** (or **Install Java**, or **Install Maven**), and so does a run that failed because `mvn` or `java` was not found. It:
+
+- downloads Java 21 (Eclipse Temurin, from adoptium.net) and the newest Maven 3 (from Maven Central), only what is missing,
+- checks each download against the sha256 or sha512 checksum that the site publishes, and refuses one that does not match,
+- unpacks them in `.qa-initializr/tools` in your user folder, so no administrator is needed,
+- sets `JAVA_HOME` and puts them first in `PATH` for your account (Windows: your user environment variables; macOS and Linux: `~/.profile`, and `~/.zshrc` or `~/.bashrc`), so terminals you open later find them,
+- and the tool uses them straight away, without a restart.
+
+From the command line: `npx selenium-initializr --install-java` (or `playwright-initializr`). To remove them, delete `.qa-initializr/tools` and take them out of `PATH`.
 
 ## Team standards
 

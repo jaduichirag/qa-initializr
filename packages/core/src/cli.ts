@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { installJavaTools, useInstalledTools } from './tools.ts';
 import { combosFor, findCombo } from './catalog.ts';
 import { checkProject, updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, schemaUrl, validateConfig } from './config.ts';
@@ -75,6 +76,9 @@ Usage:
       computer. Find its framework, language and design pattern, and compare its packages with the
       newest versions.
       For a private repository, set the QA_GIT_TOKEN environment variable to a token that can read it.
+  ${o.toolName} --install-java
+      Install Java 21 and Maven for Java projects, in your user folder (no administrator needed),
+      and set JAVA_HOME and PATH for your account.
 
 Options:
   --port <number>   Port for the setup page (default: a free port)
@@ -114,6 +118,7 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
         'branch': { type: 'string' },
         'json': { type: 'boolean' },
         'dry-run': { type: 'boolean' },
+        'install-java': { type: 'boolean' },
         'help': { type: 'boolean', short: 'h' },
         'version': { type: 'boolean', short: 'v' },
       },
@@ -131,6 +136,16 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
   if (values.version) {
     console.log(o.toolVersion);
     return 0;
+  }
+  // Java and Maven that this tool installed before are used without a new terminal.
+  useInstalledTools();
+  if (values['install-java']) {
+    try {
+      return await installJavaTools(text => process.stdout.write(text)) ? 0 : 1;
+    } catch (error) {
+      console.error(`Could not install Java and Maven: ${(error as Error).message}`);
+      return 1;
+    }
   }
   if (values.example !== undefined) {
     const combo = combosFor(o.framework).find(c => c.language === values.example);

@@ -590,3 +590,6 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 .ask-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 .home-about > .scan > .found-sub:first-child { display: none; }
+
+.tools-notice .trust p { margin: 0 0 6px; }
+.tools-notice button { margin-top: 4px; }

@@ -1043,7 +1043,7 @@ describe('failure hints', () => {
       ['npx', 'Error: browserType.launch: spawn UNKNOWN\nCall log:', 'win32', /Smart App Control/],
       ['npm', 'Error: Unable to obtain browser driver.', 'linux', /browser could not start/],
       ['npx', "Error: browserType.launch: Executable doesn't exist at C:\\Users\\me\\AppData\\Local\\ms-playwright\\chromium-1/chrome.exe", 'win32', /npx playwright install/],
-      ['mvn', "'mvn' is not recognized as an internal or external command,", 'win32', /Maven/],
+      ['mvn', "'mvn' is not recognized as an internal or external command,", 'win32', /Maven .*Install Java and Maven/],
       ['python', 'Could not start python: spawn python ENOENT', 'linux', /Python 3 is not installed/],
       ['dotnet', 'bash: dotnet: command not found', 'linux', /\.NET SDK/],
       ['npm', 'npm error code ENOTFOUND\nnpm error network request failed', 'linux', /network could not be reached/],

@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addTestCases, listProjectFiles, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
+import { installJavaTools, missingJavaTools, useInstalledTools } from './tools.ts';
 
 export interface ServerOptions {
   framework: Framework;
@@ -31,6 +32,8 @@ export interface ServerOptions {
    * restart. Without it every start makes a new token.
    */
   tokenFile?: string;
+  /** Leaves PATH alone: without it, the Java and Maven that this tool installed come first. */
+  keepPath?: boolean;
   /** Where new projects go by default (default: the current folder). */
   parentDir?: string;
 }
@@ -102,6 +105,9 @@ async function readJson(req: http.IncomingMessage, limit = 1_000_000): Promise<a
 }
 
 export function startServer(options: ServerOptions): Promise<RunningServer> {
+  // Java and Maven that this tool installed before are used without a new terminal.
+  if (!options.keepPath)
+    useInstalledTools();
   const token = loadToken(options.tokenFile);
   /** Projects that this server created, by folder. */
   const createdProjects = new Map<string, { config: ProjectConfig, combo: Combo }>();
@@ -206,6 +212,17 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         stepActions,
         hasCode: onPath('code'),
       });
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/api/tools') {
+      sendJson(res, 200, { missing: missingJavaTools(), platform: process.platform });
+      return;
+    }
+    if (url.pathname === '/api/tools/install') {
+      // Only Java and Maven: the rest come with an installer that needs the user's own clicks.
+      if ((await readJson(req)).tools !== 'java')
+        throw new HttpError(400, 'Only Java and Maven can be installed from here.');
+      await streamJob(res, 'tools:java', 'Installing Java and Maven', write => installJavaTools(write));
       return;
     }
     if (req.method === 'GET' && url.pathname === '/api/jobs') {

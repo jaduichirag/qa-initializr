@@ -231,6 +231,9 @@ const progress = {
       title = title.replace(' The output below says why.', '');
     $('progress-hint').textContent = hint ?? '';
     $('progress-hint').hidden = !hint;
+    // Java and Maven can be installed from here.
+    if (hint && /Install Java and Maven/.test(hint))
+      $('progress-hint').append(' ', el('button', { type: 'button', class: 'secondary small-button', onclick: installJava }, 'Install Java and Maven'));
     this.renderTime();
     for (const step of this.steps) {
       if (step.state === 'active')
@@ -1249,6 +1252,48 @@ function renderFound(project) {
   return card;
 }
 
+/**
+ * Says which programs a project needs that are not on this computer. Java and Maven can be
+ * installed from here; the others need their own installer.
+ */
+function toolsNotice(missingTools) {
+  if (!missingTools.length)
+    return null;
+  const java = missingTools.filter(t => ['java', 'mvn'].includes(t.command));
+  const others = missingTools.filter(t => !java.includes(t));
+  const what = java.length === 2 ? 'Java and Maven' : java[0]?.command === 'mvn' ? 'Maven' : 'Java';
+  return el('div', { class: 'tools-notice' },
+      java.length ? el('div', { class: 'trust' },
+          el('p', {}, `${java.map(t => t.name).join(' and ')} ${java.length === 1 ? 'is' : 'are'} not on this computer. The tool can install ${java.length === 1 ? 'it' : 'them'} for you.`),
+          el('p', { class: 'muted small-text' }, `It downloads ${java.length === 2 ? 'Java 21 (Eclipse Temurin) and Maven' : what === 'Maven' ? 'Maven (about 10 MB)' : 'Java 21 (Eclipse Temurin, about 200 MB)'} from the official site, checks the checksum, and unpacks it in your user folder (.qa-initializr/tools), so no administrator is needed. Then it sets ${what === 'Maven' ? '' : 'JAVA_HOME and '}PATH for your account, so terminals you open later find it too.`),
+          el('button', { type: 'button', class: 'primary small-button', id: 'install-java', onclick: installJava }, `Install ${what}`)) : null,
+      others.length ? el('p', { class: 'trust' }, `Install ${others.map(t => t.name).join(' and ')} first, then open a new terminal and start the tool again, so it finds ${others.length === 1 ? 'it' : 'them'}.`) : null);
+}
+
+/** Installs Java and Maven, then looks at the project again. */
+async function installJava() {
+  setBusy(true);
+  selectTab('output');
+  $('output').textContent = '';
+  progress.start('Installing Java and Maven', [{ label: 'Downloading Java and Maven, checking and unpacking them' }]);
+  progress.reach(0);
+  try {
+    const { ok, hint } = await streamCommands('/api/tools/install', { tools: 'java' }, [], 0);
+    progress.finish(ok, ok ? 'Java and Maven are ready. Run the tests again.' : 'Java and Maven could not be installed. The output below says why.', hint);
+    setStatus(ok ? 'Java and Maven are ready. Run the tests again.' : 'Java and Maven could not be installed.', ok ? 'ok' : 'error');
+  } catch (error) {
+    progress.finish(false, 'Java and Maven could not be installed');
+    showBanner(error.message);
+  } finally {
+    setBusy(false);
+  }
+  // The scan now finds them.
+  if (state.home) {
+    await openHome(state.home.project.dir, { quiet: true }).catch(() => {});
+    renderHome();
+  }
+}
+
 /** What the scan found in an opened project: tests, folders, config, CI, reports and what it needs. */
 function scanSummary(project) {
   const scan = project.scan;
@@ -1270,7 +1315,7 @@ function scanSummary(project) {
           scan.reports.length ? row('Reports', scan.reports.join(', ')) : null,
           row('Needs', scan.tools.map((t, i) => [i ? ', ' : '', t.name, t.found ? '' : el('span', { class: 'state missing' }, 'not found')])),
           row('Ready to run', el('span', { class: `state ${scan.installed ? 'up-to-date' : 'outdated'}` }, scan.installed ? 'yes' : 'install first'), ' ', scan.installedHint)),
-      missingTools.length ? el('p', { class: 'trust' }, `Install ${missingTools.map(t => t.name).join(' and ')} first, then open a new terminal and start the tool again, so it finds ${missingTools.length === 1 ? 'it' : 'them'}.`) : null,
+      toolsNotice(missingTools),
       scan.tests.fileCount ? el('details', { class: 'scan-more' },
           el('summary', {}, `Test files (${scan.tests.fileCount})`),
           el('ul', {}, scan.tests.files.map(f => el('li', {}, el('button', { type: 'button', class: 'link', onclick: () => {
@@ -1593,7 +1638,7 @@ function renderHome() {
       el('h3', { id: 'home-run-title' }, 'Run the tests'),
       el('p', { class: 'home-ready' },
           el('span', { class: `state ${scan.installed ? 'up-to-date' : 'outdated'}` }, scan.installed ? 'ready' : 'install first'), ' ', scan.installedHint),
-      missingTools.length ? el('p', { class: 'trust' }, `Needs ${missingTools.map(t => t.name).join(' and ')} on this computer. Install it, open a new terminal and start the tool again.`) : null,
+      toolsNotice(missingTools),
       el('div', { class: 'home-run-options' },
           browsers.length > 1 ? el('label', { class: 'field' }, el('span', {}, scan.browserKind === 'projects' ? 'Test project' : 'Browser'),
               el('select', { id: 'home-browser', onchange: event => home.browser = event.target.value },

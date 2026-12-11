@@ -250,7 +250,6 @@ describe('writeProject', () => {
       const dir = writeProject(plan, parent, 'demo');
       assert.ok(fs.existsSync(path.join(dir, 'pages/LoginPage.ts')));
       assert.throws(() => writeProject(plan, parent, 'demo'), ProjectError);
-      assert.throws(() => writeProject(plan, path.join(parent, 'missing'), 'demo'), ProjectError);
     } finally {
       fs.rmSync(parent, { recursive: true, force: true });
     }
@@ -516,5 +515,22 @@ describe('design patterns', () => {
     const preset = withPattern(ts, 'bdd', { standard: { name: 'Team', locked: ['pattern'], versionRanges: {} } }).config!;
     assert.deepEqual(checkAgainstStandard(preset, { ...preset, pattern: 'bdd' }), []);
     assert.match(checkAgainstStandard(preset, { ...preset, pattern: 'pom' }).join(), /design pattern/);
+  });
+});
+
+describe('project folder', () => {
+  it('creates a parent folder that does not exist yet', () => {
+    const combo = combos.find(c => c.id === 'playwright-typescript')!;
+    const plan = buildPlan(defaultConfig(combo), combo);
+    const parent = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qa-')), 'new', 'folder');
+    const dir = writeProject(plan, parent, 'my-tests');
+    assert.ok(fs.existsSync(path.join(dir, 'package.json')));
+  });
+
+  it('refuses a parent path that is a file', () => {
+    const combo = combos.find(c => c.id === 'playwright-typescript')!;
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'qa-')), 'a-file');
+    fs.writeFileSync(file, '');
+    assert.throws(() => writeProject(buildPlan(defaultConfig(combo), combo), file, 'x'), /is a file/);
   });
 });

@@ -9,8 +9,14 @@ export class ProjectError extends Error {}
 /** Writes the project into parentDir/projectName. Refuses a folder that is not empty. */
 export function writeProject(plan: ProjectPlan, parentDir: string, projectName: string): string {
   const parent = path.resolve(parentDir);
-  if (!fs.existsSync(parent) || !fs.statSync(parent).isDirectory())
-    throw new ProjectError(`The folder ${parent} does not exist.`);
+  if (fs.existsSync(parent) && !fs.statSync(parent).isDirectory())
+    throw new ProjectError(`${parent} is a file, not a folder.`);
+  // A folder that does not exist yet is created, the way "mkdir -p" would.
+  try {
+    fs.mkdirSync(parent, { recursive: true });
+  } catch (error) {
+    throw new ProjectError(`Could not create the folder ${parent}: ${(error as Error).message}`);
+  }
   const projectDir = path.join(parent, projectName);
   if (fs.existsSync(projectDir) && fs.readdirSync(projectDir).length)
     throw new ProjectError(`The folder ${projectDir} is not empty. Choose another project name or folder.`);

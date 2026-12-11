@@ -1574,6 +1574,96 @@ function setUpEditor() {
   });
 }
 
+// ---------- Folder picker ----------
+
+/**
+ * A browser cannot tell the page the full path of a folder from its own file dialog,
+ * so the tool lists the folders on this computer, and the page shows them.
+ */
+const folderPicker = {
+  input: null,
+  listing: null,
+
+  async open(input, title) {
+    this.input = input;
+    $('folder-title').textContent = title;
+    $('folder-hint').textContent = input.id === 'local-dir' ? 'Folders marked "project" have a package.json, pom.xml, .csproj, requirements.txt or Gemfile.' : '';
+    $('folder-dialog').showModal();
+    await this.go(input.value.trim() || '');
+  },
+
+  async go(dir, newName) {
+    $('folder-error').hidden = true;
+    try {
+      const listing = newName === undefined
+        ? await (await api('/api/folders', { dir })).json()
+        : await (await api('/api/folders/new', { dir, name: newName })).json();
+      this.listing = listing;
+      this.render();
+    } catch (error) {
+      // A typed folder that does not exist: keep showing the last good one.
+      $('folder-error').textContent = error.message;
+      $('folder-error').hidden = false;
+      if (!this.listing && dir)
+        await this.go('');
+    }
+  },
+
+  render() {
+    const { dir, parent, folders, places, truncated } = this.listing;
+    $('folder-path').value = dir;
+    $('folder-up').disabled = !parent;
+    setChildren($('folder-places'), places.map(place => el('button', {
+      type: 'button',
+      class: 'ghost',
+      title: place.path,
+      onclick: () => this.go(place.path),
+    }, place.label)));
+    setChildren($('folder-list'),
+        folders.map(folder => el('li', {}, el('button', {
+          type: 'button',
+          title: folder.path,
+          onclick: () => this.go(folder.path),
+          ondblclick: () => this.choose(folder.path),
+        }, el('span', { 'aria-hidden': 'true' }, '📁'), folder.name, folder.project ? el('span', { class: 'badge' }, 'project') : null))),
+        folders.length ? null : el('li', { class: 'empty' }, 'No folders here. Choose this folder, or make a new one.'),
+        truncated ? el('li', { class: 'empty' }, 'Only the first 1000 folders are shown. Type the path above to go further.') : null);
+    $('folder-list').scrollTop = 0;
+  },
+
+  choose(dir = this.listing?.dir) {
+    if (!dir)
+      return;
+    $('folder-dialog').close();
+    this.input.value = dir;
+    this.input.dispatchEvent(new Event('input', { bubbles: true }));
+    this.input.focus();
+    // Choosing the folder of a project is the same as clicking Open.
+    if (this.input.id === 'local-dir')
+      openLocalProject();
+  },
+};
+
+function setUpFolderPicker() {
+  for (const button of document.querySelectorAll('[data-folder-for]'))
+    button.addEventListener('click', () => folderPicker.open($(button.dataset.folderFor), button.title));
+  $('folder-cancel').addEventListener('click', () => $('folder-dialog').close());
+  $('folder-up').addEventListener('click', () => folderPicker.listing?.parent && folderPicker.go(folderPicker.listing.parent));
+  $('folder-go').addEventListener('click', () => folderPicker.go($('folder-path').value));
+  $('folder-path').addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      folderPicker.go($('folder-path').value);
+    }
+  });
+  $('folder-choose').addEventListener('click', () => folderPicker.choose());
+  $('folder-new').addEventListener('click', () => {
+    const name = prompt(`Name of the new folder in ${folderPicker.listing.dir}:`)?.trim();
+    if (name)
+      folderPicker.go(folderPicker.listing.dir, name);
+  });
+}
+
 /**
  * The page was opened without its key, or with the key of an earlier run of the tool.
  * The key keeps other web pages from using this local server, so it cannot be looked up here.
@@ -1644,6 +1734,7 @@ async function start() {
   for (const tab of ['files', 'commands', 'output', 'editor'])
     $(`tab-${tab}`).addEventListener('click', () => selectTab(tab));
   setUpEditor();
+  setUpFolderPicker();
   $('testcase-file').addEventListener('change', async event => {
     const file = event.target.files[0];
     event.target.value = '';

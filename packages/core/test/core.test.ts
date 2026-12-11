@@ -832,6 +832,45 @@ describe('project files and test cases', () => {
   });
 });
 
+describe('folder picker', () => {
+  it('lists folders, marks projects and makes new folders', async () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-folders-'));
+    fs.mkdirSync(path.join(parent, 'b-tests'));
+    fs.writeFileSync(path.join(parent, 'b-tests', 'package.json'), '{}');
+    fs.mkdirSync(path.join(parent, 'a-docs'));
+    fs.mkdirSync(path.join(parent, '.hidden'));
+    fs.mkdirSync(path.join(parent, 'node_modules'));
+    fs.writeFileSync(path.join(parent, 'file.txt'), '');
+    const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
+    try {
+      const url = new URL(server.url);
+      const headers = { 'x-qa-token': url.searchParams.get('token')! };
+      const post = async (pathname: string, body: object) => {
+        const response = await request(`${url.origin}${pathname}`, { method: 'POST', headers, body });
+        return { status: response.status, json: JSON.parse(response.body) };
+      };
+      const listing = await post('/api/folders', { dir: `"${parent}"` });
+      assert.equal(listing.status, 200);
+      assert.equal(listing.json.dir, path.resolve(parent));
+      assert.equal(listing.json.parent, path.dirname(path.resolve(parent)));
+      assert.deepEqual(listing.json.folders.map((f: any) => [f.name, f.project]), [['a-docs', false], ['b-tests', true]]);
+      assert.ok(listing.json.places.some((p: any) => p.label === 'Home'));
+
+      const made = await post('/api/folders/new', { dir: parent, name: 'new tests' });
+      assert.equal(made.json.dir, path.join(parent, 'new tests'));
+      assert.ok(fs.statSync(path.join(parent, 'new tests')).isDirectory());
+      for (const name of ['', '..', 'a/b', 'a\\b', 'x:', 'new tests'])
+        assert.equal((await post('/api/folders/new', { dir: parent, name })).status, 400, name);
+      assert.match((await post('/api/folders', { dir: path.join(parent, 'missing') })).json.error, /does not exist/);
+      assert.match((await post('/api/folders', { dir: path.join(parent, 'file.txt') })).json.error, /is a file/);
+      assert.equal((await request(`${url.origin}/api/folders`, { method: 'POST', body: { dir: parent } })).status, 403);
+    } finally {
+      await server.close();
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('failure hints', () => {
   const cmd = (command: string) => ({ label: 'x', command, args: [] });
   it('explain the common reasons a step fails', () => {

@@ -58,9 +58,9 @@
         <div id="local-source" hidden>
           <label class="field">
             <span>Project folder</span>
-            <input id="local-dir" spellcheck="false" placeholder="for example D:\projects\my-tests">
+            <span class="path-input"><input id="local-dir" spellcheck="false" placeholder="for example D:\projects\my-tests"><button type="button" class="ghost folder-button" data-folder-for="local-dir" title="Choose the project folder" aria-label="Choose the project folder"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button></span>
           </label>
-          <p class="muted small">Paste the folder path; in File Explorer, right-click the folder and choose "Copy as path". Nothing is copied or uploaded: the tool reads the folder where it is. If you update the packages, the tool changes the package files in this folder.</p>
+          <p class="muted small">Click the folder button to find it, or paste its path (in File Explorer, right-click the folder and choose "Copy as path"). Nothing is copied or uploaded: the tool reads the folder where it is. If you update the packages, the tool changes the package files in this folder.</p>
           <div class="git-actions">
             <button type="button" class="primary" id="local-open">Open</button>
           </div>
@@ -77,7 +77,7 @@
           </label>
           <label class="field grow">
             <span>Download it into this folder</span>
-            <input id="git-dir" spellcheck="false">
+            <span class="path-input"><input id="git-dir" spellcheck="false"><button type="button" class="ghost folder-button" data-folder-for="git-dir" title="Choose the folder to download into" aria-label="Choose the folder to download into"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button></span>
           </label>
         </div>
         <label class="field">
@@ -111,7 +111,7 @@
           </label>
           <label class="field grow">
             <span>Create it in this folder</span>
-            <input id="parent-dir" spellcheck="false">
+            <span class="path-input"><input id="parent-dir" spellcheck="false"><button type="button" class="ghost folder-button" data-folder-for="parent-dir" title="Choose the folder for the project" aria-label="Choose the folder for the project"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.6l2 2h8.4A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button></span>
           </label>
         </div>
         <div id="samples" class="toggles samples"></div>
@@ -210,6 +210,28 @@
       </div>
     </section>
   </main>
+
+  <dialog id="folder-dialog" class="folder-dialog" aria-labelledby="folder-title">
+    <form method="dialog" class="folder-form">
+      <div class="folder-head">
+        <h2 id="folder-title">Choose a folder</h2>
+        <button type="button" class="ghost small-button" id="folder-cancel">Cancel</button>
+      </div>
+      <div class="folder-places" id="folder-places"></div>
+      <div class="folder-path">
+        <button type="button" class="ghost small-button" id="folder-up" title="The folder above" aria-label="Go to the folder above">↑ Up</button>
+        <input id="folder-path" type="text" spellcheck="false" aria-label="Folder path">
+        <button type="button" class="ghost small-button" id="folder-go">Go</button>
+      </div>
+      <p class="folder-error" id="folder-error" role="alert" hidden></p>
+      <ul class="folder-list" id="folder-list" aria-label="Folders"></ul>
+      <div class="folder-foot">
+        <button type="button" class="ghost small-button" id="folder-new">New folder</button>
+        <span class="muted small-text" id="folder-hint"></span>
+        <button type="button" class="primary" id="folder-choose">Choose this folder</button>
+      </div>
+    </form>
+  </dialog>
 
   <footer class="actionbar">
     <div id="status" class="muted" aria-live="polite"><span id="status-spinner" class="spinner" aria-hidden="true" hidden></span><span id="status-text"></span></div>

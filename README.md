@@ -101,7 +101,7 @@ In `qa-standard.json` the test cases are the `testCases` field, so `--config` cr
 
 Click **Open project**. Choose **From this computer** to open a project folder on your PC, or **From Git** to download one.
 
-**From this computer:** paste the folder path (in File Explorer, right-click the folder and choose "Copy as path"). Nothing is copied or uploaded; the tool reads the folder where it is, and updating packages changes the package files in that folder.
+**From this computer:** click the folder button to browse to the project, or paste its path (in File Explorer, right-click the folder and choose "Copy as path"). The folder browser marks folders that look like test projects. The same button is next to every folder field, and it can make a new folder. Nothing is copied or uploaded; the tool reads the folder where it is, and updating packages changes the package files in that folder.
 
 **From Git:** paste a repository link from GitHub, Azure Repos, GitLab or Bitbucket. A link to a folder works too, such as `https://github.com/owner/repo/tree/main/e2e`. The tool downloads the newest commit and finds the test project in it, up to three folders deep. Then it shows:
 

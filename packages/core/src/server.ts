@@ -10,6 +10,7 @@ import { buildPlan, commandLine } from './plan.ts';
 import { notReadyReason, ProjectError, runSetup, writeProject } from './project.ts';
 import type { Combo, Framework, ProjectConfig, ProjectPlan } from './types.ts';
 import { getVersions, isValidRange, satisfies } from './versions.ts';
+import { FolderError, listFolders, makeFolder } from './folders.ts';
 import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addTestCases, listProjectFiles, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
@@ -135,6 +136,19 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     const body = await readJson(req, url.pathname === '/api/testcases/parse' ? 15_000_000 : 1_000_000);
     if (url.pathname.startsWith('/api/import')) {
       await handleImport(url.pathname, body, res);
+      return;
+    }
+    if (url.pathname === '/api/folders' || url.pathname === '/api/folders/new') {
+      try {
+        if (url.pathname === '/api/folders/new')
+          sendJson(res, 200, listFolders(makeFolder(body.dir, body.name)));
+        else
+          sendJson(res, 200, listFolders(body.dir));
+      } catch (error) {
+        if (error instanceof FolderError)
+          throw new HttpError(400, error.message);
+        throw error;
+      }
       return;
     }
     if (url.pathname.startsWith('/api/testcases/') || url.pathname.startsWith('/api/project/')) {

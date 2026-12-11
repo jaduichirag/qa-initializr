@@ -6,10 +6,12 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { inflateRawSync } from 'node:zlib';
 import { allPackages, combos } from '../src/catalog.ts';
+import { checkProject, updateProject } from '../src/check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import { ProjectError, writeProject } from '../src/project.ts';
 import { startServer } from '../src/server.ts';
+import { versionFromSpec } from '../src/manifest.ts';
 import { buildSchema } from '../src/schema.ts';
 import { compareVersions, isValidRange, satisfies, stableVersions } from '../src/versions.ts';
 import { crc32, createZip } from '../src/zip.ts';
@@ -325,5 +327,119 @@ describe('server with a preset', () => {
     } finally {
       await server.close();
     }
+  });
+});
+
+describe('check and update existing projects', () => {
+  function withProject(combo: (typeof combos)[number], config: ReturnType<typeof defaultConfig>, body: (dir: string) => void) {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'qa-check-'));
+    try {
+      body(writeProject(buildPlan(config, combo), parent, 'p'));
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  }
+
+  for (const combo of combos) {
+    it(`${combo.id}: a new project passes, and --update fixes a locked version`, () => {
+      const config = defaultConfig(combo);
+      withProject(combo, config, dir => {
+        assert.deepEqual(checkProject(config, combo, dir).findings, [], 'a new project matches its own config');
+
+        // A standard that wants another version of the main package.
+        const main = combo.packages[0].name;
+        const standard = structuredClone(config);
+        standard.packages[main] = '1.2.3';
+        standard.standard = { name: 'test', locked: ['packages'], versionRanges: {} };
+        const before = checkProject(standard, combo, dir).findings;
+        assert.equal(before.length, 1);
+        assert.equal(before[0].level, 'error');
+        assert.match(before[0].message, /locks it to 1\.2\.3/);
+
+        const dry = updateProject(standard, combo, dir, true);
+        assert.equal(dry.changes.length, 1);
+        assert.equal(checkProject(standard, combo, dir).findings.length, 1, 'a dry run writes nothing');
+
+        const result = updateProject(standard, combo, dir);
+        assert.deepEqual(result.manual, []);
+        assert.match(result.changes[0], /-> 1\.2\.3$/);
+        assert.deepEqual(checkProject(standard, combo, dir).findings, [], 'fixed after --update');
+      });
+    });
+  }
+
+  it('reports a version outside the allowed range', () => {
+    const combo = combos.find(c => c.id === 'selenium-java')!;
+    const config = defaultConfig(combo);
+    withProject(combo, config, dir => {
+      const standard = { ...config, standard: { name: 'ACME', locked: [], versionRanges: { 'org.seleniumhq.selenium:selenium-java': '>=5.0.0' } } };
+      const findings = checkProject(standard, combo, dir).findings;
+      assert.match(findings[0].message, /outside the allowed range ">=5\.0\.0"/);
+    });
+  });
+
+  it('adds missing packages, except in Maven', () => {
+    for (const id of ['selenium-python', 'playwright-csharp', 'selenium-ruby', 'playwright-typescript']) {
+      const combo = combos.find(c => c.id === id)!;
+      const config = defaultConfig(combo);
+      withProject(combo, validateConfig({ ...config, extras: [] }).config!, dir => {
+        const standard = { ...config, standard: { name: 'ACME', locked: ['extras' as const], versionRanges: {} } };
+        assert.ok(checkProject(standard, combo, dir).findings.some(f => /is missing/.test(f.message)), id);
+        const result = updateProject(standard, combo, dir);
+        assert.deepEqual(result.manual, [], id);
+        assert.deepEqual(checkProject(standard, combo, dir).findings, [], id);
+      });
+    }
+    const maven = combos.find(c => c.id === 'playwright-java')!;
+    const config = defaultConfig(maven);
+    withProject(maven, validateConfig({ ...config, extras: [] }).config!, dir => {
+      const standard = { ...config, standard: { name: 'ACME', locked: ['extras' as const], versionRanges: {} } };
+      assert.match(updateProject(standard, maven, dir).manual.join('\n'), /Add io\.github\.cdimascio:dotenv-java/);
+    });
+  });
+
+  it('asks to remove packages of features that the standard turns off', () => {
+    const combo = combos.find(c => c.id === 'playwright-python')!;
+    const config = defaultConfig(combo);
+    withProject(combo, validateConfig({ ...config, extras: [...config.extras, 'allure'] }).config!, dir => {
+      const standard = { ...config, standard: { name: 'ACME', locked: ['extras' as const], versionRanges: {} } };
+      const findings = checkProject(standard, combo, dir).findings;
+      assert.match(findings.map(f => f.message).join('\n'), /allure-pytest is not part of the standard/);
+      assert.match(updateProject(standard, combo, dir).manual.join('\n'), /allure-pytest/);
+    });
+  });
+
+  it('reads the installed version from package-lock.json and warns about unpinned versions', () => {
+    const combo = combos.find(c => c.id === 'playwright-javascript')!;
+    const config = defaultConfig(combo);
+    withProject(combo, config, dir => {
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      pkg.devDependencies['@playwright/test'] = '^1.50.0';
+      pkg.devDependencies['dotenv'] = 'latest';
+      fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(pkg));
+      fs.writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ packages: { 'node_modules/@playwright/test': { version: '1.51.1' } } }));
+      const standard = { ...config, standard: { name: 'ACME', locked: [], versionRanges: { '@playwright/test': '^1.60.0' } } };
+      const messages = checkProject(standard, combo, dir).findings.map(f => `${f.level}: ${f.message}`).join('\n');
+      assert.match(messages, /error: @playwright\/test 1\.51\.1 is outside/);
+      assert.doesNotMatch(messages, /dotenv/, 'no range and no lock for dotenv, so nothing to report');
+    });
+  });
+
+  it('says when the project is not in the expected language', () => {
+    const combo = combos.find(c => c.id === 'selenium-ruby')!;
+    const result = checkProject(defaultConfig(combo), combo, os.tmpdir());
+    assert.equal(result.found, false);
+    assert.match(result.findings[0].message, /No Gemfile/);
+  });
+
+  it('takes versions out of specs', () => {
+    assert.equal(versionFromSpec('^1.60.0'), '1.60.0');
+    assert.equal(versionFromSpec('==9.2.0'), '9.2.0');
+    assert.equal(versionFromSpec('~> 3.13'), '3.13');
+    assert.equal(versionFromSpec('[4.6.1]'), '4.6.1');
+    assert.equal(versionFromSpec('1.0.0-beta.2'), '1.0.0-beta.2');
+    assert.equal(versionFromSpec('>=1.0 <2'), null);
+    assert.equal(versionFromSpec('latest'), null);
+    assert.equal(versionFromSpec('4.*'), null);
   });
 });

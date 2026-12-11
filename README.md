@@ -4,7 +4,7 @@ Set up a Playwright or Selenium test project in your language, from a visual scr
 
 [![ci](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml/badge.svg)](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml)
 
-> **Status:** v0.2 in development. Nothing is published to npm yet; run it from source (see below).
+> **Status:** v0.3 in development. Nothing is published to npm yet; run it from source (see below).
 
 Pick a framework, a language and a test runner. Choose the version of each package from a dropdown, and turn extras on or off. See the folder structure and the exact commands before anything runs. Then create the project or download it as a zip.
 
@@ -50,6 +50,30 @@ playwright-initializr --preset https://example.com/acme-qa-standard.json
 
 The tool then offers only that language, and it refuses to create a project that breaks the standard. `schema/qa-standard.schema.json` describes the file, so editors such as VS Code can check it and suggest values.
 
+## Check and update existing projects
+
+Check that a project follows the standard, for example as a step in CI:
+
+```
+playwright-initializr --check --preset https://example.com/acme-qa-standard.json
+```
+
+It reads the project's package file (`package.json` and `package-lock.json`, `requirements.txt`, `pom.xml`, the `.csproj` file or `Directory.Packages.props`, `Gemfile` and `Gemfile.lock`). It reports:
+
+- versions outside the allowed ranges, or different from a locked version
+- required packages that are missing
+- packages whose feature the standard turns off, when features are locked
+
+It exits with 1 when there is an error, so a CI step fails. On GitHub Actions, the findings also appear as annotations on the pull request. Add `--json` for a machine-readable result, and `--dir <folder>` to check another folder.
+
+To fix the versions, use `--update` instead. Add `--dry-run` to see the changes first:
+
+```
+playwright-initializr --update --preset acme-qa-standard.json
+```
+
+It changes only the versions in the package file and adds missing packages; it keeps your formatting, and it never removes a package. Then run the install command it prints.
+
 ## Try it from source
 
 Needs Node.js 20 or newer.
@@ -68,7 +92,7 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 ## Planned features
 
 - **Existing projects:** open a project folder, change package versions, then update.
-- **Check mode:** compare an existing project with a team standard, so the check can run in CI.
+- **VS Code extension:** open the setup page and run the check from the editor.
 
 ## Release plan
 
@@ -76,7 +100,7 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 |---|---|
 | v0.1 | Playwright (TypeScript, JavaScript, Python) and Selenium (Python, Java); export and import of the config file |
 | v0.2 | All other languages; company presets from a URL, locked choices, version ranges |
-| v0.3 | Check mode for CI, update to a new standard, VS Code extension |
+| v0.3 | Check mode for CI, update to a new standard; then a VS Code extension |
 
 ## Development
 

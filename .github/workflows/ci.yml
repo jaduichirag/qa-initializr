@@ -21,6 +21,42 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  # Checks a real project against a team standard, then fixes it with --update.
+  check-and-update:
+    needs: unit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - name: Check, update and check again
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="node $PWD/packages/playwright-initializr/dist/cli.js"
+          $cli --example typescript > config.json
+          mkdir out
+          $cli --config config.json --out out --install
+          $cli --check --preset config.json --dir out/my-tests
+
+          # A standard that allows only an older Playwright.
+          node -e "
+            const fs = require('fs');
+            const c = JSON.parse(fs.readFileSync('config.json'));
+            c.packages['@playwright/test'] = '1.65.2';
+            c.standard = { name: 'CI test', locked: ['packages'], versionRanges: {} };
+            fs.writeFileSync('standard.json', JSON.stringify(c));
+          "
+          if $cli --check --preset standard.json --dir out/my-tests; then
+            echo 'The check should have failed.'; exit 1
+          fi
+          $cli --update --preset standard.json --dir out/my-tests
+          (cd out/my-tests && npm install && npx playwright test)
+          $cli --check --preset standard.json --dir out/my-tests
+
   # Creates each project with the built tool and runs its sample tests.
   generated:
     needs: unit

@@ -24,6 +24,22 @@ function planWith(id: string, pattern: string, testCases: unknown = demo) {
 const file = (plan: ReturnType<typeof buildPlan>, p: string) => plan.files.find(f => f.path === p)?.content;
 
 describe('test cases', () => {
+  it('writes code that works where CI found it broken', () => {
+    const cases = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures', 'demo-test-cases.json'), 'utf8'));
+    const source = (id: string) => {
+      const combo = combos.find(c => c.id === id)!;
+      const plan = buildPlan({ ...defaultConfig(combo), testCases: cases }, combo);
+      return plan.files.map(f => f.content).join('\n');
+    };
+    // Playwright for Java and .NET sends the pattern text to JavaScript, which has no \Q...\E.
+    const java = source('playwright-java');
+    assert.doesNotMatch(java, /Pattern\.quote/);
+    assert.match(java, /hasURL\(Pattern\.compile\("login\\\\\.html"\)\)/);
+    assert.doesNotMatch(source('playwright-csharp'), /Regex\.Escape/);
+    // SelectElement is in Selenium.Support, a package the project does not have.
+    assert.doesNotMatch(source('selenium-csharp'), /SelectElement/);
+  });
+
   it('reads targets', () => {
     assert.deepEqual(parseTarget('label:Username'), { by: 'label', value: 'Username' });
     assert.deepEqual(parseTarget('role:button:Log in: now'), { by: 'role', role: 'button', value: 'Log in: now' });

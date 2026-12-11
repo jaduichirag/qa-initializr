@@ -298,7 +298,8 @@ function pwJavaStep(step: TestStep): string {
     case 'press': return step.target ? `${L()}.press(${v});` : `page.keyboard().press(${v});`;
     case 'expectText': return `assertThat(${L()}).containsText(${v});`;
     case 'expectVisible': return `assertThat(${L()}).isVisible();`;
-    case 'expectUrl': return `assertThat(page).hasURL(Pattern.compile(".*" + Pattern.quote(${v}) + ".*"));`;
+    // Playwright sends the pattern text to JavaScript, which does not know Pattern.quote's \\Q...\\E.
+    case 'expectUrl': return `assertThat(page).hasURL(Pattern.compile(${dq(escapeRegExp(step.value ?? ''))}));`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
   }
 }
@@ -315,7 +316,7 @@ function pwCsStep(step: TestStep): string {
     case 'press': return step.target ? `await ${L()}.PressAsync(${v});` : `await _page.Keyboard.PressAsync(${v});`;
     case 'expectText': return `await Expect(${L()}).ToContainTextAsync(${v});`;
     case 'expectVisible': return `await Expect(${L()}).ToBeVisibleAsync();`;
-    case 'expectUrl': return `await Expect(_page).ToHaveURLAsync(new Regex(Regex.Escape(${v})));`;
+    case 'expectUrl': return `await Expect(_page).ToHaveURLAsync(new Regex(${dq(escapeRegExp(step.value ?? ''))}));`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
   }
 }
@@ -519,7 +520,19 @@ public class StepsPage(IWebDriver driver) : BasePage(driver)
 
     public void Fill(By locator, string text) => Type(locator, text);
 
-    public void Select(By locator, string option) => new SelectElement(Find(locator)).SelectByText(option);
+    // The option is picked here, so the project does not need the Selenium.Support package.
+    public void Select(By locator, string option)
+    {
+        foreach (var item in Find(locator).FindElements(By.TagName("option")))
+        {
+            if (item.Text.Trim() == option)
+            {
+                item.Click();
+                return;
+            }
+        }
+        throw new NoSuchElementException($"No option '{option}' in {locator}");
+    }
 
     public void Check(By locator)
     {

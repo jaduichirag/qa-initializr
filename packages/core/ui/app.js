@@ -598,7 +598,7 @@ async function start() {
   try {
     state.catalog = await (await api('/api/catalog')).json();
   } catch (error) {
-    showBanner(`${error.message}\nOpen the address that the tool printed in the terminal.`);
+    showBanner(error.message);
     return;
   }
   const frameworkLabel = state.catalog.framework === 'playwright' ? 'Playwright' : 'Selenium';

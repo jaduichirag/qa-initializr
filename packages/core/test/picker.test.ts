@@ -96,8 +96,10 @@ describe('element picker', () => {
     const picker = new Picker({ script, headless: true, browser: browser! });
     try {
       await picker.open(`http://127.0.0.1:${(site.address() as { port: number }).port}/`);
-      // The picker is added to the page and the frame.
-      for (let tries = 0; !(await picker.evaluate(`!!window.__qaPicker && !!document.querySelector('#editor').contentWindow.__qaPicker`)); tries++) {
+      // The picker is added to the page and the frame, and the page can send picks to the tool.
+      const ready = `!!window.__qaPicker && !!document.querySelector('#editor').contentWindow.__qaPicker
+        && Object.getOwnPropertyNames(window).some(k => /^__qaPick_[0-9a-f]+$/.test(k) && typeof window[k] === 'function')`;
+      for (let tries = 0; !(await picker.evaluate(ready)); tries++) {
         assert.ok(tries < 100, 'the picker was not added to the page');
         await new Promise(done => setTimeout(done, 100));
       }

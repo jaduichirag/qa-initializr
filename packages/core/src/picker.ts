@@ -240,8 +240,13 @@ export class Picker {
       if (method === 'Runtime.bindingCalled' && params.name === this.binding && sessionId)
         this.received(params.payload);
       // Each page and frame, also the ones that loaded before the picker was added.
-      if (method === 'Runtime.executionContextCreated' && params.context.auxData?.isDefault && sessionId)
-        void cdp.send('Runtime.evaluate', { expression: this.source(), contextId: params.context.id }, sessionId).catch(() => {});
+      // The browser can miss the binding in a page that loads while the picker is added, so each
+      // page and frame gets it here too.
+      if (method === 'Runtime.executionContextCreated' && params.context.auxData?.isDefault && sessionId) {
+        const contextId = params.context.id;
+        void cdp.send('Runtime.addBinding', { name: this.binding, executionContextId: contextId }, sessionId).catch(() => {})
+          .then(() => cdp.send('Runtime.evaluate', { expression: this.source(), contextId }, sessionId)).catch(() => {});
+      }
     });
     await cdp.send('Target.setDiscoverTargets', { discover: true });
     const { targetInfos } = await cdp.send('Target.getTargets');

@@ -1753,7 +1753,7 @@ function stepProblem(step, inMethod = false) {
       return 'Pick the method to call.';
     const method = readyMethods().find(m => m.name === target);
     if (!method)
-      return (state.config.methods ?? []).some(m => m.name.trim() === target) ? `The method "${target}" is not finished yet.` : `There is no method "${target}". Add it under Methods.`;
+      return (lib.methods ?? []).some(m => m.name.trim() === target) ? `The method "${target}" is not finished yet.` : `There is no method "${target}". Add it under Methods.`;
     const wanted = method.params?.length ?? 0;
     const given = value.trim() ? value.split(';').length : 0;
     if (wanted === given)
@@ -1850,6 +1850,14 @@ function cleanTestCases(list, inMethod = false) {
 
 // ---------- Named elements and methods ----------
 
+/**
+ * The named elements and methods that the open test case editor uses: the ones of the project
+ * in Project home, or the ones of a loaded config in the create form.
+ */
+let lib = { elements: [], methods: [] };
+/** The folder of the project whose test case editor is open in Project home, or null. */
+let libOwner = null;
+
 const libraryName = /^[A-Za-z][A-Za-z0-9 _-]{0,59}$/;
 /** The name of an element or method as the server compares them: login_button. */
 const libraryKey = name => name.normalize('NFKD').replace(/[^\w\s-]/g, ' ').split(/[\s_-]+/).filter(Boolean).join('_').toLowerCase();
@@ -1869,9 +1877,9 @@ function libraryNameProblem(name, others) {
 /** How steps refer to an element: Login page > Log in button, or the name alone without a page. */
 const elementRefOf = element => (element.page ?? '').trim() ? `${element.page.trim()} > ${element.name.trim()}` : element.name.trim();
 /** The names of the pages, as typed. */
-const pageNames = () => [...new Set((state.config.elements ?? []).map(e => (e.page ?? '').trim()).filter(Boolean))];
+const pageNames = () => [...new Set((lib.elements ?? []).map(e => (e.page ?? '').trim()).filter(Boolean))];
 /** The names that a method, a page or an element without a page cannot have: they are one name in code. */
-const topNames = (skip = null) => [...(state.config.elements ?? []).filter(e => e !== skip && !(e.page ?? '').trim()).map(e => e.name), ...(state.config.methods ?? []).filter(m => m !== skip).map(m => m.name)];
+const topNames = (skip = null) => [...(lib.elements ?? []).filter(e => e !== skip && !(e.page ?? '').trim()).map(e => e.name), ...(lib.methods ?? []).filter(m => m !== skip).map(m => m.name)];
 
 /** What is wrong with the name of a page, or ''. */
 function pageProblem(page) {
@@ -1888,7 +1896,7 @@ function pageProblem(page) {
 function elementProblem(element, index) {
   const page = (element.page ?? '').trim();
   const names = page
-    ? (state.config.elements ?? []).filter((e, i) => i !== index && (e.page ?? '').trim() === page).map(e => e.name)
+    ? (lib.elements ?? []).filter((e, i) => i !== index && (e.page ?? '').trim() === page).map(e => e.name)
     : [...topNames(element), ...pageNames()];
   const problem = libraryNameProblem(element.name, names);
   if (problem)
@@ -1900,7 +1908,7 @@ function elementProblem(element, index) {
   const target = element.target.trim();
   if (!target)
     return 'Say which element, for example role:button:Log in.';
-  if ((state.config.elements ?? []).some(e => e !== element && elementRefOf(e) === target.replace(/\s*>\s*/g, ' > ')))
+  if ((lib.elements ?? []).some(e => e !== element && elementRefOf(e) === target.replace(/\s*>\s*/g, ' > ')))
     return 'Give the target itself, not the name of another element.';
   const role = /^role:([^:]*)/i.exec(target);
   if (role && !/^[a-z]+$/i.test(role[1].trim()))
@@ -1914,7 +1922,7 @@ function elementProblem(element, index) {
 const paramsOf = text => (text ?? '').split(/[,;\s]+/).map(p => p.trim()).filter(Boolean);
 
 function methodProblem(method, index) {
-  const names = [...topNames(state.config.methods?.[index]), ...pageNames()];
+  const names = [...topNames(lib.methods?.[index]), ...pageNames()];
   const problem = libraryNameProblem(method.name, names);
   if (problem)
     return problem;
@@ -1933,12 +1941,12 @@ function methodProblem(method, index) {
 
 /** The named elements that are finished. */
 function readyElements() {
-  return (state.config.elements ?? []).filter((e, i) => !elementProblem(e, i)).map(e => ({ ...((e.page ?? '').trim() ? { page: e.page.trim() } : {}), name: e.name.trim(), target: e.target.trim() }));
+  return (lib.elements ?? []).filter((e, i) => !elementProblem(e, i)).map(e => ({ ...((e.page ?? '').trim() ? { page: e.page.trim() } : {}), name: e.name.trim(), target: e.target.trim() }));
 }
 
 /** The methods that are finished: a name, inputs, and steps that can become code. */
 function readyMethods() {
-  return (state.config.methods ?? [])
+  return (lib.methods ?? [])
     .filter((m, i) => !methodProblem(m, i) && m.steps.every(step => !stepProblem(step, true)) && !blockLayout(m.steps).problem)
     .map(m => {
       const params = paramsOf(m.paramsText ?? (m.params ?? []).join(', '));
@@ -1955,9 +1963,9 @@ function updateLibraryLists() {
     document.body.append(elementList, el('datalist', { id: 'method-names' }), el('datalist', { id: 'page-names' }));
   }
   // Login page > Log in button: typing "login" finds the elements of the page and the ones with the word.
-  elementList.replaceChildren(...(state.config.elements ?? []).filter(e => e.name.trim()).map(e => el('option', { value: elementRefOf(e) }, e.target)));
+  elementList.replaceChildren(...(lib.elements ?? []).filter(e => e.name.trim()).map(e => el('option', { value: elementRefOf(e) }, e.target)));
   $('page-names').replaceChildren(...pageNames().map(p => el('option', { value: p })));
-  $('method-names').replaceChildren(...(state.config.methods ?? []).filter(m => m.name.trim()).map(m => el('option', { value: m.name.trim() })));
+  $('method-names').replaceChildren(...(lib.methods ?? []).filter(m => m.name.trim()).map(m => el('option', { value: m.name.trim() })));
 }
 
 // ---------- Element picker ----------
@@ -1972,7 +1980,7 @@ let elementFilter = '';
 function pickerStartUrl() {
   if (picker.url)
     return picker.url;
-  const steps = [...state.config.testCases, ...state.config.methods].flatMap(tc => tc.steps);
+  const steps = [...state.config.testCases, ...lib.methods].flatMap(tc => tc.steps);
   return steps.find(s => s.action === 'open' && /^https?:\/\//i.test(s.value ?? ''))?.value ?? 'https://';
 }
 
@@ -1998,7 +2006,7 @@ const pickPage = pick => picker.page.trim() || pageNameFrom(pick.title, pick.url
 
 /** A name for an element of `page` that is not taken there, such as Delete button 2. */
 function freeElementName(name, page) {
-  const taken = new Set(state.config.elements.filter(e => (e.page ?? '').trim() === page).map(e => libraryKey(e.name)));
+  const taken = new Set(lib.elements.filter(e => (e.page ?? '').trim() === page).map(e => libraryKey(e.name)));
   taken.add(libraryKey(page));
   let free = name;
   for (let n = 2; taken.has(libraryKey(free)); n++)
@@ -2008,7 +2016,7 @@ function freeElementName(name, page) {
 
 /** Adds a picked element to its page, with a name no other element of the page has. */
 function addPicked(pick) {
-  const list = state.config.elements;
+  const list = lib.elements;
   const page = pickPage(pick);
   const same = list.find(e => (e.page ?? '').trim() === page && e.target.trim() === pick.target);
   if (same) {
@@ -2025,7 +2033,7 @@ function addPicked(pick) {
 /** The elements of a scan, to choose from. Ones the page has already are not ticked. */
 function showScan(scan) {
   const page = pickPage(scan);
-  const have = new Set(state.config.elements.filter(e => (e.page ?? '').trim() === page).map(e => e.target.trim()));
+  const have = new Set(lib.elements.filter(e => (e.page ?? '').trim() === page).map(e => e.target.trim()));
   picker.scan = {
     page,
     elements: scan.elements.map(e => ({ ...e, have: have.has(e.target), add: !have.has(e.target) })),
@@ -2043,7 +2051,7 @@ function addScanned() {
   }
   let added = 0;
   for (const e of scan.elements.filter(e => e.add && !e.have)) {
-    state.config.elements.push({ page, name: freeElementName(e.name.trim() || 'Element', page), target: e.target });
+    lib.elements.push({ page, name: freeElementName(e.name.trim() || 'Element', page), target: e.target });
     added++;
   }
   picker.scan = null;
@@ -2315,23 +2323,18 @@ function planConfig() {
     config.testCases = cases;
   else
     delete config.testCases;
-  const elements = readyElements();
-  const methods = readyMethods();
-  if (elements.length)
-    config.elements = elements;
-  else
+  // Named elements and methods are made in Project home; a loaded config may have some.
+  if (!state.config.elements?.length)
     delete config.elements;
-  if (methods.length)
-    config.methods = methods;
-  else
+  if (!state.config.methods?.length)
     delete config.methods;
   return config;
 }
 
 /** Stops with a message when a test case is not finished, so that nothing is left out by surprise. */
 function checkTestCases(list) {
-  const elements = state.config.elements ?? [];
-  const methods = state.config.methods ?? [];
+  const elements = lib.elements ?? [];
+  const methods = lib.methods ?? [];
   const brokenElements = elements.filter((e, i) => (e.name || e.target) && elementProblem(e, i));
   const brokenMethods = methods.filter((m, i) => methodProblem(m, i) || m.steps.some(step => stepProblem(step, true)) || blockLayout(m.steps).problem);
   if (brokenElements.length || brokenMethods.length) {
@@ -2369,7 +2372,7 @@ function testCaseEditor(list, onChange, options = {}) {
     const info = actions[step.action];
     const problem = el('div', { class: 'problem', role: 'status' });
     const call = step.action === 'callMethod';
-    const calledParams = call ? (state.config.methods ?? []).find(m => m.name.trim() === (step.target ?? '').trim()) : null;
+    const calledParams = call ? (lib.methods ?? []).find(m => m.name.trim() === (step.target ?? '').trim()) : null;
     const targetInput = el('input', {
       type: 'text',
       value: step.target ?? '',
@@ -2377,11 +2380,11 @@ function testCaseEditor(list, onChange, options = {}) {
       list: call ? 'method-names' : 'element-names',
       'aria-label': `Step ${index + 1} ${call ? 'method' : 'element'}`,
       placeholder: call ? 'Method, such as Log in' : info.target === 'optional' ? 'element (optional)'
-        : (state.config.elements ?? []).some(e => e.name.trim()) ? 'Pick a named element (Login page > Login button), or type your own: label:Username, #id...'
+        : (lib.elements ?? []).some(e => e.name.trim()) ? 'Pick a named element (Login page > Login button), or type your own: label:Username, #id...'
         : 'Login button, label:Username, role:button:Log in, #id...',
       // Says what the step points at: a named element and its target, or the target typed here.
       title: call ? null : (() => {
-        const named = (state.config.elements ?? []).find(e => e.name.trim() && elementRefOf(e) === (step.target ?? '').trim().replace(/\s*>\s*/g, ' > '));
+        const named = (lib.elements ?? []).find(e => e.name.trim() && elementRefOf(e) === (step.target ?? '').trim().replace(/\s*>\s*/g, ' > '));
         return named ? `Named element: ${elementRefOf(named)} = ${named.target.trim()}` : (step.target ?? '').trim() ? 'Your own target, used as it is' : 'Pick a named element from the list, or type a target';
       })(),
       class: info.target === 'none' ? 'hidden-field' : '',
@@ -2560,8 +2563,8 @@ function testCaseEditor(list, onChange, options = {}) {
             } }, '+ Check'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run only when an element is visible', onclick: () => addBlock(newStep('ifVisible')) }, '+ If'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run once for each value. Use the value as ${item}.', onclick: () => addBlock({ action: 'forEach', target: '', value: '' }) }, '+ Loop'),
-            !methods && (state.config.methods ?? []).length ? el('button', { type: 'button', class: 'ghost small-button', title: 'Run the steps of a method', onclick: () => {
-              const only = state.config.methods.length === 1 ? state.config.methods[0].name.trim() : '';
+            !methods && (lib.methods ?? []).length ? el('button', { type: 'button', class: 'ghost small-button', title: 'Run the steps of a method', onclick: () => {
+              const only = lib.methods.length === 1 ? lib.methods[0].name.trim() : '';
               tc.steps.push({ action: 'callMethod', target: only, value: '' });
               changed(true);
               // With one method, it is already picked: go to its values.
@@ -2625,49 +2628,63 @@ function summary(list) {
 let testCaseEditorForm = null;
 function renderTestCases() {
   state.config.testCases ??= [];
-  state.config.elements ??= [];
-  state.config.methods ??= [];
-  // Steps from a config have no empty fields; the editor needs them.
-  for (const m of state.config.methods)
-    m.steps = m.steps.map(step => ({ target: '', value: '', ...step }));
+  // The create form uses the named elements and methods of a loaded config, if it has any,
+  // unless the test cases of a project are open in Project home.
+  if (!libOwner) {
+    lib = { elements: state.config.elements ?? [], methods: state.config.methods ?? [] };
+    updateLibraryLists();
+  }
   const list = state.config.testCases;
-  const changed = () => {
+  testCaseEditorForm = testCaseEditor(list, () => {
     updateRunTests();
     refresh();
-  };
-  testCaseEditorForm = testCaseEditor(list, changed);
-  // The steps of test cases and methods check the names, so they are checked again on each change.
-  const libraryChanged = () => {
-    updateLibraryLists();
-    elementCount.textContent = String(state.config.elements.filter(e => e.name.trim()).length);
-    methodCount.textContent = String(state.config.methods.filter(m => m.name.trim()).length);
-    changed();
-  };
+  });
+  const count = lib.elements.length + lib.methods.length;
+  $('testcases').replaceChildren(
+      count ? el('p', { class: 'muted small-text' }, `This config has ${lib.elements.length} named elements and ${lib.methods.length} methods, which its test cases can use. To change them, create the project, then open Add test cases in Project home.`) : null,
+      testCaseEditorForm);
+}
+
+/**
+ * The editors of the named elements and the methods, for Project home. `caseEditor` is the test
+ * case editor below them, drawn again when a name changes; `saved` is called after each change.
+ */
+function libraryEditors(caseEditor, saved) {
+  // Steps from a file have no empty fields; the editor needs them.
+  for (const m of lib.methods)
+    m.steps = m.steps.map(step => ({ target: '', value: '', ...step }));
   const elementCount = el('span', { class: 'count' });
   const methodCount = el('span', { class: 'count' });
-  const methodEditor = testCaseEditor(state.config.methods, () => {
+  const libraryChanged = () => {
+    updateLibraryLists();
+    elementCount.textContent = String(lib.elements.filter(e => e.name.trim()).length);
+    methodCount.textContent = String(lib.methods.filter(m => m.name.trim()).length);
+    saved();
+  };
+  const methodEditor = testCaseEditor(lib.methods, () => {
     libraryChanged();
-    testCaseEditorForm.render();
+    caseEditor().render();
   }, { kind: 'method' });
-  const elementEditor = elementsEditor(state.config.elements, () => {
+  const elementEditor = elementsEditor(lib.elements, () => {
     libraryChanged();
-    clearTimeout(renderTestCases.timer);
+    clearTimeout(libraryEditors.timer);
     // Re-render the steps when typing pauses, so the focus stays in the field.
-    renderTestCases.timer = setTimeout(() => {
+    libraryEditors.timer = setTimeout(() => {
       methodEditor.render();
-      testCaseEditorForm.render();
+      caseEditor().render();
     }, 600);
   });
   updateLibraryLists();
-  libraryChanged.call();
-  $('testcases').replaceChildren(
-      el('details', { class: 'lib-section', open: state.config.elements.length > 0 },
-          el('summary', {}, 'Named elements ', elementCount),
-          elementEditor),
-      el('details', { class: 'lib-section', open: state.config.methods.length > 0 },
-          el('summary', {}, 'Methods ', methodCount),
-          methodEditor),
-      testCaseEditorForm);
+  elementCount.textContent = String(lib.elements.filter(e => e.name.trim()).length);
+  methodCount.textContent = String(lib.methods.filter(m => m.name.trim()).length);
+  return [
+    el('details', { class: 'lib-section', open: true },
+        el('summary', {}, 'Named elements ', elementCount),
+        elementEditor),
+    el('details', { class: 'lib-section', open: lib.methods.length > 0 },
+        el('summary', {}, 'Methods ', methodCount),
+        methodEditor),
+  ];
 }
 
 let testCaseFileTarget = null;
@@ -2714,13 +2731,45 @@ function exportCasesCsv(list) {
   setStatus('Saved test-cases.csv. Edit it in Excel and import it again, or keep it with your project.', 'ok');
 }
 
-/** The test case editor of an opened project: write or import, preview the files, then add them. */
-function toggleProjectCases(project, card) {
+/** The test case editor of an opened project: its named elements and methods, then test cases to write or import, preview, and add. */
+async function toggleProjectCases(project, card) {
   if (card.casesArea) {
     card.casesArea = null;
+    if (libOwner === project.dir) {
+      libOwner = null;
+      lib = { elements: state.config.elements ?? [], methods: state.config.methods ?? [] };
+      updateLibraryLists();
+    }
     card.rerender();
     return;
   }
+  // The project's named elements and methods, from its qa-library.json.
+  let saved;
+  try {
+    saved = await (await api('/api/project/library', { projectDir: project.dir })).json();
+  } catch (error) {
+    showBanner(error.message);
+    return;
+  }
+  if (saved.errors.length)
+    showBanner(saved.errors.join(' '));
+  lib = { elements: saved.elements, methods: saved.methods };
+  libOwner = project.dir;
+  const saveState = el('span', { class: 'muted small-text', role: 'status' });
+  let saveTimer = null;
+  /** Saves the finished elements and methods in the project, when typing pauses. */
+  const saveLibrary = () => {
+    clearTimeout(saveTimer);
+    saveState.textContent = '';
+    saveTimer = setTimeout(async () => {
+      try {
+        await api('/api/project/library/save', { projectDir: project.dir, elements: readyElements(), methods: readyMethods() });
+        saveState.textContent = 'Saved in qa-library.json.';
+      } catch (error) {
+        saveState.textContent = `Not saved: ${error.message}`;
+      }
+    }, 800);
+  };
   const list = [];
   const result = el('div');
   const addButton = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => addCases(false) }, 'Add to the project');
@@ -2767,7 +2816,10 @@ function toggleProjectCases(project, card) {
   const editor = testCaseEditor(list, update, { compact: true });
   card.casesArea = el('div', { class: 'tc-area' },
       el('h3', {}, 'Add test cases'),
-      el('p', { class: 'muted small-text' }, 'Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared lists such as locators.json, which get new entries.'),
+      el('p', { class: 'muted small-text' }, 'Name the elements of each page once (pick them from the page, or scan it), and the steps you repeat as methods. They are saved in qa-library.json in the project. Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared ones such as Elements, Methods and locators.json.'),
+      ...libraryEditors(() => editor, saveLibrary),
+      saveState,
+      el('h4', {}, 'Test cases'),
       editor,
       el('div', { class: 'git-actions' }, addButton, previewButton),
       result);

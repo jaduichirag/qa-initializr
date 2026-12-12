@@ -15,7 +15,7 @@ import { parseResults, runnerOf, type TestResults } from './results.ts';
 import { onPath, scanProject } from './scan.ts';
 import { spawn } from 'node:child_process';
 import { readTestCaseFile, stepActions } from './testcases.ts';
-import { addTestCases, listProjectFiles, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
+import { addTestCases, listProjectFiles, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
 import { installJavaTools, missingJavaTools, useInstalledTools } from './tools.ts';
 import { browserName, Picker } from './picker.ts';
@@ -513,6 +513,15 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (pathname === '/api/project/testcases') {
         const result = addTestCases(project.dir, project.config, project.combo, body.testCases, body.dryRun === true, { elements: body.elements, methods: body.methods });
         sendJson(res, 200, result);
+        return;
+      }
+      if (pathname === '/api/project/library') {
+        sendJson(res, 200, readLibrary(project.dir));
+        return;
+      }
+      if (pathname === '/api/project/library/save') {
+        saveLibrary(project.dir, body.elements, body.methods);
+        sendJson(res, 200, { saved: true });
         return;
       }
       if (pathname === '/api/project/files') {

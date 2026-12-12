@@ -891,6 +891,20 @@ describe('project files and test cases', () => {
       assert.equal(fs.readFileSync(path.join(projectDir, 'tests/login.spec.ts'), 'utf8'), '// changed\n');
       assert.match((await post('/api/project/testcases', { projectDir, testCases: [{ title: 'x', steps: [] }] })).json.error, /at least one step/);
 
+      // Named elements and methods are kept in the project's qa-library.json.
+      assert.deepEqual((await post('/api/project/library', { projectDir })).json, { elements: [], methods: [], errors: [] });
+      const elements = [{ page: 'Login page', name: 'Log in button', target: 'role:button:Log in' }];
+      const methods = [{ name: 'Log in', steps: [{ action: 'click', target: 'Login page > Log in button' }] }];
+      assert.equal((await post('/api/project/library/save', { projectDir, elements, methods })).status, 200);
+      assert.deepEqual(JSON.parse(fs.readFileSync(path.join(projectDir, 'qa-library.json'), 'utf8')).elements, elements);
+      const library = (await post('/api/project/library', { projectDir })).json;
+      assert.deepEqual([library.elements, library.methods.map((m: any) => m.name), library.errors], [elements, ['Log in'], []]);
+      assert.match((await post('/api/project/library/save', { projectDir, elements: [...elements, { page: 'Login page', name: 'Log in button', target: '#login' }] })).json.error, /another element of Login page/);
+      fs.writeFileSync(path.join(projectDir, 'qa-library.json'), '{ broken');
+      assert.match((await post('/api/project/library', { projectDir })).json.errors[0], /not valid JSON/);
+      assert.equal((await post('/api/project/library/save', { projectDir, elements: [], methods: [] })).status, 200);
+      assert.ok(!fs.existsSync(path.join(projectDir, 'qa-library.json')), 'an empty library removes the file');
+
       // The tests cannot run before the packages are installed, and the page is told why.
       fs.rmSync(path.join(projectDir, 'node_modules'), { recursive: true });
       const notInstalled = await post('/api/project/test', { projectDir });
@@ -905,6 +919,14 @@ describe('project files and test cases', () => {
       await server.close();
       fs.rmSync(parent, { recursive: true, force: true });
     }
+  });
+
+  it('keeps the named elements and methods of a config in the new project', () => {
+    const combo = combos.find(c => c.id === 'playwright-typescript')!;
+    const elements = [{ page: 'Login page', name: 'Username', target: 'label:Username' }];
+    const plan = buildPlan({ ...defaultConfig(combo), projectName: 'x', elements, methods: [] }, combo);
+    assert.deepEqual(JSON.parse(plan.files.find(f => f.path === 'qa-library.json')!.content).elements, elements);
+    assert.ok(!buildPlan({ ...defaultConfig(combo), projectName: 'x' }, combo).files.some(f => f.path === 'qa-library.json'));
   });
 
   it('refuses test cases for a project without the files they need', async () => {

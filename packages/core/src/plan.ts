@@ -4,7 +4,7 @@ import { playwrightNodeFiles } from './templates/playwrightNode.ts';
 import { pythonFiles } from './templates/python.ts';
 import { rubyFiles } from './templates/ruby.ts';
 import { seleniumNodeFiles } from './templates/seleniumNode.ts';
-import { testCaseFiles } from './testcases.ts';
+import { libraryComment, libraryFileName, testCaseFiles } from './testcases.ts';
 import type { Combo, Platform, PlannedCommand, ProjectConfig, ProjectPlan } from './types.ts';
 
 function cmd(label: string, command: string, ...args: string[]): PlannedCommand {
@@ -17,6 +17,17 @@ export function currentPlatform(): Platform {
 
 export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platform = currentPlatform()): ProjectPlan {
   const plan = buildTemplatePlan(config, combo, platform);
+  // Named elements and methods stay with the project, to change and use them in Project home.
+  if (config.elements?.length || config.methods?.length) {
+    plan.files.push({
+      path: libraryFileName,
+      content: JSON.stringify({
+        $comment: libraryComment,
+        elements: config.elements ?? [],
+        methods: config.methods ?? [],
+      }, null, 2) + '\n',
+    });
+  }
   if (!config.testCases?.length)
     return plan;
   // Test cases become tests next to the template files. Shared files, such as the

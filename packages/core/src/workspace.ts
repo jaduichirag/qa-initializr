@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { missingSupport, testCaseFiles, validateLibrary, validateTestCases } from './testcases.ts';
+import { libraryComment, libraryFileName, missingSupport, testCaseFiles, validateLibrary, validateTestCases, type NamedElement, type TestMethod } from './testcases.ts';
 import type { Combo, ProjectConfig } from './types.ts';
 
 /** Folders that hold installed packages, build output or reports: never listed, read or written. */
@@ -116,6 +116,40 @@ export interface AddedTestCases {
  * Existing files are kept: new files get a free name, and shared files are merged.
  * With `dryRun`, nothing is written.
  */
+
+/** The named elements and methods saved in a project, or none. */
+export function readLibrary(projectDir: string): { elements: NamedElement[], methods: TestMethod[], errors: string[] } {
+  const file = projectFile(projectDir, libraryFileName);
+  if (!fs.existsSync(file))
+    return { elements: [], methods: [], errors: [] };
+  let raw: any;
+  try {
+    raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return { elements: [], methods: [], errors: [`${libraryFileName} is not valid JSON. Fix it in the editor, or delete it to start again.`] };
+  }
+  const lib = validateLibrary(raw?.elements, raw?.methods);
+  return { elements: lib.elements, methods: lib.methods, errors: lib.errors.map(e => `${libraryFileName}: ${e}`) };
+}
+
+/** Saves the named elements and methods in the project, in a file people can read and commit. */
+export function saveLibrary(projectDir: string, elements: unknown, methods: unknown): void {
+  const lib = validateLibrary(elements, methods);
+  if (lib.errors.length)
+    throw new WorkspaceError(lib.errors.join('\n'));
+  const file = projectFile(projectDir, libraryFileName);
+  if (!lib.elements.length && !lib.methods.length) {
+    if (fs.existsSync(file))
+      fs.rmSync(file);
+    return;
+  }
+  fs.writeFileSync(file, JSON.stringify({
+    $comment: libraryComment,
+    elements: lib.elements,
+    methods: lib.methods,
+  }, null, 2) + '\n');
+}
+
 export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean, library: { elements?: unknown, methods?: unknown } = {}): AddedTestCases {
   const lib = validateLibrary(library.elements, library.methods);
   const { testCases, errors } = validateTestCases(input, lib.methods);

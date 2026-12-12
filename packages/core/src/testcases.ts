@@ -4114,6 +4114,10 @@ end
  * Files that generated tests need in a project that the tool did not create.
  * Returns what is missing, so the page can say why test cases cannot be added there.
  */
+/** The file of a project that keeps its named elements and methods, to use them again in Project home. */
+export const libraryFileName = 'qa-library.json';
+export const libraryComment = 'The named elements (by page) and methods of the test cases. qa-initializr reads and writes this file.';
+
 export function missingSupport(config: ProjectConfig, existing: (path: string) => string | null): string[] {
   const node = config.language === 'typescript' || config.language === 'javascript';
   const ext = config.language === 'typescript' ? 'ts' : 'js';

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { combos } from '../src/catalog.ts';
 import { defaultConfig } from '../src/config.ts';
-import { readOwnJavaLayout } from '../src/layout.ts';
+import { readOwnJavaLayout, readOwnPythonLayout } from '../src/layout.ts';
 import { addTestCases, ownLayoutOf } from '../src/workspace.ts';
 
 /** Writes files into a new folder and returns it. */
@@ -105,11 +105,65 @@ describe('projects of their own', () => {
   it('says when a project of its own is not Selenium Java yet', () => {
     const dir = project({ 'tests/test_a.py': 'def test_a():\n    pass\n' });
     try {
-      const python = combos.find(c => c.id === 'selenium-python')!;
+      const python = combos.find(c => c.id === 'selenium-csharp')!;
       assert.deepEqual(ownLayoutOf(dir, { ...defaultConfig(python), projectName: 'p' }), []);
-      assert.throws(() => addTestCases(dir, { ...defaultConfig(python), projectName: 'p' }, python, testCases, true, library), /pages\/base_page\.py/);
+      assert.throws(() => addTestCases(dir, { ...defaultConfig(python), projectName: 'p' }, python, testCases, true, library), /BasePage\.cs/);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Python projects of their own', () => {
+  const pyCombo = combos.find(c => c.id === 'selenium-python')!;
+  const pyConfig = { ...defaultConfig(pyCombo), projectName: 'own' };
+  const conftest = 'import pytest\nfrom selenium import webdriver\n\n\n@pytest.fixture\ndef browser():\n    driver = webdriver.Chrome()\n    yield driver\n    driver.quit()\n';
+  const dataCase = [{ ...testCases[0], steps: [...testCases[0].steps, { action: 'fill', target: 'label:Username', value: '${user}' }], data: { columns: ['user'], rows: [['admin'], ['guest']] } }];
+
+  it('uses the driver fixture that the tests take, and the page folder they import from', () => {
+    const dir = project({
+      'conftest.py': conftest,
+      'pages/login_page.py': 'class LoginPage:\n    pass\n',
+      'tests/test_login.py': 'from pages.login_page import LoginPage\n\n\ndef test_login(browser):\n    LoginPage()\n',
+    });
+    assert.deepEqual(readOwnPythonLayout(dir), { testsDir: 'tests', pagesDir: 'pages', pagesModule: 'pages', style: { kind: 'fixture', fixture: 'browser' } });
+    const result = addTestCases(dir, pyConfig, pyCombo, dataCase, false, library);
+    assert.deepEqual(result.files.map(f => f.path), ['pages/steps_page.py', 'pages/elements.py', 'tests/test_log_in_as_admin_admin.py', 'tests/test_log_in_as_admin_guest.py']);
+    const test = result.files[2].content;
+    assert.match(test, /^def test_log_in_as_admin_admin\(browser\) -> None:$/m);
+    assert.match(test, /steps = StepsPage\(browser\)/);
+    assert.match(test, /^from pages import elements$/m);
+    assert.match(fs.readFileSync(path.join(dir, 'pages/steps_page.py'), 'utf8'), /class StepsPage:/);
+    assert.ok(ownLayoutOf(dir, pyConfig)!.some(line => line.includes('browser fixture')));
+  });
+
+  it('writes test classes with usefixtures, or with the base class, and self.driver', () => {
+    const fixtures = project({
+      'tests/conftest.py': 'import pytest\nfrom selenium import webdriver\n\n\n@pytest.fixture(scope="class")\ndef setup(request):\n    request.cls.driver = webdriver.Chrome()\n',
+      'src/pageObjects/LoginPage.py': 'class LoginPage:\n    pass\n',
+      'tests/test_login.py': 'import pytest\nfrom src.pageObjects.LoginPage import LoginPage\n\n\n@pytest.mark.usefixtures("setup")\nclass TestLogin:\n    def test_login(self):\n        self.driver.get("/")\n',
+    });
+    const test = addTestCases(fixtures, pyConfig, pyCombo, testCases, false, library).files.find(f => f.path.startsWith('tests/'))!.content;
+    assert.match(test, /^@pytest\.mark\.usefixtures\("setup"\)\nclass TestLogInAsAdmin:$/m);
+    assert.match(test, /steps = StepsPage\(self\.driver\)/);
+    assert.match(test, /^from src\.pageObjects import elements$/m);
+
+    const base = project({
+      'utilities/base_class.py': 'import pytest\n\n\n@pytest.mark.usefixtures("setup")\nclass BaseClass:\n    pass\n',
+      'conftest.py': 'import pytest\nfrom selenium import webdriver\n\n\n@pytest.fixture(scope="class")\ndef setup(request):\n    request.cls.driver = webdriver.Chrome()\n',
+      'tests/test_home.py': 'from utilities.base_class import BaseClass\n\n\nclass TestHome(BaseClass):\n    def test_home(self):\n        self.driver.get("/")\n',
+    });
+    const baseTest = addTestCases(base, pyConfig, pyCombo, testCases, false, library).files.find(f => f.path.startsWith('tests/'))!.content;
+    assert.match(baseTest, /^from utilities\.base_class import BaseClass$/m);
+    assert.match(baseTest, /^class TestLogInAsAdmin\(BaseClass\):$/m);
+  });
+
+  it('opens Chrome in each test when no fixture is found, and leaves files of the project alone', () => {
+    const dir = project({ 'tests/test_a.py': 'def test_a():\n    assert True\n', 'pages/steps_page.py': '# mine\n' });
+    assert.throws(() => addTestCases(dir, pyConfig, pyCombo, testCases, false, library), /steps_page\.py is already in the project/);
+    fs.rmSync(path.join(dir, 'pages/steps_page.py'));
+    const result = addTestCases(dir, pyConfig, pyCombo, testCases, false, library);
+    assert.match(result.files.find(f => f.path.startsWith('tests/test_log'))!.content, /def driver\(\):\n    browser = webdriver\.Chrome\(\)/);
+    assert.ok(result.notes.some(note => note.includes('opens Chrome itself')));
   });
 });

@@ -12,6 +12,14 @@ import path from 'node:path';
  * An element the user clicked (kind pick), or the elements of a whole page (kind scan, in
  * `elements`), with the address and title of the page.
  */
+/** What the targets of named elements find on the page in the picker window. */
+export interface ElementCheck {
+  url: string;
+  title: string;
+  /** For each target: the elements found, how many are shown, the frames they are in (none: the page), and whether the target is not valid. */
+  results: Array<{ target: string, count: number, shown: number, frames: string[], error: boolean }>;
+}
+
 export interface PickedElement {
   /** A number that counts up, so the page asks only for newer picks. */
   id: number;
@@ -188,6 +196,8 @@ export class Picker {
   private listeners = new Set<() => void>();
   private attached = new Set<string>();
   private sessions: string[] = [];
+  /** The pages and frames of each tab, as the browser numbers them. */
+  private contexts = new Map<string, Set<number>>();
   private binding = `__qaPick_${randomBytes(6).toString('hex')}`;
   /** Recording goes on in the pages that a recorded click opens. */
   private mode: 'pick' | 'record' = 'pick';
@@ -266,8 +276,15 @@ export class Picker {
       // Each page and frame, also the ones that loaded before the picker was added.
       // The browser can miss the binding in a page that loads while the picker is added, so each
       // page and frame gets it here too.
+      if (method === 'Runtime.executionContextDestroyed' && sessionId)
+        this.contexts.get(sessionId)?.delete(params.executionContextId);
+      if (method === 'Runtime.executionContextsCleared' && sessionId)
+        this.contexts.get(sessionId)?.clear();
       if (method === 'Runtime.executionContextCreated' && params.context.auxData?.isDefault && sessionId) {
         const contextId = params.context.id;
+        if (!this.contexts.has(sessionId))
+          this.contexts.set(sessionId, new Set());
+        this.contexts.get(sessionId)!.add(contextId);
         void cdp.send('Runtime.addBinding', { name: this.binding, executionContextId: contextId }, sessionId).catch(() => {})
           .then(() => cdp.send('Runtime.evaluate', { expression: this.source(), contextId }, sessionId))
           .then(() => this.mode === 'record' ? cdp.send('Runtime.evaluate', { expression: `window[${JSON.stringify(`${this.binding}Mode`)}]?.('record', true)`, contextId }, sessionId) : null)
@@ -421,6 +438,64 @@ export class Picker {
       }
     }
     return false;
+  }
+
+  /**
+   * What each target finds in the tab in front, in the page and its frames: how many elements,
+   * how many of them are shown, and the frames they are in. Null when no page can be checked.
+   */
+  async count(targets: string[]): Promise<ElementCheck | null> {
+    if (!this.cdp)
+      return null;
+    const call = `window[${JSON.stringify(`${this.binding}Count`)}]`;
+    const expression = `typeof ${call} === 'function' ? ${call}(${JSON.stringify(targets)}) : null`;
+    // The tab in front is visible; else the newest tab.
+    const sessions = [...this.sessions].reverse();
+    let front = sessions[0];
+    for (const sessionId of sessions) {
+      try {
+        const { result } = await this.cdp.send('Runtime.evaluate', { expression: 'document.visibilityState', returnByValue: true }, sessionId);
+        if (result.value === 'visible') {
+          front = sessionId;
+          break;
+        }
+      } catch {
+        // A closed tab.
+      }
+    }
+    if (!front)
+      return null;
+    const check: ElementCheck = { url: '', title: '', results: targets.map(target => ({ target, count: 0, shown: 0, frames: [], error: false })) };
+    let any = false;
+    for (const contextId of this.contexts.get(front) ?? []) {
+      let found: any;
+      try {
+        found = (await this.cdp.send('Runtime.evaluate', { expression, contextId, returnByValue: true }, front)).result.value;
+      } catch {
+        continue;
+      }
+      if (!found || !Array.isArray(found.counts))
+        continue;
+      any = true;
+      if (found.top) {
+        check.url = String(found.url ?? '');
+        check.title = String(found.title ?? '');
+      }
+      found.counts.forEach((counted: any, i: number) => {
+        const result = check.results[i];
+        if (!result)
+          return;
+        if (counted.count < 0) {
+          result.error = true;
+          return;
+        }
+        result.count += counted.count;
+        result.shown += counted.shown;
+        if (counted.count > 0 && !found.top)
+          result.frames.push(String(found.frame || 'iframe'));
+      });
+    }
+    return any ? check : null;
   }
 
   /** For tests: runs JavaScript in the first tab and returns its value. */

@@ -2064,7 +2064,7 @@ function updateLibraryLists() {
 
 /** The picker's browser window. It outlives a re-render of the editor, so it is kept here. */
 const picker = { running: false, opening: false, scanning: false, after: 0, status: '', browser: '', polling: false, url: '', page: '', scan: null,
-  recording: false, recordCase: null, recordFrame: '' };
+  recording: false, recordCase: null, recordTarget: null, recordFrame: '' };
 /** The test cases of the project open in Project home, that the recorder adds a test case to. */
 let recordInto = null;
 let pickerChanged = () => {};
@@ -2212,37 +2212,72 @@ async function openPicker(address) {
 }
 
 /** Starts recording a new test case from what is done in the picker window. */
-async function startRecording() {
-  if (!recordInto) {
+/**
+ * Records steps: into a new test case, or, with `into`, at the end of a test case or a method
+ * that is there, with the render and change functions of its editor.
+ */
+async function startRecording(into = null) {
+  if (picker.recording) {
+    showBanner(`Already recording "${recordName(picker.recordCase)}". Stop it first.`);
+    return;
+  }
+  if (!picker.running) {
+    picker.status = 'Open a page of your app with Pick from page first, then record.';
+    pickerChanged(false);
+    if (into)
+      showBanner(picker.status);
+    return;
+  }
+  if (!into && !recordInto) {
     picker.status = 'Open Add test cases of a project in Project home first.';
     pickerChanged(false);
     return;
   }
-  const taken = new Set(recordInto.list.map(c => c.title));
-  let title = 'Recorded test';
-  for (let n = 2; taken.has(title); n++)
-    title = `Recorded test ${n}`;
-  const testCase = { title, steps: [] };
+  let testCase = into?.item;
+  if (!testCase) {
+    const taken = new Set(recordInto.list.map(c => c.title));
+    let title = 'Recorded test';
+    for (let n = 2; taken.has(title); n++)
+      title = `Recorded test ${n}`;
+    testCase = { title, steps: [] };
+  }
+  const target = into ?? { render: recordInto.render, changed: recordInto.changed };
   // Ready before the window starts: its first step, which opens the page, comes at once.
-  Object.assign(picker, { recording: true, recordCase: testCase, recordFrame: '' });
+  Object.assign(picker, { recording: true, recordCase: testCase, recordTarget: target, recordFrame: '' });
   try {
     await api('/api/picker/record', { record: true });
   } catch (error) {
-    Object.assign(picker, { recording: false, recordCase: null, status: error.message });
+    Object.assign(picker, { recording: false, recordCase: null, recordTarget: null, status: error.message });
     pickerChanged(false);
     return;
   }
-  recordInto.list.splice(recordInto.list.length, 0, testCase);
-  Object.assign(picker, { status: `Recording "${title}". Use the page in the picker window: each click, typed text and choice becomes a step, and each element gets a name on its page. Click Check a text there to add a check.` });
-  recordInto.render();
+  if (!into)
+    recordInto.list.splice(recordInto.list.length, 0, testCase);
+  const name = recordName(testCase);
+  picker.status = into
+    ? `Recording more steps into "${name}". Use the page in the picker window: each click, typed text and choice is added at the end. Click Check a text there to add a check.`
+    : `Recording "${name}". Use the page in the picker window: each click, typed text and choice becomes a step, and each element gets a name on its page. Click Check a text there to add a check.`;
+  redrawCaseEditors();
   pickerChanged(false);
 }
+
+/** The editors of test cases and methods on the page, drawn again when recording starts or stops. */
+const caseEditorRedraws = new Set();
+function redrawCaseEditors() {
+  for (const redraw of [...caseEditorRedraws])
+    redraw();
+}
+
+/** The title of a test case, or the name of a method. */
+const recordName = item => item.title ?? item.name ?? '';
 
 /** Stops recording; `tell` asks the picker window to stop too. */
 async function stopRecording(tell = true) {
   const testCase = picker.recordCase;
-  Object.assign(picker, { recording: false, recordCase: null });
-  picker.status = testCase ? `Recorded "${testCase.title}" with ${testCase.steps.length} step${testCase.steps.length === 1 ? '' : 's'}. Give it a better title, check its steps, then add it to the project.` : '';
+  const target = picker.recordTarget;
+  Object.assign(picker, { recording: false, recordCase: null, recordTarget: null });
+  picker.status = testCase ? `Recorded "${recordName(testCase)}" with ${testCase.steps.length} step${testCase.steps.length === 1 ? '' : 's'}. Check its steps${testCase.title?.startsWith('Recorded test') ? ', give it a better title' : ''}, then add it to the project.` : '';
+  redrawCaseEditors();
   pickerChanged(false);
   if (tell)
     await api('/api/picker/record', { record: false }).catch(() => {});
@@ -2251,7 +2286,8 @@ async function stopRecording(tell = true) {
 /** A step that the recorder sent: its element gets a name on its page, and the step goes to the recorded test case. */
 function addRecorded(step) {
   const testCase = picker.recordCase;
-  if (!testCase || !recordInto)
+  const target = picker.recordTarget;
+  if (!testCase || !target)
     return;
   if (step.action === 'open') {
     // Each tab of the picker window says where it is: the test starts at the first one.
@@ -2276,9 +2312,9 @@ function addRecorded(step) {
       testCase.steps.pop();
     testCase.steps.push({ action: step.action, target: ref, value: step.action === 'click' || step.action === 'check' || step.action === 'uncheck' ? '' : step.value });
   }
-  picker.status = `Recording "${testCase.title}": ${testCase.steps.length} step${testCase.steps.length === 1 ? '' : 's'}.`;
-  recordInto.render();
-  recordInto.changed();
+  picker.status = `Recording "${recordName(testCase)}": ${testCase.steps.length} step${testCase.steps.length === 1 ? '' : 's'}.`;
+  target.render();
+  target.changed();
 }
 
 async function scanPicker() {
@@ -2314,6 +2350,7 @@ function pickerBar() {
           el('button', { type: 'button', class: 'small-button', disabled: picker.opening, title: 'Opens the page in Chrome or Edge. Click an element there to add it here.', onclick: () => openPicker(address.value) },
               picker.opening ? 'Opening...' : picker.running ? 'Open in a new tab' : 'Pick from page'),
           picker.running && !picker.recording ? el('button', { type: 'button', class: 'small-button', disabled: picker.scanning, title: 'Lists the elements of the page that is open in the picker window, to choose which to add.', onclick: scanPicker }, 'Scan page') : null,
+          picker.running && !picker.recording && checkList?.length ? el('button', { type: 'button', class: 'small-button', title: 'Checks that each named element is found, once, on the page that is open in the picker window.', onclick: () => checkElements(checkList) }, 'Check elements') : null,
           picker.running ? el('button', { type: 'button', class: picker.recording ? 'primary small-button' : 'small-button', title: picker.recording ? 'Stops recording.' : 'Records a new test case: what you do in the picker window becomes its steps.',
             onclick: () => picker.recording ? stopRecording() : startRecording() }, picker.recording ? 'Stop recording' : 'Record steps') : null,
           picker.recording ? el('button', { type: 'button', class: 'small-button', title: 'The next element you click in the picker window adds a check that its text is shown.', onclick: async () => {
@@ -2381,9 +2418,65 @@ function scanList() {
       } }, 'Cancel')));
 }
 
+/** What the last check found for each element, by its page, name and target: a change of target drops it. */
+const elementChecks = new Map();
+/** The elements of the editor that is open, for Check elements. */
+let checkList = null;
+const checkKey = element => `${libraryKey(element.page ?? '')}>${libraryKey(element.name)}|${element.target.trim()}`;
+
+/** Checks the elements on the page that is open in the picker window, and says what each target finds. */
+async function checkElements(elements, where) {
+  const checked = elements.filter(e => e.target.trim());
+  if (!checked.length) {
+    picker.status = 'There are no elements with a target to check.';
+    pickerChanged(false);
+    return;
+  }
+  picker.status = 'Checking...';
+  pickerChanged(false);
+  try {
+    const answer = await (await api('/api/picker/count', { targets: checked.map(e => e.target.trim()) })).json();
+    const tally = { found: 0, none: 0, several: 0, hidden: 0, bad: 0 };
+    answer.results.forEach((result, i) => {
+      elementChecks.set(checkKey(checked[i]), result);
+      if (result.error)
+        tally.bad++;
+      else if (!result.count)
+        tally.none++;
+      else if (result.count > 1)
+        tally.several++;
+      else if (!result.shown)
+        tally.hidden++;
+      else
+        tally.found++;
+    });
+    const parts = [`${tally.found} found`, tally.none && `${tally.none} not found`, tally.several && `${tally.several} found more than once`,
+      tally.hidden && `${tally.hidden} not shown`, tally.bad && `${tally.bad} not valid`].filter(Boolean);
+    picker.status = `Checked ${checked.length} element${checked.length === 1 ? '' : 's'}${where ? ` of ${where}` : ''} on "${answer.title || answer.url}": ${parts.join(', ')}.`;
+  } catch (error) {
+    picker.status = error.message;
+  }
+  pickerChanged(false);
+}
+
+/** A mark of what the last check found for an element. */
+function checkMark(element) {
+  const result = elementChecks.get(checkKey(element));
+  if (!result)
+    return null;
+  const frames = result.frames.length ? ` (in ${[...new Set(result.frames)].join(', ')})` : '';
+  const [kind, text, title] = result.error ? ['bad', 'Not valid', 'The target is not a valid CSS selector or XPath.']
+    : !result.count ? ['bad', 'Not found', 'No element on the page in the picker window matches this target. Pick the element again, or fix the target.']
+    : result.count > 1 ? ['warn', `Finds ${result.count}`, 'More than one element matches, so a test may use the wrong one. Pick the element again for a target that finds only it.']
+    : !result.shown ? ['warn', 'Not shown', 'One element matches, but it is hidden now. It may show later, such as after a click.']
+    : ['ok', 'Found', 'Exactly one element matches.'];
+  return el('span', { class: `check-mark ${kind}`, title: `${title}${frames ? ` It is in a frame${frames}.` : ''}` }, `${text}${frames}`);
+}
+
 /** The editor of the named elements: a group for each page, with a name and a target on each row. */
 function elementsEditor(list, onChange) {
   const root = el('div', { class: 'lib-editor' });
+  checkList = list;
   pickerChanged = added => {
     render();
     if (added)
@@ -2422,6 +2515,7 @@ function elementsEditor(list, onChange) {
           render();
           onChange();
         } }, '✕'),
+        checkMark(element),
         problem);
     row.mark = mark;
     mark();
@@ -2467,7 +2561,9 @@ function elementsEditor(list, onChange) {
                   row.mark?.();
                 onChange();
               } }),
-            el('span', { class: 'count' }, String(elements.length)))
+            el('span', { class: 'count' }, String(elements.length)),
+            picker.running && !picker.recording ? el('button', { type: 'button', class: 'ghost small-button', title: `Checks that each element of ${page} is found, once, on the page that is open in the picker window.`,
+              onclick: () => checkElements(elements, page) }, 'Check on the open page') : null)
         : el('div', { class: 'page-head' }, el('span', { class: 'muted small-text' }, list.some(e => (e.page ?? '').trim()) ? 'Without a page' : ''));
       const pageProblemLine = el('div', { class: 'problem', role: 'status' }, page ? pageProblem(page) : '');
       return el('div', { class: 'page-group', 'data-page': page }, head, pageProblemLine, rows, addHere);
@@ -2539,6 +2635,9 @@ const newStep = (action = 'click') => ({ action, target: '', value: '' });
  */
 function testCaseEditor(list, onChange, options = {}) {
   const root = el('div', { class: 'tc-editor' });
+  // Drawn again when recording starts or stops, while it is on the page.
+  const redraw = () => root.isConnected ? render() : caseEditorRedraws.delete(redraw);
+  caseEditorRedraws.add(redraw);
   // Methods use the same editor: a name and inputs instead of a title.
   const methods = options.kind === 'method';
   const titleOf = tc => (methods ? tc.name : tc.title) ?? '';
@@ -2747,6 +2846,10 @@ function testCaseEditor(list, onChange, options = {}) {
             } }, '+ Check'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run only when an element is visible', onclick: () => addBlock(newStep('ifVisible')) }, '+ If'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run once for each value. Use the value as ${item}.', onclick: () => addBlock({ action: 'forEach', target: '', value: '' }) }, '+ Loop'),
+            picker.recording && picker.recordCase === tc
+              ? el('button', { type: 'button', class: 'primary small-button', title: 'Stops recording.', onclick: () => stopRecording() }, 'Stop recording')
+              : !picker.recording && recordInto ? el('button', { type: 'button', class: 'ghost small-button', title: `Records more steps at the end of this ${what}: what you do in the picker window is added here.`,
+                onclick: () => startRecording({ item: tc, render, changed: onChange }) }, 'Record here') : null,
             !methods && !tc.data ? el('button', { type: 'button', class: 'ghost small-button', title: 'Run this test once for each row of data, such as several users. Use each column in the steps as ${username}.', onclick: () => {
               tc.data = { columns: ['username', 'password'], columnsText: 'username, password', rows: [['', '']] };
               changed(true);
@@ -2911,10 +3014,16 @@ function downloadTemplate() {
 }
 
 function exportCasesCsv(list) {
-  const rows = [['Title', 'Action', 'Target', 'Value']];
+  // Test data: a column for each data column, such as ${username}, filled on "Data row" rows.
+  const dataColumns = [...new Set(list.flatMap(tc => dataOf(tc)?.columns ?? []))];
+  const rows = [['Title', 'Action', 'Target', 'Value', ...dataColumns.map(c => `\${${c}}`)]];
+  const blank = dataColumns.map(() => '');
   for (const tc of list) {
     for (const step of tc.steps)
-      rows.push([tc.title, step.action, step.target ?? '', step.value ?? '']);
+      rows.push([tc.title, step.action, step.target ?? '', step.value ?? '', ...blank]);
+    const data = dataOf(tc);
+    for (const row of data?.rows ?? [])
+      rows.push([tc.title, 'Data row', '', '', ...dataColumns.map(c => row[data.columns.indexOf(c)] ?? '')]);
   }
   download('test-cases.csv', new Blob(['\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' }));
   setStatus('Saved test-cases.csv. Edit it in Excel and import it again, or keep it with your project.', 'ok');
@@ -3005,14 +3114,15 @@ async function toggleProjectCases(project, card) {
       setBusy(false);
     }
   }
-  const editor = testCaseEditor(list, update, { compact: true });
+  // Set before the editor draws its cards, which have Record here buttons.
   recordInto = { list, render: () => editor.render(), changed: update };
+  const editor = testCaseEditor(list, update, { compact: true });
   card.casesArea = el('div', { class: 'tc-area' },
       el('h3', {}, 'Add test cases'),
       el('p', { class: 'muted small-text' }, 'Name the elements of each page once (pick them from the page, or scan it), and the steps you repeat as methods. They are saved in qa-library.json in the project. Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared ones such as Elements, Methods and locators.json.'),
       saved.layout ? (saved.layout.length
         ? el('div', { class: 'own-layout' }, el('p', {}, el('strong', {}, 'Your own project. '), 'New tests follow its layout:'), el('ul', {}, saved.layout.map(line => el('li', {}, line))))
-        : el('p', { class: 'banner-note' }, 'This project was not created by this tool, and test cases can be added only to Selenium Java projects of your own for now. Named elements and methods are still saved here.')) : null,
+        : el('p', { class: 'banner-note' }, 'This project was not created by this tool, and test cases can be added only to Selenium Java and Selenium Python projects of your own for now. Named elements and methods are still saved here.')) : null,
       ...libraryEditors(() => editor, saveLibrary),
       saveState,
       el('h4', {}, 'Test cases'),

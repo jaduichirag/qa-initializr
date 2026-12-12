@@ -4317,6 +4317,8 @@ export function rowsToTestCases(rows: string[][]): { testCases: TestCase[], erro
   if (stepsCol < 0 && keywordCol < 0 && expectedCol < 0)
     return { testCases: [], errors: [`No steps column found. Name one column "Steps" (and optionally "Expected Result"). Columns found: ${rows[0].join(', ')}.`] };
 
+  // Test data: columns named like ${username}, filled on "Data row" rows.
+  const dataCols = rows[0].map((h, k) => [/^\s*\$\{\s*([A-Za-z][A-Za-z0-9_]{0,39})\s*\}\s*$/.exec(h)?.[1], k] as const).filter((c): c is readonly [string, number] => !!c[0]);
   const testCases: TestCase[] = [];
   const errors: string[] = [];
   let current: TestCase | null = null;
@@ -4329,6 +4331,15 @@ export function rowsToTestCases(rows: string[][]): { testCases: TestCase[], erro
     }
     if (!current) {
       errors.push(`Row ${i + 2} has steps but no test case title above it.`);
+      return;
+    }
+    const marker = cell(keywordCol >= 0 ? keywordCol : stepsCol).toLowerCase().replace(/\s+/g, ' ');
+    const dataCells = dataCols.map(([, k]) => (row[k] ?? '').trim());
+    if (dataCols.length && (marker === 'data row' || marker === 'data' || (!marker && !cell(targetCol) && !cell(valueCol) && !cell(expectedCol) && dataCells.some(Boolean)))) {
+      if (dataCells.some(Boolean)) {
+        const data: TestData = current.data ??= { columns: dataCols.map(([name]) => name), rows: [] };
+        data.rows.push(dataCells);
+      }
       return;
     }
     if (keywordCol >= 0) {
@@ -4346,6 +4357,12 @@ export function rowsToTestCases(rows: string[][]): { testCases: TestCase[], erro
     if (!testCase.steps.length)
       testCase.steps.push({ action: 'note', value: 'Write the steps of this test case.' });
     testCase.steps = safeSteps(testCase.steps);
+    // A test case keeps the data columns that its rows fill in.
+    const data: TestData | undefined = testCase.data;
+    if (data) {
+      const kept = data.columns.map((_, k) => k).filter(k => data.rows.some(row => row[k]));
+      testCase.data = { columns: kept.map(k => data.columns[k]), rows: data.rows.map(row => kept.map(k => row[k])) };
+    }
   }
   return { testCases: testCases.slice(0, maxCases), errors: testCases.length > maxCases ? [...errors, `Only the first ${maxCases} test cases were read.`] : errors };
 }
@@ -4740,6 +4757,132 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), ste
     }
     if (!layout.base)
       notes.push('No base test class was found, so each test opens Chrome itself. Change the test to extend your base test, if you have one.');
+    return { files, notes };
+  });
+}
+
+/** StepsPage without BasePage: it has its own wait, and opens paths against BASE_URL or the open page. */
+function ownPythonStepsPage(): string {
+  const body = helpers.seleniumPython.slice(helpers.seleniumPython.indexOf('    def select('));
+  return `"""The steps that test cases from ${ownFileMarker} use. They wait for each element."""
+import os
+from urllib.parse import urljoin
+
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.remote.webdriver import WebDriver
+from selenium.webdriver.remote.webelement import WebElement
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import Select, WebDriverWait
+
+Locator = tuple[str, str]
+
+
+class StepsPage:
+    def __init__(self, driver: WebDriver, timeout: float = 10) -> None:
+        self.driver = driver
+        self.wait = WebDriverWait(driver, timeout)
+
+    def open(self, path: str) -> None:
+        """Opens an address, or a path against the BASE_URL variable or the page that is open."""
+        base = os.environ.get("BASE_URL") or self.driver.current_url
+        self.driver.get(urljoin(base, path) if base.startswith("http") else path)
+
+    def find(self, locator: Locator) -> WebElement:
+        return self.wait.until(EC.visibility_of_element_located(locator))
+
+    def type(self, locator: Locator, text: str) -> None:
+        element = self.find(locator)
+        element.clear()
+        element.send_keys(text)
+
+    def click(self, locator: Locator) -> None:
+        self.wait.until(EC.element_to_be_clickable(locator)).click()
+
+    def wait_for_text(self, locator: Locator, text: str) -> bool:
+        return self.wait.until(EC.text_to_be_present_in_element(locator, text))
+
+${body}`;
+}
+
+/**
+ * Test files for a Selenium Python project that this tool did not create: next to its tests,
+ * with its driver fixture or its test classes, importing from its page folder.
+ */
+export function ownPythonTestFiles(layout: import('./layout.ts').OwnPythonLayout, config: ProjectConfig, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const testCases = expandData(cases);
+  const pyConfig: ProjectConfig = { ...config, framework: 'selenium', language: 'python' };
+  return withLibrary(config.elements, config.methods, () => {
+    const files: PlannedFile[] = [];
+    const notes: string[] = [];
+    const taken = new Set<string>();
+    const join = (dir: string, name: string) => dir ? `${dir}/${name}` : name;
+    const ours = (file: string, content: string) => {
+      const current = existing(file);
+      if (current !== null && !current.includes(ownFileMarker))
+        throw new Error(`${file} is already in the project and is not from qa-initializr. Rename it, then add the test cases again.`);
+      taken.add(file.toLowerCase());
+      files.push({ path: file, content });
+    };
+    const free = (make: (suffix: string) => string) => {
+      for (let n = 1; ; n++) {
+        const file = make(n === 1 ? '' : `_${n}`);
+        if (!taken.has(file.toLowerCase()) && existing(file) === null) {
+          taken.add(file.toLowerCase());
+          return file;
+        }
+      }
+    };
+    const mod = layout.pagesModule;
+    ours(join(layout.pagesDir, 'steps_page.py'), ownPythonStepsPage());
+    for (const file of libraryFiles(pyConfig)) {
+      const content = file.content
+        .replace('from pages import elements', `from ${mod} import elements`)
+        .replace('from pages.steps_page import StepsPage', `from ${mod}.steps_page import StepsPage`);
+      ours(join(layout.pagesDir, file.path.slice(file.path.lastIndexOf('/') + 1)), content.replace(/^("""[^\n]*""")/, `$1\n# Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.`));
+    }
+    const skipped = testCases.filter(hasNotes).length;
+    if (skipped)
+      notes.push(`${skipped === 1 ? 'One test case has' : `${skipped} test cases have`} notes that still need code, so ${skipped === 1 ? 'it is' : 'they are'} marked to skip until you replace the notes with steps.`);
+    const style = layout.style;
+    for (const testCase of testCases) {
+      const name = snakeOf(testCase.title);
+      const file = free(n => join(layout.testsDir, `test_${name}${n}.py`));
+      const use = libraryUse(testCase.steps);
+      const notesToo = hasNotes(testCase);
+      const libNames = [...(use.elements ? ['elements'] : []), ...(use.methods ? ['methods'] : [])];
+      const needsPytest = notesToo || style.kind === 'none' || (style.kind === 'class' && style.decorators.length > 0);
+      const head = [
+        `"""${pyDoc(testCase.title)}. Written by ${ownFileMarker} from a test case."""`,
+        ...(needsPytest ? ['import pytest'] : []),
+        ...(style.kind === 'none' ? ['from selenium import webdriver'] : []),
+        ...(usesTarget(testCase) ? ['from selenium.webdriver.common.by import By  # noqa: F401'] : []),
+        '',
+        ...(libNames.length ? [`from ${mod} import ${libNames.join(', ')}`] : []),
+        `from ${mod}.steps_page import StepsPage`,
+        ...(style.kind === 'class' && style.base ? [`from ${style.base.module} import ${style.base.name}`] : []),
+      ];
+      const skip = notesToo ? `@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '';
+      let body: string;
+      if (style.kind === 'class') {
+        body = `${style.decorators.map(d => `${d}\n`).join('')}class Test${pascalOf(testCase.title)}${style.base ? `(${style.base.name})` : ''}:
+    ${skip ? skip.replace('\n', '\n    ') : ''}def test_${name}(self) -> None:
+        """${pyDoc(testCase.title)}"""
+        steps = StepsPage(${style.driver})
+${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '        ')}
+`;
+      } else {
+        const fixture = style.kind === 'fixture' ? style.fixture : 'driver';
+        const own = style.kind === 'none' ? `@pytest.fixture\ndef driver():\n    browser = webdriver.Chrome()\n    yield browser\n    browser.quit()\n\n\n` : '';
+        body = `${own}${skip}def test_${name}(${fixture}) -> None:
+    """${pyDoc(testCase.title)}"""
+    steps = StepsPage(${fixture})
+${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
+`;
+      }
+      files.push({ path: file, content: `${head.join('\n')}\n\n\n${body}` });
+    }
+    if (style.kind === 'none')
+      notes.push('No driver fixture or test class was found, so each test opens Chrome itself. Change it to use your own fixture, if you have one.');
     return { files, notes };
   });
 }

@@ -935,6 +935,8 @@ describe('project files and test cases', () => {
     const config = { ...defaultConfig(combo), projectName: 'bare', samples: true };
     const projectDir = writeProject(buildPlan(config, combo), parent, config.projectName);
     fs.rmSync(path.join(projectDir, 'pages/base_page.py'));
+    // With its tests, it would be read as a project of its own (see layout.test.ts).
+    fs.rmSync(path.join(projectDir, 'tests'), { recursive: true, force: true });
     const server = await startServer({ framework: 'playwright', uiDir, port: 0, toolName: 'test', toolVersion: '0' });
     try {
       const url = new URL(server.url);

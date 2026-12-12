@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describeOwnJavaLayout, readOwnJavaLayout } from './layout.ts';
-import { libraryComment, libraryFileName, missingSupport, ownJavaTestFiles, testCaseFiles, validateLibrary, validateTestCases, type NamedElement, type TestMethod } from './testcases.ts';
+import { describeOwnJavaLayout, describeOwnPythonLayout, readOwnJavaLayout, readOwnPythonLayout } from './layout.ts';
+import { libraryComment, libraryFileName, missingSupport, ownJavaTestFiles, ownPythonTestFiles, testCaseFiles, validateLibrary, validateTestCases, type NamedElement, type TestMethod } from './testcases.ts';
 import type { Combo, ProjectConfig } from './types.ts';
 
 /** Folders that hold installed packages, build output or reports: never listed, read or written. */
@@ -163,8 +163,15 @@ export function ownLayoutOf(projectDir: string, config: ProjectConfig): string[]
   };
   if (!missingSupport(config, existing).length)
     return null;
-  const own = config.framework === 'selenium' && config.language === 'java' ? readOwnJavaLayout(projectDir) : null;
-  return own ? describeOwnJavaLayout(own) : [];
+  if (config.framework === 'selenium' && config.language === 'java') {
+    const own = readOwnJavaLayout(projectDir);
+    return own ? describeOwnJavaLayout(own) : [];
+  }
+  if (config.framework === 'selenium' && config.language === 'python') {
+    const own = readOwnPythonLayout(projectDir);
+    return own ? describeOwnPythonLayout(own) : [];
+  }
+  return [];
 }
 
 export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean, library: { elements?: unknown, methods?: unknown } = {}): AddedTestCases {
@@ -194,6 +201,17 @@ export function addTestCases(projectDir: string, config: ProjectConfig, combo: C
       throw new WorkspaceError((error as Error).message);
     }
     return write(generated, describeOwnJavaLayout(own));
+  }
+  // A Selenium Python project of its own: the tests follow its folders and driver fixture.
+  const ownPy = missing.length && config.framework === 'selenium' && config.language === 'python' ? readOwnPythonLayout(projectDir) : null;
+  if (ownPy) {
+    let generated;
+    try {
+      generated = ownPythonTestFiles(ownPy, { ...config, elements: lib.elements, methods: lib.methods }, testCases, existing);
+    } catch (error) {
+      throw new WorkspaceError((error as Error).message);
+    }
+    return write(generated, describeOwnPythonLayout(ownPy));
   }
   if (missing.length)
     throw new WorkspaceError(`The generated tests need files that this project does not have: ${missing.join(', ')}. They are in projects that this tool creates. Copy the test steps into your own tests instead, or create a new project with these test cases.`);

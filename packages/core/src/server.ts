@@ -680,6 +680,16 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       sendJson(res, 200, { ok: true });
       return;
     }
+    if (pathname === '/api/picker/count') {
+      if (!picker?.running)
+        throw new HttpError(400, 'Open a page with Pick from page first.');
+      const targets = Array.isArray(body.targets) ? body.targets.filter((t: unknown): t is string => typeof t === 'string' && t.length <= 2000).slice(0, 300) : [];
+      const check = await picker.count(targets);
+      if (!check)
+        throw new HttpError(400, 'The page in the picker window is still loading. Try again in a moment.');
+      sendJson(res, 200, check);
+      return;
+    }
     if (pathname === '/api/picker/record') {
       if (!picker?.running)
         throw new HttpError(400, 'Open a page with Pick from page first.');

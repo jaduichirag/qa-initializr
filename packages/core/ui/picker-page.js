@@ -330,6 +330,67 @@
   if (top)
     window[`${binding}Scan`] = scan;
 
+  // ---------- Check: what each target finds on this page ----------
+
+  /** The role of an element as Playwright sees it, also for fields, such as checkbox or textbox. */
+  function anyRoleOf(el) {
+    const role = roleOf(el);
+    if (role)
+      return role;
+    const tag = el.localName;
+    const type = (el.getAttribute('type') || 'text').toLowerCase();
+    if (tag === 'input')
+      return { checkbox: 'checkbox', radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox' }[type] ?? (['hidden', 'file', 'image', 'color', 'date'].includes(type) ? '' : 'textbox');
+    return { textarea: 'textbox', select: el.multiple || el.size > 1 ? 'listbox' : 'combobox', option: 'option', img: el.getAttribute('alt') === '' ? '' : 'img',
+      li: 'listitem', ul: 'list', ol: 'list', nav: 'navigation', table: 'table', tr: 'row', td: 'cell', th: 'columnheader', dialog: 'dialog', form: 'form', main: 'main' }[tag] ?? '';
+  }
+
+  /** The elements that a target finds, as the generated tests find them. Throws when the target is not valid. */
+  function matches(target) {
+    const text = String(target).trim();
+    const match = /^(label|text|role|placeholder|testid|css|xpath):([\s\S]*)$/i.exec(text);
+    const by = match ? match[1].toLowerCase() : 'css';
+    const value = (match ? match[2] : text).trim();
+    const mine = el => !host.contains(el);
+    const has = (haystack, needle) => lower(haystack).includes(needle.toLowerCase());
+    if (by === 'css')
+      return all(value).filter(mine);
+    if (by === 'xpath') {
+      const result = document.evaluate(value, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+      const found = [];
+      for (let i = 0; i < result.snapshotLength; i++)
+        if (result.snapshotItem(i).nodeType === 1)
+          found.push(result.snapshotItem(i));
+      return found.filter(mine);
+    }
+    if (by === 'testid')
+      return all(`[data-testid=${cssString(value)}]`).filter(mine);
+    if (by === 'placeholder')
+      return all('[placeholder]').filter(el => has(el.getAttribute('placeholder'), value));
+    if (by === 'label')
+      return all('input, select, textarea, [aria-label], [aria-labelledby]').filter(el => labelsOf(el).some(label => has(label, value)));
+    if (by === 'text')
+      return all('body *').filter(el => mine(el) && !['script', 'style', 'noscript', 'template'].includes(el.localName)
+        && has(el.textContent, value) && !Array.from(el.children).some(child => has(child.textContent, value)));
+    // role:button:Log in, or role:navigation with no name.
+    const [role, ...rest] = value.split(':');
+    const name = rest.join(':').trim();
+    return all('*').filter(el => mine(el) && anyRoleOf(el) === role.trim().toLowerCase()
+      && (!name || [roleName(el), ...labelsOf(el), norm(el.getAttribute('alt')), norm(el.getAttribute('title'))].some(candidate => has(candidate, name))));
+  }
+
+  window[`${binding}Count`] = targets => ({
+    top, frame: frameTarget(), url: location.href.slice(0, 500), title: pageTitle(),
+    counts: targets.map(target => {
+      try {
+        const found = matches(target);
+        return { count: found.length, shown: found.filter(shown).length };
+      } catch {
+        return { count: -1, shown: 0 };
+      }
+    }),
+  });
+
   // ---------- The highlight and the bar on the page ----------
 
   let picking = true;

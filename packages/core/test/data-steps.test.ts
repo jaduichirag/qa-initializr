@@ -8,7 +8,7 @@ import { defaultConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import { parseResults } from '../src/results.ts';
 import { addFailedSteps, stepAt } from '../src/steps.ts';
-import { expandData, testCaseFiles, validateTestCases } from '../src/testcases.ts';
+import { expandData, parseCsv, rowsToTestCases, testCaseFiles, validateTestCases } from '../src/testcases.ts';
 
 const login = {
   title: 'Log in',
@@ -55,6 +55,28 @@ describe('test data', () => {
     const combo = combos.find(c => c.id === 'playwright-typescript')!;
     const files = testCaseFiles({ ...defaultConfig(combo), projectName: 'd' }, combo, validateTestCases([login]).testCases, () => null).files;
     assert.deepEqual(files.map(f => f.path), ['tests/log-in-admin.spec.ts', 'tests/log-in-guest.spec.ts']);
+  });
+});
+
+describe('test data in CSV and Excel', () => {
+  it('reads data rows in the format that Save as CSV writes', () => {
+    const csv = 'Title,Action,Target,Value,${username},${password}\r\n'
+      + 'Log in,open,,login.html,,\r\nLog in,fill,label:Username,${username},,\r\nLog in,fill,label:Password,${password},,\r\n'
+      + 'Log in,Data row,,,admin,a1\r\nLog in,Data row,,,guest,"g,1"\r\nOther,click,#a,,,\r\n';
+    const { testCases, errors } = rowsToTestCases(parseCsv(csv));
+    assert.deepEqual(errors, []);
+    assert.equal(testCases[0].steps.length, 3);
+    assert.deepEqual(testCases[0].data, { columns: ['username', 'password'], rows: [['admin', 'a1'], ['guest', 'g,1']] });
+    // A test case without data rows has none, and keeps only the columns its rows fill in.
+    assert.equal(testCases[1].data, undefined);
+    assert.deepEqual(validateTestCases(testCases).errors, []);
+  });
+
+  it('reads rows with only data under a test case with written steps', () => {
+    const csv = 'Title,Steps,${query}\nSearch,"Open /\nType ${query} into the Search field",\n,,shoes\n,,boots\n';
+    const [search] = rowsToTestCases(parseCsv(csv)).testCases;
+    assert.equal(search.steps.length, 2);
+    assert.deepEqual(search.data, { columns: ['query'], rows: [['shoes'], ['boots']] });
   });
 });
 

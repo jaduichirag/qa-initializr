@@ -220,6 +220,21 @@ describe('element picker', () => {
       await picker.setMode('pick');
       await picker.evaluate(`document.querySelector('[data-testid]').click()`);
       assert.deepEqual((await picker.picksAfter(steps.at(-1)!.id, 500)).map(p => p.kind), ['pick'], 'after recording, a click picks again');
+
+      // Check elements: what each target finds on the page and in its frame.
+      const targets = ['label:Username', 'role:button:* Log in', 'text:Total', 'role:button:Bold', 'testid:nothing', 'xpath://[', 'role:checkbox:Remember me', '#u'];
+      const check = (await picker.count(targets))!;
+      assert.equal(check.title, 'Demo');
+      assert.deepEqual(check.results.map(r => [r.target, r.count, r.error, r.frames]), [
+        ['label:Username', 1, false, []],
+        ['role:button:* Log in', 1, false, []],
+        ['text:Total', 2, false, []],
+        ['role:button:Bold', 1, false, ['css:iframe#editor']],
+        ['testid:nothing', 0, false, []],
+        ['xpath://[', 0, true, []],
+        ['role:checkbox:Remember me', 1, false, []],
+        ['#u', 1, false, []],
+      ]);
     } finally {
       picker.stop();
       site.close();

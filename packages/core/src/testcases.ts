@@ -4495,3 +4495,167 @@ export async function readTestCaseFile(fileName: string, bytes: Uint8Array): Pro
     return { testCases: [], errors: [(error as Error).message] };
   }
 }
+
+// ---------- Projects that this tool did not create ----------
+
+/** How a Selenium Java project of its own is laid out, as read from its files (see layout.ts). */
+export interface OwnJavaLayout {
+  runner: 'testng' | 'junit5' | 'junit4';
+  /** The folder and package of the tests, such as src/test/java/tests and tests. */
+  testsDir: string;
+  testsPackage: string;
+  /** The folder and package of the page objects, where StepsPage, Elements and Methods go. */
+  pagesDir: string;
+  pagesPackage: string;
+  /** The class that the tests extend, and how it gives the driver: a field such as driver, or getDriver(). */
+  base: { name: string, package: string, driver: string } | null;
+}
+
+/** The marker in files that this tool writes into a project of its own; others are never written over. */
+export const ownFileMarker = 'qa-initializr';
+
+const packageLine = (name: string) => name ? `package ${name};\n\n` : '';
+const importOf = (pkg: string, name: string, from: string) => pkg && pkg !== from ? `import ${pkg}.${name};\n` : '';
+
+/** StepsPage without BasePage and Settings: it has its own wait, and opens paths against -DbaseUrl, BASE_URL or the open page. */
+function ownStepsPage(pkg: string): string {
+  const head = `public class StepsPage {
+  protected final WebDriver driver;
+  protected final WebDriverWait wait;
+
+  public StepsPage(WebDriver driver) {
+    this.driver = driver;
+    this.wait = new WebDriverWait(driver, Duration.ofSeconds(10));
+  }
+
+  /** Opens an address, or a path against -DbaseUrl=..., the BASE_URL variable, or the page that is open. */
+  protected void open(String path) {
+    String base = System.getProperty("baseUrl", System.getenv().getOrDefault("BASE_URL", ""));
+    if (base.isEmpty())
+      base = driver.getCurrentUrl();
+    driver.get(base != null && base.startsWith("http") ? URI.create(base).resolve(path).toString() : path);
+  }
+
+  protected WebElement find(By locator) {
+    return wait.until(ExpectedConditions.visibilityOfElementLocated(locator));
+  }
+
+  protected void type(By locator, String text) {
+    WebElement element = find(locator);
+    element.clear();
+    element.sendKeys(text);
+  }
+
+  protected void click(By locator) {
+    wait.until(ExpectedConditions.elementToBeClickable(locator)).click();
+  }
+
+  protected boolean waitForText(By locator, String text) {
+    return wait.until(ExpectedConditions.textToBePresentInElementLocated(locator, text));
+  }`;
+  const source = helpers.seleniumJava
+    .replace('package com.example.pages;\n\n', `${packageLine(pkg)}import java.net.URI;\nimport java.time.Duration;\n`)
+    .replace('import org.openqa.selenium.support.ui.Select;', 'import org.openqa.selenium.support.ui.Select;\nimport org.openqa.selenium.support.ui.WebDriverWait;')
+    .replace('/** The steps that test cases from qa-initializr use. They wait for each element, as BasePage does. */',
+        '/** The steps that test cases from qa-initializr use. They wait for each element. */')
+    .replace(/public class StepsPage extends BasePage \{\n  public StepsPage\(WebDriver driver\) \{\n    super\(driver\);\n  \}/, head);
+  if (source.includes('extends BasePage'))
+    throw new Error('StepsPage template changed: update ownStepsPage.');
+  return source;
+}
+
+/**
+ * Test files for a Selenium Java project that this tool did not create: in its own test and page
+ * packages, extending its own base test, with its own test runner (TestNG, JUnit 5 or JUnit 4).
+ */
+export function ownJavaTestFiles(layout: OwnJavaLayout, config: ProjectConfig, testCases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const javaConfig: ProjectConfig = { ...config, framework: 'selenium', language: 'java' };
+  return withLibrary(config.elements, config.methods, () => {
+    const files: PlannedFile[] = [];
+    const notes: string[] = [];
+    const taken = new Set<string>();
+    const ours = (path: string, content: string) => {
+      const current = existing(path);
+      if (current !== null && !current.includes(ownFileMarker))
+        throw new Error(`${path} is already in the project and is not from qa-initializr. Rename it, then add the test cases again.`);
+      taken.add(path.toLowerCase());
+      files.push({ path, content });
+    };
+    const free = (make: (suffix: string) => string) => {
+      for (let n = 1; ; n++) {
+        const path = make(n === 1 ? '' : `${n}`);
+        if (!taken.has(path.toLowerCase()) && existing(path) === null) {
+          taken.add(path.toLowerCase());
+          return path;
+        }
+      }
+    };
+    ours(`${layout.pagesDir}/StepsPage.java`, ownStepsPage(layout.pagesPackage));
+    // Elements and Methods, in the page package. Methods check with an assertTrue of their own,
+    // because page objects may be compiled without the test runner.
+    for (const file of libraryFiles(javaConfig)) {
+      const content = file.content
+        .replace('package com.example.pages;\n\n', packageLine(layout.pagesPackage))
+        .replace('import static org.junit.jupiter.api.Assertions.assertTrue;\n\n', '')
+        .replace(/\n}\n?$/, file.path.endsWith('Methods.java') && file.content.includes('assertTrue(')
+          ? '\n\n  private static void assertTrue(boolean condition) {\n    if (!condition)\n      throw new AssertionError("The check of a step failed.");\n  }\n}\n'
+          : '\n}\n');
+      ours(`${layout.pagesDir}/${file.path.slice(file.path.lastIndexOf('/') + 1)}`, content);
+    }
+    const skipped = testCases.filter(hasNotes).length;
+    if (skipped)
+      notes.push(`${skipped === 1 ? 'One test case has' : `${skipped} test cases have`} notes that still need code, so ${skipped === 1 ? 'it is' : 'they are'} marked to skip until you replace the notes with steps.`);
+    const runner = layout.runner;
+    const assertImport = { testng: 'org.testng.Assert.assertTrue', junit5: 'org.junit.jupiter.api.Assertions.assertTrue', junit4: 'org.junit.Assert.assertTrue' }[runner];
+    for (const testCase of testCases) {
+      const path = free(n => `${layout.testsDir}/${pascalOf(testCase.title)}${n}Test.java`);
+      const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
+      const use = libraryUse(testCase.steps);
+      const notesToo = hasNotes(testCase);
+      const usesAssert = testCase.steps.some(s => s.action.startsWith('expect'));
+      const base = layout.base;
+      const driver = base?.driver ?? 'driver';
+      const imports = [
+        ...(use.elements ? [importOf(layout.pagesPackage, 'Elements', layout.testsPackage)] : []),
+        ...(use.methods ? [importOf(layout.pagesPackage, 'Methods', layout.testsPackage)] : []),
+        importOf(layout.pagesPackage, 'StepsPage', layout.testsPackage),
+        ...(base ? [importOf(base.package, base.name, layout.testsPackage)] : []),
+        ...(usesTarget(testCase) ? ['import org.openqa.selenium.By;\n'] : []),
+        ...(base ? [] : ['import org.openqa.selenium.WebDriver;\n', 'import org.openqa.selenium.chrome.ChromeDriver;\n']),
+        ...{
+          testng: ['import org.testng.annotations.Test;\n', ...(base ? [] : ['import org.testng.annotations.AfterMethod;\n', 'import org.testng.annotations.BeforeMethod;\n'])],
+          junit5: ['import org.junit.jupiter.api.DisplayName;\n', 'import org.junit.jupiter.api.Test;\n', ...(notesToo ? ['import org.junit.jupiter.api.Disabled;\n'] : []), ...(base ? [] : ['import org.junit.jupiter.api.AfterEach;\n', 'import org.junit.jupiter.api.BeforeEach;\n'])],
+          junit4: ['import org.junit.Test;\n', ...(notesToo ? ['import org.junit.Ignore;\n'] : []), ...(base ? [] : ['import org.junit.After;\n', 'import org.junit.Before;\n'])],
+        }[runner],
+      ].filter(Boolean).sort();
+      const own = base ? '' : {
+        testng: '  private WebDriver driver;\n\n  @BeforeMethod\n  public void openBrowser() {\n    driver = new ChromeDriver();\n  }\n\n  @AfterMethod(alwaysRun = true)\n  public void closeBrowser() {\n    if (driver != null)\n      driver.quit();\n  }\n\n',
+        junit5: '  private WebDriver driver;\n\n  @BeforeEach\n  void openBrowser() {\n    driver = new ChromeDriver();\n  }\n\n  @AfterEach\n  void closeBrowser() {\n    if (driver != null)\n      driver.quit();\n  }\n\n',
+        junit4: '  private WebDriver driver;\n\n  @Before\n  public void openBrowser() {\n    driver = new ChromeDriver();\n  }\n\n  @After\n  public void closeBrowser() {\n    if (driver != null)\n      driver.quit();\n  }\n\n',
+      }[runner];
+      const annotation = {
+        testng: `  @Test(description = ${dq(testCase.title)}${notesToo ? `, enabled = false` : ''})${notesToo ? ` // ${needsCodeReason}` : ''}\n`,
+        junit5: `${notesToo ? `  @Disabled(${dq(needsCodeReason)})\n` : ''}  @Test\n  @DisplayName(${dq(testCase.title)})\n`,
+        junit4: `${notesToo ? `  @Ignore(${dq(needsCodeReason)})\n` : ''}  @Test\n`,
+      }[runner];
+      const visibility = runner === 'junit5' ? '' : 'public ';
+      files.push({ path, content: `${packageLine(layout.testsPackage)}${usesAssert ? `import static ${assertImport};\n\n` : ''}${imports.join('')}
+/** ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case. */
+public class ${className}${base ? ` extends ${base.name}` : ''} {
+${own}${annotation}  ${visibility}void ${camelOf(testCase.title)}() {
+    StepsPage steps = new StepsPage(${driver});
+${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
+  }
+}
+` });
+    }
+    // Every file says where it is from, so a later run knows it may change it.
+    for (const file of files) {
+      if (!file.content.includes(ownFileMarker))
+        file.content = file.content.replace(/^((?:package [^\n]+\n\n)?)/, `$1// Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.\n`);
+    }
+    if (!layout.base)
+      notes.push('No base test class was found, so each test opens Chrome itself. Change the test to extend your base test, if you have one.');
+    return { files, notes };
+  });
+}

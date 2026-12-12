@@ -631,3 +631,8 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 .lib-row .problem { grid-column: 1 / -1; color: var(--danger); font-size: 12px; }
 .tc-head .tc-params { flex: 0 1 220px; min-width: 0; font-size: 13px; font-weight: 400; }
 .tc.method { background: var(--surface-2, transparent); }
+
+.own-layout { border-left: 3px solid var(--accent, #2563eb); padding: 4px 12px; margin: 8px 0 12px; }
+.own-layout p { margin: 0 0 4px; }
+.own-layout ul { margin: 0; padding-left: 18px; }
+.banner-note { border-left: 3px solid #d97706; padding: 4px 12px; }

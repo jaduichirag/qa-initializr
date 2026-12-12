@@ -2817,6 +2817,9 @@ async function toggleProjectCases(project, card) {
   card.casesArea = el('div', { class: 'tc-area' },
       el('h3', {}, 'Add test cases'),
       el('p', { class: 'muted small-text' }, 'Name the elements of each page once (pick them from the page, or scan it), and the steps you repeat as methods. They are saved in qa-library.json in the project. Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared ones such as Elements, Methods and locators.json.'),
+      saved.layout ? (saved.layout.length
+        ? el('div', { class: 'own-layout' }, el('p', {}, el('strong', {}, 'Your own project. '), 'New tests follow its layout:'), el('ul', {}, saved.layout.map(line => el('li', {}, line))))
+        : el('p', { class: 'banner-note' }, 'This project was not created by this tool, and test cases can be added only to Selenium Java projects of your own for now. Named elements and methods are still saved here.')) : null,
       ...libraryEditors(() => editor, saveLibrary),
       saveState,
       el('h4', {}, 'Test cases'),

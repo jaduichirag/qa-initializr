@@ -15,7 +15,7 @@ import { parseResults, runnerOf, type TestResults } from './results.ts';
 import { onPath, scanProject } from './scan.ts';
 import { spawn } from 'node:child_process';
 import { readTestCaseFile, stepActions } from './testcases.ts';
-import { addTestCases, listProjectFiles, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
+import { addTestCases, listProjectFiles, ownLayoutOf, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
 import { installJavaTools, missingJavaTools, useInstalledTools } from './tools.ts';
 import { browserName, Picker } from './picker.ts';
@@ -516,7 +516,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         return;
       }
       if (pathname === '/api/project/library') {
-        sendJson(res, 200, readLibrary(project.dir));
+        sendJson(res, 200, { ...readLibrary(project.dir), layout: ownLayoutOf(project.dir, project.config) });
         return;
       }
       if (pathname === '/api/project/library/save') {

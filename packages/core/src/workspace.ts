@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { libraryComment, libraryFileName, missingSupport, testCaseFiles, validateLibrary, validateTestCases, type NamedElement, type TestMethod } from './testcases.ts';
+import { describeOwnJavaLayout, readOwnJavaLayout } from './layout.ts';
+import { libraryComment, libraryFileName, missingSupport, ownJavaTestFiles, testCaseFiles, validateLibrary, validateTestCases, type NamedElement, type TestMethod } from './testcases.ts';
 import type { Combo, ProjectConfig } from './types.ts';
 
 /** Folders that hold installed packages, build output or reports: never listed, read or written. */
@@ -150,6 +151,22 @@ export function saveLibrary(projectDir: string, elements: unknown, methods: unkn
   }, null, 2) + '\n');
 }
 
+/** For a project that this tool did not create: where its new tests will go, in words; null for the tool's own projects. */
+export function ownLayoutOf(projectDir: string, config: ProjectConfig): string[] | null {
+  const existing = (relative: string) => {
+    try {
+      const file = projectFile(projectDir, relative);
+      return fs.existsSync(file) ? '' : null;
+    } catch {
+      return null;
+    }
+  };
+  if (!missingSupport(config, existing).length)
+    return null;
+  const own = config.framework === 'selenium' && config.language === 'java' ? readOwnJavaLayout(projectDir) : null;
+  return own ? describeOwnJavaLayout(own) : [];
+}
+
 export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean, library: { elements?: unknown, methods?: unknown } = {}): AddedTestCases {
   const lib = validateLibrary(library.elements, library.methods);
   const { testCases, errors } = validateTestCases(input, lib.methods);
@@ -167,16 +184,30 @@ export function addTestCases(projectDir: string, config: ProjectConfig, combo: C
     }
   };
   const missing = missingSupport(config, existing);
+  // A Selenium Java project of its own: the tests follow its packages, base test and runner.
+  const own = missing.length && config.framework === 'selenium' && config.language === 'java' ? readOwnJavaLayout(projectDir) : null;
+  if (own) {
+    let generated;
+    try {
+      generated = ownJavaTestFiles(own, { ...config, elements: lib.elements, methods: lib.methods }, testCases, existing);
+    } catch (error) {
+      throw new WorkspaceError((error as Error).message);
+    }
+    return write(generated, describeOwnJavaLayout(own));
+  }
   if (missing.length)
     throw new WorkspaceError(`The generated tests need files that this project does not have: ${missing.join(', ')}. They are in projects that this tool creates. Copy the test steps into your own tests instead, or create a new project with these test cases.`);
-  const generated = testCaseFiles({ ...config, elements: lib.elements, methods: lib.methods }, combo, testCases, existing);
-  const files = generated.files.map(f => ({ ...f, merged: existing(f.path) !== null }));
-  if (!dryRun) {
-    for (const f of files) {
-      const full = projectFile(projectDir, f.path);
-      fs.mkdirSync(path.dirname(full), { recursive: true });
-      fs.writeFileSync(full, f.content);
+  return write(testCaseFiles({ ...config, elements: lib.elements, methods: lib.methods }, combo, testCases, existing), []);
+
+  function write(generated: { files: Array<{ path: string, content: string }>, notes: string[] }, layout: string[]): AddedTestCases {
+    const files = generated.files.map(f => ({ ...f, merged: existing(f.path) !== null }));
+    if (!dryRun) {
+      for (const f of files) {
+        const full = projectFile(projectDir, f.path);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, f.content);
+      }
     }
+    return { files, notes: [...layout, ...generated.notes] };
   }
-  return { files, notes: generated.notes };
 }

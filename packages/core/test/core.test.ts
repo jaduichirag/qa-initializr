@@ -892,7 +892,7 @@ describe('project files and test cases', () => {
       assert.match((await post('/api/project/testcases', { projectDir, testCases: [{ title: 'x', steps: [] }] })).json.error, /at least one step/);
 
       // Named elements and methods are kept in the project's qa-library.json.
-      assert.deepEqual((await post('/api/project/library', { projectDir })).json, { elements: [], methods: [], errors: [] });
+      assert.deepEqual((await post("/api/project/library", { projectDir })).json, { elements: [], methods: [], errors: [], layout: null });
       const elements = [{ page: 'Login page', name: 'Log in button', target: 'role:button:Log in' }];
       const methods = [{ name: 'Log in', steps: [{ action: 'click', target: 'Login page > Log in button' }] }];
       assert.equal((await post('/api/project/library/save', { projectDir, elements, methods })).status, 200);

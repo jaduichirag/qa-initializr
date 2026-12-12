@@ -36,6 +36,9 @@ All five patterns are available for TypeScript and JavaScript; the other languag
 - **Extras,** depending on the language: reports, Allure, parallel runs, retries, `.env` config, GitHub Actions and Azure Pipelines files.
 - **Team standards:** export `qa-standard.json`, lock choices and version ranges, and check projects in CI.
 - **Test cases:** write them step by step, import them from CSV or Excel (also exports from Jira Xray, TestRail, Zephyr and Azure Test Plans), or edit the code in the page and run the tests. Each one becomes a test in your language and design pattern.
+- **Pick, record and check:** pick elements from a page of your app in Chrome or Edge, or scan the whole page; record a test case by using the page; check that saved elements are still found after the app changes. Elements and methods (steps with a name) are saved in `qa-library.json`, so every test uses the same ones.
+- **Test data:** run a test case once for each row of a table, such as several users, with `${username}` in its steps.
+- **Results by step:** after a run, each failed test says the step it stopped at, with a link to the line.
 - **Open an existing project:** from a folder on your computer, or from GitHub, Azure Repos, GitLab or Bitbucket. See which packages are out of date, update them and run the tests.
 
 ## Without the browser

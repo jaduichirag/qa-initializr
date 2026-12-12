@@ -1,0 +1,63 @@
+# Changelog
+
+`playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
+
+## 0.4.0
+
+The first version for npm. The VS Code extension is 0.1.0.
+
+### Test cases that stay maintainable
+
+- **Named elements**, grouped by page, such as *Login page > Username field*. Steps use the name, and the code gets one locator for each. Change it once, and every test follows.
+- **Methods**: steps with a name and inputs, such as *Log in (user, password)*, that test cases call. The code gets one method that every test calls.
+- Both are saved with the project, in `qa-library.json`, and edited in Project home.
+
+### Pick, scan, record, check
+
+- **Pick from page** opens your app in Chrome or Edge. Click an element to add it, with a target that finds only it, in Playwright and in Selenium. Ids and classes that a build made up are not used. This works in frames too.
+- **Scan page** lists every element of a page to choose from.
+- **Record steps** turns what you do in the page into a test case: clicks, typed text, choices, ticks and Enter. **Check a text** adds a check. Recording goes on in the pages your clicks open, and in frames. **Record here** adds steps to a test case or a method you already have.
+- **Check elements** marks each saved element *Found*, *Not found*, *Finds 2* or *Not shown* on the page open in the picker window, so you know which locators to fix after the app changes.
+
+### Test data
+
+- **+ Data** gives a test case a table, such as users and passwords. Each row becomes a test of its own, in every language and design pattern, with `${column}` in the steps.
+- CSV and Excel files keep the data: **Save as CSV** writes it, and **Import CSV or Excel** reads it back.
+
+### Results by step
+
+- After a run, each failed test says the step it stopped at, such as *Failed at step 3: Click Log in button*, with a link to the line in the editor. This works for Java, Python, JavaScript and TypeScript, C# and Ruby output.
+
+### Projects of your own
+
+- **Add test cases** works in Selenium Java and Selenium Python projects that this tool did not create.
+  - Java: the tests extend your base test and use its driver (a field, a getter or a `ThreadLocal`), with TestNG, JUnit 5 or JUnit 4.
+  - Python: the tests take your driver fixture, or use `usefixtures` or your base class, as your tests do.
+- Project home shows what was found before anything is written. Files that are yours are never written over.
+
+### Fixed
+
+- Playwright failures with a long test name are listed in Last run.
+- A test case title that ends with a quote or a backslash no longer breaks the Python code.
+- In the narrow Project home column, step elements show their full name.
+
+## 0.3.0
+
+- Check mode for CI (`--check`), and update a project to a new team standard.
+- Project home: run the tests, see the last run, open reports, set the base URL, update packages.
+- Open a project from a folder, or from GitHub, Azure Repos, GitLab or Bitbucket.
+- Write test cases in the page, step by step, with loops, conditions, variables and waits, or import them from CSV and Excel (Jira Xray, TestRail, Zephyr and Azure Test Plans exports).
+- A code editor in the page.
+- Install Java and Maven from the page when they are missing.
+- The VS Code extension.
+
+## 0.2.0
+
+- All languages: Playwright for TypeScript, JavaScript, Python, Java and C#; Selenium for Java, Python, C#, JavaScript, TypeScript and Ruby.
+- Design patterns: data-driven, keyword-driven, hybrid and BDD.
+- Team standards: company presets from a URL, locked choices and version ranges.
+
+## 0.1.0
+
+- The setup page, with live package versions, a preview of every file and command, and templates.
+- Export and import of the config file, `qa-standard.json`.

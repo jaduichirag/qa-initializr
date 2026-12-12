@@ -8,9 +8,20 @@
   window.__qaPicker = true;
 
   const top = window === window.top;
-  const send = window[binding];
-  if (typeof send !== 'function')
-    return;
+  // The binding is looked up at each click. The browser may not add it to a frame that loaded
+  // early, so a frame sends through the page it is in when it can.
+  const send = payload => {
+    for (const w of [window, window.parent, window.top]) {
+      try {
+        if (typeof w[binding] === 'function') {
+          w[binding](payload);
+          return;
+        }
+      } catch {
+        // A frame from another site.
+      }
+    }
+  };
 
   // ---------- What the element is called ----------
 

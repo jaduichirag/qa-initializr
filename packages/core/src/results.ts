@@ -8,7 +8,7 @@ export interface TestResults {
   skipped: number;
   flaky: number;
   /** The failed tests, with the first line of their error when the output has it (the first 50). */
-  failures: Array<{ name: string, message: string }>;
+  failures: Array<{ name: string, message: string, step?: import('./steps.ts').FailedStep }>;
   /** How long the run took, as the runner says it, such as "3.1s". */
   duration: string | null;
 }
@@ -37,7 +37,8 @@ function playwright(text: string): Partial<TestResults> {
   const count = (word: string) => Number(lastMatch(text, new RegExp(`^\\s*(\\d+) ${word}\\b`, 'gm'))?.[1] ?? 0);
   const failures: TestResults['failures'] = [];
   // "  1) [chromium] › tests/login.spec.ts:5:7 › Login › logs in ─────" then the error a few lines down.
-  for (const match of text.matchAll(/^\s*\d+\) (.+?)\s*─+\s*$([\s\S]*?)(?=^\s*\d+\) |^\s*\d+ (?:passed|failed|flaky|skipped)|$(?![\s\S]))/gm)) {
+  // A long title has no ─ line after it, so the header is found by its file:line:column ›.
+  for (const match of text.matchAll(/^\s*\d+\) ((?:\[[^\]\n]+\] › )?[^\n]*?:\d+:\d+ › [^\n]+?)\s*─*\s*$([\s\S]*?)(?=^\s*\d+\) |^\s*\d+ (?:passed|failed|flaky|skipped)|$(?![\s\S]))/gm)) {
     const name = match[1].trim();
     if (failures.some(f => f.name === name))
       continue;

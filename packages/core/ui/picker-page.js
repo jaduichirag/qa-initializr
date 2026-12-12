@@ -333,9 +333,22 @@
   // ---------- The highlight and the bar on the page ----------
 
   let picking = true;
+  // Recording: the page works as usual, and each click, typed text and choice becomes a step.
+  let recording = false;
+  // The next click adds a check of the element's text, instead of a click.
+  let checking = false;
+  const fromTop = (name, fallback) => {
+    try {
+      return window.top[name] ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const isRecording = () => top ? recording : fromTop('__qaRecording', false) === true;
+  const isChecking = () => top ? checking : fromTop('__qaChecking', false) === true;
   const isPicking = () => {
     if (top)
-      return picking;
+      return picking && !recording;
     try {
       return window.top.__qaPicking !== false;
     } catch {
@@ -353,7 +366,7 @@
     .bar button { font: inherit; border: 0; border-radius: 5px; padding: 3px 9px; cursor: pointer; background: #2563eb; color: #fff; }
     .bar button.off { background: #4b5563; }
     .bar .last { color: #a7f3d0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  </style><div class="box"></div><div class="tip"></div>${top ? '<div class="bar"><span class="state"></span><button type="button" class="toggle"></button><button type="button" class="scan">Scan page</button><span class="last"></span></div>' : ''}`;
+  </style><div class="box"></div><div class="tip"></div>${top ? '<div class="bar"><span class="state"></span><button type="button" class="toggle"></button><button type="button" class="scan">Scan page</button><button type="button" class="check" hidden>Check a text</button><button type="button" class="stop" hidden>Stop recording</button><span class="last"></span></div>' : ''}`;
   const box = shadow.querySelector('.box');
   const tip = shadow.querySelector('.tip');
   const bar = shadow.querySelector('.bar');
@@ -361,7 +374,17 @@
   function showBar() {
     if (!bar)
       return;
-    window.__qaPicking = picking;
+    window.__qaPicking = picking && !recording;
+    window.__qaRecording = recording;
+    window.__qaChecking = checking;
+    for (const [selector, show] of [['.toggle', !recording], ['.scan', !recording], ['.check', recording], ['.stop', recording]])
+      bar.querySelector(selector).hidden = !show;
+    if (recording) {
+      bar.querySelector('.state').textContent = checking ? 'Click the element whose text to check.' : 'Recording: use the page. Each step is added.';
+      bar.querySelector('.check').classList.toggle('off', checking);
+      hide();
+      return;
+    }
     bar.querySelector('.state').textContent = picking ? 'Click an element to pick it.' : 'Paused: use the page as usual.';
     const button = bar.querySelector('.toggle');
     button.textContent = picking ? 'Pause (Esc)' : 'Pick (Esc)';
@@ -444,7 +467,108 @@
     } catch {}
   }, true);
 
+  // ---------- Recording ----------
+
+  const where = () => ({ frame: frameTarget(), url: location.href.slice(0, 500), title: pageTitle() });
+  const textField = el => el instanceof HTMLTextAreaElement
+    || (el instanceof HTMLInputElement && !['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'hidden', 'range', 'color'].includes(el.type));
+  /** The value of each field when it was last recorded, so a change is recorded once. */
+  const recorded = new WeakMap();
+  /** The form that Enter was last pressed in, and when. */
+  let lastEnter = null;
+  const record = (action, el, value) => {
+    const step = { kind: 'step', action, ...(el ? describe(el) : { target: '', name: '' }), value: value ?? '', ...where() };
+    send(JSON.stringify(step));
+    try {
+      const last = window.top.__qaLast;
+      if (typeof last === 'function')
+        last(`${action === 'expectText' ? 'Check' : action[0].toUpperCase() + action.slice(1)} ${step.name}`.trim());
+    } catch {}
+  };
+  const recordFill = el => {
+    if (recorded.get(el) === el.value)
+      return;
+    recorded.set(el, el.value);
+    record('fill', el, el.value);
+  };
+  addEventListener('click', event => {
+    if (!isRecording() || ours(event) || !(event.target instanceof Element))
+      return;
+    const el = intended(event.target);
+    if (!el || el === document.documentElement || el === document.body)
+      return;
+    if (isChecking()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      record('expectText', el, (el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 200));
+      try {
+        window.top.__qaChecked?.();
+      } catch {}
+      return;
+    }
+    // Enter in a field submits its form with a click on its submit button: Press Enter says it already.
+    if (lastEnter && el.form === lastEnter.form && el.type === 'submit' && Date.now() - lastEnter.time < 1000)
+      return;
+    // Fields, choices and boxes are recorded when they change.
+    if (textField(el) || el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type)) || el instanceof HTMLOptionElement)
+      return;
+    record('click', el);
+  }, true);
+  addEventListener('change', event => {
+    const el = event.target;
+    if (!isRecording() || !(el instanceof Element) || ours(event))
+      return;
+    if (textField(el))
+      recordFill(el);
+    else if (el instanceof HTMLSelectElement)
+      record('select', el, el.selectedOptions[0]?.text.trim() ?? el.value);
+    else if (el instanceof HTMLInputElement && el.type === 'checkbox')
+      record(el.checked ? 'check' : 'uncheck', el);
+    else if (el instanceof HTMLInputElement && el.type === 'radio')
+      record('check', el);
+  }, true);
+  addEventListener('keydown', event => {
+    if (!isRecording() || event.key !== 'Enter' || !textField(event.target) || event.target instanceof HTMLTextAreaElement)
+      return;
+    recordFill(event.target);
+    record('press', event.target, 'Enter');
+    lastEnter = event.target.form ? { form: event.target.form, time: Date.now() } : null;
+  }, true);
+
   if (top) {
+    /**
+     * Called by the tool: 'record' starts recording, with a step that opens this page; 'pick' stops it.
+     * `again` is set on a page that the recording went on to, which needs no step to open it.
+     */
+    window[`${binding}Mode`] = (next, again = false) => {
+      const start = next === 'record' && !recording && !again;
+      recording = next === 'record';
+      checking = false;
+      showBar();
+      if (start)
+        send(JSON.stringify({ kind: 'step', action: 'open', target: '', name: '', value: location.href.slice(0, 2000), ...where() }));
+    };
+    window[`${binding}Check`] = () => {
+      if (!recording)
+        return false;
+      checking = true;
+      showBar();
+      return true;
+    };
+    window.__qaChecked = () => {
+      checking = false;
+      showBar();
+    };
+    bar.querySelector('.check').addEventListener('click', () => {
+      checking = !checking;
+      showBar();
+    });
+    bar.querySelector('.stop').addEventListener('click', () => {
+      recording = false;
+      checking = false;
+      showBar();
+      send(JSON.stringify({ kind: 'mode', mode: 'pick' }));
+    });
     window.__qaLast = name => {
       bar.querySelector('.last').textContent = `Added: ${name}`;
     };
@@ -457,7 +581,7 @@
       bar.querySelector('.last').textContent = `Found ${count} elements: choose them in the tool.`;
     });
     addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !recording) {
         picking = !picking;
         showBar();
       }

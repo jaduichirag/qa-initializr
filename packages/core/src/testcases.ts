@@ -23,6 +23,76 @@ export interface TestStep {
 export interface TestCase {
   title: string;
   steps: TestStep[];
+  /** Test data: the steps use each column as ${column}, and the test runs once for each row. */
+  data?: TestData;
+}
+
+export interface TestData {
+  columns: string[];
+  rows: string[][];
+}
+
+const maxDataRows = 200;
+const maxDataColumns = 20;
+
+/** Checks the test data of a test case; adds to errors and gives the clean data, or none. */
+function validateData(raw: unknown, where: string, errors: string[]): TestData | undefined {
+  if (raw === undefined || raw === null)
+    return undefined;
+  const data = raw as any;
+  if (typeof data !== 'object' || !Array.isArray(data.columns) || !Array.isArray(data.rows)) {
+    errors.push(`${where}: data needs columns and rows.`);
+    return undefined;
+  }
+  const columns: string[] = [];
+  for (const c of data.columns.slice(0, maxDataColumns)) {
+    const column = typeof c === 'string' ? c.trim() : '';
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(column))
+      errors.push(`${where}: the data column "${column}" needs letters, digits and _, starting with a letter, such as username.`);
+    else if (columns.includes(column))
+      errors.push(`${where}: the data column "${column}" is there twice.`);
+    else
+      columns.push(column);
+  }
+  if (data.columns.length > maxDataColumns)
+    errors.push(`${where}: data can have at most ${maxDataColumns} columns.`);
+  if (data.rows.length > maxDataRows)
+    errors.push(`${where}: data can have at most ${maxDataRows} rows.`);
+  const rows: string[][] = [];
+  data.rows.slice(0, maxDataRows).forEach((row: unknown, i: number) => {
+    if (!Array.isArray(row) || row.some(v => typeof v !== 'string' || v.length > 500 || /[\u0000-\u001f]/.test(v))) {
+      errors.push(`${where}: data row ${i + 1} needs a text of at most 500 characters in each cell, on one line.`);
+      return;
+    }
+    rows.push(columns.map((_, k) => (row[k] as string | undefined) ?? ''));
+  });
+  if (columns.length && !rows.length)
+    errors.push(`${where}: data has columns but no rows. Add a row, or remove the data.`);
+  return columns.length && rows.length ? { columns, rows } : undefined;
+}
+
+/**
+ * A test case with data becomes one test case for each row, with ${column} in its steps replaced
+ * by the row's values. Its title gets the first value of the row, such as "Log in - admin".
+ */
+export function expandData(testCases: TestCase[]): TestCase[] {
+  return testCases.flatMap(testCase => {
+    const data = testCase.data;
+    if (!data?.rows.length)
+      return [{ title: testCase.title, steps: testCase.steps }];
+    const firsts = data.rows.map(row => row[0]?.trim() ?? '');
+    const named = firsts.every(f => f && f.length <= 40) && new Set(firsts).size === firsts.length;
+    return data.rows.map((row, i) => {
+      const fill = (text: string | undefined) => text?.replace(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g, (all, name) => {
+        const k = data.columns.indexOf(name);
+        return k < 0 ? all : row[k];
+      });
+      return {
+        title: `${testCase.title} - ${named ? firsts[i] : `row ${i + 1}`}`,
+        steps: testCase.steps.map(step => ({ ...step, ...(step.target !== undefined ? { target: fill(step.target) } : {}), ...(step.value !== undefined ? { value: fill(step.value) } : {}) })),
+      };
+    });
+  });
 }
 
 /**
@@ -379,8 +449,15 @@ export function validateTestCases(input: unknown, methods?: TestMethod[]): { tes
       return;
     }
     const steps = validateSteps(raw.steps, `${where} (${title || 'no title'})`, errors, byName);
+    const data = validateData(raw.data, `${where} (${title || 'no title'})`, errors);
+    if (data) {
+      const used = new Set(steps.flatMap(step => [step.target, step.value]).flatMap(text => [...(text ?? '').matchAll(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g)].map(m => m[1])));
+      const unused = data.columns.filter(c => !used.has(c));
+      if (unused.length)
+        errors.push(`${where} (${title || 'no title'}): no step uses the data column${unused.length === 1 ? '' : 's'} ${unused.map(c => `\${${c}}`).join(', ')}. Use ${unused.length === 1 ? 'it' : 'them'} in a step, such as Fill Username with \${${unused[0]}}, or remove ${unused.length === 1 ? 'it' : 'them'}.`);
+    }
     if (title)
-      testCases.push({ title, steps });
+      testCases.push({ title, steps, ...(data ? { data } : {}) });
   });
   return { testCases, errors };
 }
@@ -563,6 +640,11 @@ function ruby(text: string): string {
 function gherkin(text: string): string {
   return `"${text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, ' ')}"`;
 }
+/** A text for a Python docstring: backslashes and quotes cannot end or break it. */
+function pyDoc(text: string): string {
+  return comment(text).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
 function comment(text: string): string {
   return text.replace(/[\r\n]+/g, ' ').replace(/\*\//g, '* /')
     // Java reads \u as a Unicode escape even in comments, so C:\users would not compile.
@@ -3381,7 +3463,8 @@ export interface GeneratedTests {
  * `existing` reads a file that is already in the project (or in the plan), so that shared
  * files are merged or kept, and new file names do not clash.
  */
-export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+export function testCaseFiles(config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const testCases = expandData(cases);
   return withLibrary(config.elements, config.methods, () => {
     const result = testCaseFilesWith(config, combo, testCases, existing);
     if (!testCases.length)
@@ -3828,7 +3911,7 @@ ${body}
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
 ${pyLibraryImport(testCase.steps) ? `\n${pyLibraryImport(testCase.steps)}` : ''}
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(page: Page) -> None:
-    """${comment(testCase.title).replace(/"""/g, "'''")}"""
+    """${pyDoc(testCase.title)}"""
 ${body}
 `);
     }
@@ -4011,7 +4094,7 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), ste
 ${pyLibraryImport(testCase.steps)}from pages.steps_page import StepsPage
 
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(driver: WebDriver, base_url: str) -> None:
-    """${comment(testCase.title).replace(/"""/g, "'''")}"""
+    """${pyDoc(testCase.title)}"""
     steps = StepsPage(driver, base_url)
 ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
 `);
@@ -4568,7 +4651,8 @@ function ownStepsPage(pkg: string): string {
  * Test files for a Selenium Java project that this tool did not create: in its own test and page
  * packages, extending its own base test, with its own test runner (TestNG, JUnit 5 or JUnit 4).
  */
-export function ownJavaTestFiles(layout: OwnJavaLayout, config: ProjectConfig, testCases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+export function ownJavaTestFiles(layout: OwnJavaLayout, config: ProjectConfig, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const testCases = expandData(cases);
   const javaConfig: ProjectConfig = { ...config, framework: 'selenium', language: 'java' };
   return withLibrary(config.elements, config.methods, () => {
     const files: PlannedFile[] = [];

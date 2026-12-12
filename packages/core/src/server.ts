@@ -15,6 +15,7 @@ import { parseResults, runnerOf, type TestResults } from './results.ts';
 import { onPath, scanProject } from './scan.ts';
 import { spawn } from 'node:child_process';
 import { readTestCaseFile, stepActions } from './testcases.ts';
+import { addFailedSteps } from './steps.ts';
 import { addTestCases, listProjectFiles, ownLayoutOf, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
 import { installJavaTools, missingJavaTools, useInstalledTools } from './tools.ts';
@@ -189,6 +190,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     // The counts of a test run, as one line the page reads.
     if (runner) {
       job.results = parseResults(job.output, runner);
+      if (job.results?.failures.length)
+        job.results = addFailedSteps(dir, job.output, job.results);
       if (job.results)
         write(`\n[qa-initializr] results ${JSON.stringify(job.results)}\n`);
     }
@@ -674,6 +677,20 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         throw new HttpError(400, 'Open a page with Pick from page first.');
       if (!(await picker.scan()))
         throw new HttpError(400, 'The page is still loading, or the picker cannot run on it. Wait a moment and try again.');
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (pathname === '/api/picker/record') {
+      if (!picker?.running)
+        throw new HttpError(400, 'Open a page with Pick from page first.');
+      if (!(await picker.setMode(body.record === true ? 'record' : 'pick')))
+        throw new HttpError(400, 'The page in the picker window is still loading. Try again in a moment.');
+      sendJson(res, 200, { recording: body.record === true });
+      return;
+    }
+    if (pathname === '/api/picker/check') {
+      if (!picker?.running || !(await picker.checkNext()))
+        throw new HttpError(400, 'Start recording first.');
       sendJson(res, 200, { ok: true });
       return;
     }

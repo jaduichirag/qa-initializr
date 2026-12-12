@@ -317,6 +317,38 @@
             "items": {
               "$ref": "#/$defs/step"
             }
+          },
+          "data": {
+            "type": "object",
+            "description": "Test data: the steps use each column as ${column}, and the test runs once for each row.",
+            "required": [
+              "columns",
+              "rows"
+            ],
+            "properties": {
+              "columns": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,39}$"
+                }
+              },
+              "rows": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 200,
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 500
+                  }
+                }
+              }
+            },
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

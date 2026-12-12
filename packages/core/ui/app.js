@@ -1667,7 +1667,13 @@ function renderHome() {
         : el('p', { class: 'muted small-text' }, 'No run yet in this tab. Click Run tests to see the results here.'),
       last?.results?.failures.length ? el('div', { class: 'home-failures' },
           el('h4', { class: 'found-sub' }, `Failed (${last.results.failed || last.results.failures.length})`),
-          el('ul', {}, last.results.failures.map(f => el('li', {}, el('code', {}, f.name), f.message ? el('span', { class: 'muted' }, f.message) : null)))) : null,
+          el('ul', {}, last.results.failures.map(f => el('li', {}, el('code', {}, f.name),
+              f.step ? el('div', { class: 'failed-step' }, `Failed at step ${f.step.number}: ${f.step.text} `,
+                  el('button', { type: 'button', class: 'link-button', title: `Opens ${f.step.file} in the editor`, onclick: () => {
+                    setWorkspace(project.dir, project.config.projectName, f.step.file);
+                    selectTab('editor');
+                  } }, `${f.step.file} line ${f.step.line}`)) : null,
+              f.message ? el('span', { class: 'muted' }, f.message) : null)))) : null,
       el('div', { class: 'git-actions' },
           home.report ? el('button', { type: 'button', class: 'secondary', title: `Updated ${timeAgo(home.report.updatedAt)}`, onclick: () => openUrl(home.report.url) }, `Open the ${home.report.label}`) : null,
           last ? el('button', { type: 'button', class: 'ghost', onclick: () => selectTab('output') }, 'Show the output') : null),
@@ -1831,7 +1837,7 @@ function blockLayout(steps) {
 /** The test cases that can become code: with a title and at least one step, all steps complete. */
 function cleanTestCases(list, inMethod = false) {
   return list
-    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step, inMethod)) && !blockLayout(tc.steps).problem)
+    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step, inMethod)) && !blockLayout(tc.steps).problem && !(tc.data && dataProblem(tc)))
     .map(tc => ({
       title: tc.title.trim(),
       steps: tc.steps.map(step => {
@@ -1845,7 +1851,93 @@ function cleanTestCases(list, inMethod = false) {
           out.name = step.name.trim();
         return out;
       }),
+      ...(dataOf(tc) ? { data: dataOf(tc) } : {}),
     }));
+}
+
+/** The test data of a test case, without empty rows; null without columns or rows. */
+function dataOf(tc) {
+  if (!tc.data)
+    return null;
+  const columns = paramsOf(tc.data.columnsText ?? tc.data.columns.join(', '));
+  const rows = tc.data.rows.map(row => columns.map((_, k) => (row[k] ?? '').trim())).filter(row => row.some(Boolean));
+  return columns.length && rows.length ? { columns, rows } : null;
+}
+
+/** The problem of a test case's data, or ''. */
+function dataProblem(tc) {
+  if (!tc.data)
+    return '';
+  const columns = paramsOf(tc.data.columnsText ?? tc.data.columns.join(', '));
+  if (!columns.length)
+    return 'Give the data columns, such as username, password.';
+  const bad = columns.find(c => !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(c));
+  if (bad)
+    return `The column "${bad}" needs letters, digits and _, starting with a letter.`;
+  if (new Set(columns).size !== columns.length)
+    return 'A data column is there twice.';
+  if (!dataOf(tc))
+    return 'Add a row of data.';
+  const used = tc.steps.map(s => `${s.target ?? ''} ${s.value ?? ''}`).join(' ');
+  const unused = columns.filter(c => !used.includes(`\${${c}}`));
+  return unused.length ? `No step uses ${unused.map(c => `\${${c}}`).join(', ')} yet. Use it in a step, such as Fill Username with \${${unused[0]}}.` : '';
+}
+
+/** The data table of a test case: its columns, and a row for each run of the test. */
+function dataTable(tc, caseIndex, changed) {
+  const data = tc.data;
+  const columns = () => paramsOf(data.columnsText ?? data.columns.join(', '));
+  const problem = el('div', { class: 'problem block-problem', role: 'status' });
+  const recheck = () => {
+    problem.textContent = dataProblem(tc);
+    problem.hidden = !problem.textContent;
+  };
+  const grid = el('div', { class: 'data-grid' });
+  const drawGrid = () => {
+    const cols = columns();
+    grid.style.gridTemplateColumns = `repeat(${Math.max(cols.length, 1)}, minmax(90px, 1fr)) auto`;
+    setChildren(grid,
+        ...cols.map(c => el('span', { class: 'data-col' }, `\${${c}}`)), el('span'),
+        ...data.rows.flatMap((row, r) => [
+          ...cols.map((c, k) => el('input', { type: 'text', value: row[k] ?? '', maxlength: '500', 'aria-label': `${c} in row ${r + 1}`, oninput: event => {
+            row[k] = event.target.value;
+            recheck();
+            changed();
+          } })),
+          el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete row ${r + 1}`, onclick: () => {
+            data.rows.splice(r, 1);
+            drawGrid();
+            recheck();
+            changed();
+          } }, '×'),
+        ]));
+  };
+  drawGrid();
+  recheck();
+  return el('div', { class: 'tc-data' },
+      el('div', { class: 'data-head' },
+          el('strong', {}, 'Data'),
+          el('input', { type: 'text', value: data.columnsText ?? data.columns.join(', '), spellcheck: 'false', placeholder: 'Columns, such as username, password', 'aria-label': `Data columns of test case ${caseIndex + 1}`,
+            title: 'Use each column in the steps as ${username}. The test runs once for each row.',
+            oninput: event => {
+              data.columnsText = event.target.value;
+              data.columns = paramsOf(event.target.value);
+              drawGrid();
+              recheck();
+              changed();
+            } }),
+          el('span', { class: 'muted small-text' }, `Runs once for each row: ${dataOf(tc)?.rows.length ?? 0}`),
+          el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+            data.rows.push(columns().map(() => ''));
+            changed(true);
+            focusLater(`[data-case="${caseIndex}"] .data-grid input:nth-last-of-type(1)`);
+          } }, '+ Row'),
+          el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+            delete tc.data;
+            changed(true);
+          } }, 'Remove data')),
+      grid,
+      problem);
 }
 
 // ---------- Named elements and methods ----------
@@ -1971,7 +2063,10 @@ function updateLibraryLists() {
 // ---------- Element picker ----------
 
 /** The picker's browser window. It outlives a re-render of the editor, so it is kept here. */
-const picker = { running: false, opening: false, scanning: false, after: 0, status: '', browser: '', polling: false, url: '', page: '', scan: null };
+const picker = { running: false, opening: false, scanning: false, after: 0, status: '', browser: '', polling: false, url: '', page: '', scan: null,
+  recording: false, recordCase: null, recordFrame: '' };
+/** The test cases of the project open in Project home, that the recorder adds a test case to. */
+let recordInto = null;
 let pickerChanged = () => {};
 /** What the Find field of the named elements holds. */
 let elementFilter = '';
@@ -2076,11 +2171,16 @@ async function pollPicker() {
         picker.after = Math.max(picker.after, pick.id);
         if (pick.kind === 'scan')
           showScan(pick);
+        else if (pick.kind === 'step')
+          addRecorded(pick);
+        else if (pick.kind === 'mode')
+          stopRecording(false);
         else
           addPicked(pick);
       }
       if (!answer.running) {
         picker.running = false;
+        picker.recording = false;
         picker.status = `The ${picker.browser || 'browser'} window was closed.`;
       }
       if (answer.picks.length || !answer.running)
@@ -2109,6 +2209,76 @@ async function openPicker(address) {
     picker.opening = false;
     pickerChanged(false);
   }
+}
+
+/** Starts recording a new test case from what is done in the picker window. */
+async function startRecording() {
+  if (!recordInto) {
+    picker.status = 'Open Add test cases of a project in Project home first.';
+    pickerChanged(false);
+    return;
+  }
+  const taken = new Set(recordInto.list.map(c => c.title));
+  let title = 'Recorded test';
+  for (let n = 2; taken.has(title); n++)
+    title = `Recorded test ${n}`;
+  const testCase = { title, steps: [] };
+  // Ready before the window starts: its first step, which opens the page, comes at once.
+  Object.assign(picker, { recording: true, recordCase: testCase, recordFrame: '' });
+  try {
+    await api('/api/picker/record', { record: true });
+  } catch (error) {
+    Object.assign(picker, { recording: false, recordCase: null, status: error.message });
+    pickerChanged(false);
+    return;
+  }
+  recordInto.list.splice(recordInto.list.length, 0, testCase);
+  Object.assign(picker, { status: `Recording "${title}". Use the page in the picker window: each click, typed text and choice becomes a step, and each element gets a name on its page. Click Check a text there to add a check.` });
+  recordInto.render();
+  pickerChanged(false);
+}
+
+/** Stops recording; `tell` asks the picker window to stop too. */
+async function stopRecording(tell = true) {
+  const testCase = picker.recordCase;
+  Object.assign(picker, { recording: false, recordCase: null });
+  picker.status = testCase ? `Recorded "${testCase.title}" with ${testCase.steps.length} step${testCase.steps.length === 1 ? '' : 's'}. Give it a better title, check its steps, then add it to the project.` : '';
+  pickerChanged(false);
+  if (tell)
+    await api('/api/picker/record', { record: false }).catch(() => {});
+}
+
+/** A step that the recorder sent: its element gets a name on its page, and the step goes to the recorded test case. */
+function addRecorded(step) {
+  const testCase = picker.recordCase;
+  if (!testCase || !recordInto)
+    return;
+  if (step.action === 'open') {
+    // Each tab of the picker window says where it is: the test starts at the first one.
+    if (testCase.steps.length)
+      return;
+    testCase.steps.push({ action: 'open', target: '', value: step.value });
+  } else {
+    if (step.frame !== picker.recordFrame) {
+      testCase.steps.push(step.frame ? { action: 'switchFrame', target: step.frame, value: '' } : { action: 'switchPage', target: '', value: '' });
+      picker.recordFrame = step.frame;
+    }
+    const page = pickPage(step);
+    let element = lib.elements.find(e => (e.page ?? '').trim() === page && e.target.trim() === step.target);
+    if (!element) {
+      element = { page, name: freeElementName(step.name, page), target: step.target };
+      lib.elements.push(element);
+    }
+    // A text typed twice into the same field keeps the last one.
+    const last = testCase.steps.at(-1);
+    const ref = elementRefOf(element);
+    if (step.action === 'fill' && last?.action === 'fill' && last.target === ref)
+      testCase.steps.pop();
+    testCase.steps.push({ action: step.action, target: ref, value: step.action === 'click' || step.action === 'check' || step.action === 'uncheck' ? '' : step.value });
+  }
+  picker.status = `Recording "${testCase.title}": ${testCase.steps.length} step${testCase.steps.length === 1 ? '' : 's'}.`;
+  recordInto.render();
+  recordInto.changed();
 }
 
 async function scanPicker() {
@@ -2143,9 +2313,22 @@ function pickerBar() {
           page,
           el('button', { type: 'button', class: 'small-button', disabled: picker.opening, title: 'Opens the page in Chrome or Edge. Click an element there to add it here.', onclick: () => openPicker(address.value) },
               picker.opening ? 'Opening...' : picker.running ? 'Open in a new tab' : 'Pick from page'),
-          picker.running ? el('button', { type: 'button', class: 'small-button', disabled: picker.scanning, title: 'Lists the elements of the page that is open in the picker window, to choose which to add.', onclick: scanPicker }, 'Scan page') : null,
+          picker.running && !picker.recording ? el('button', { type: 'button', class: 'small-button', disabled: picker.scanning, title: 'Lists the elements of the page that is open in the picker window, to choose which to add.', onclick: scanPicker }, 'Scan page') : null,
+          picker.running ? el('button', { type: 'button', class: picker.recording ? 'primary small-button' : 'small-button', title: picker.recording ? 'Stops recording.' : 'Records a new test case: what you do in the picker window becomes its steps.',
+            onclick: () => picker.recording ? stopRecording() : startRecording() }, picker.recording ? 'Stop recording' : 'Record steps') : null,
+          picker.recording ? el('button', { type: 'button', class: 'small-button', title: 'The next element you click in the picker window adds a check that its text is shown.', onclick: async () => {
+            try {
+              await api('/api/picker/check', {});
+              picker.status = 'Click the element whose text to check in the picker window.';
+            } catch (error) {
+              picker.status = error.message;
+            }
+            pickerChanged(false);
+          } }, 'Check a text') : null,
           picker.running ? el('button', { type: 'button', class: 'ghost small-button', onclick: async () => {
             picker.running = false;
+            picker.recording = false;
+            picker.recordCase = null;
             picker.status = 'Closed the browser window.';
             pickerChanged(false);
             await api('/api/picker/close', {}).catch(() => {});
@@ -2341,7 +2524,7 @@ function checkTestCases(list) {
     showBanner(`Not finished: ${[...brokenElements.map(e => `the element "${elementRefOf(e) || 'no name'}"`), ...brokenMethods.map(m => `the method "${m.name.trim() || 'no name'}"`)].join(', ')}. Finish what is marked in red, or delete it.`);
     return false;
   }
-  const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem) || blockLayout(tc.steps).problem);
+  const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem) || blockLayout(tc.steps).problem || (tc.data && dataProblem(tc)));
   if (!unfinished.length)
     return true;
   showBanner(`${unfinished.length === 1 ? 'A test case is' : `${unfinished.length} test cases are`} not finished: ${unfinished.map(tc => `"${tc.title.trim() || 'no title'}"`).join(', ')}. Finish the steps marked in red, or delete them.`);
@@ -2550,6 +2733,7 @@ function testCaseEditor(list, onChange, options = {}) {
         headStatus,
         el('div', { class: 'tc-steps' }, tc.steps.map((step, i) => stepRow(tc, step, i, caseIndex, layout.depths[i]))),
         layout.problem ? el('div', { class: 'problem block-problem', role: 'status' }, layout.problem) : null,
+        !methods && tc.data ? dataTable(tc, caseIndex, changed) : null,
         el('div', { class: 'tc-foot' },
             el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
               tc.steps.push(newStep());
@@ -2563,6 +2747,11 @@ function testCaseEditor(list, onChange, options = {}) {
             } }, '+ Check'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run only when an element is visible', onclick: () => addBlock(newStep('ifVisible')) }, '+ If'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run once for each value. Use the value as ${item}.', onclick: () => addBlock({ action: 'forEach', target: '', value: '' }) }, '+ Loop'),
+            !methods && !tc.data ? el('button', { type: 'button', class: 'ghost small-button', title: 'Run this test once for each row of data, such as several users. Use each column in the steps as ${username}.', onclick: () => {
+              tc.data = { columns: ['username', 'password'], columnsText: 'username, password', rows: [['', '']] };
+              changed(true);
+              focusLater(`[data-case="${caseIndex}"] .data-head input`);
+            } }, '+ Data') : null,
             !methods && (lib.methods ?? []).length ? el('button', { type: 'button', class: 'ghost small-button', title: 'Run the steps of a method', onclick: () => {
               const only = lib.methods.length === 1 ? lib.methods[0].name.trim() : '';
               tc.steps.push({ action: 'callMethod', target: only, value: '' });
@@ -2737,6 +2926,9 @@ async function toggleProjectCases(project, card) {
     card.casesArea = null;
     if (libOwner === project.dir) {
       libOwner = null;
+      recordInto = null;
+      if (picker.recording)
+        void stopRecording();
       lib = { elements: state.config.elements ?? [], methods: state.config.methods ?? [] };
       updateLibraryLists();
     }
@@ -2814,6 +3006,7 @@ async function toggleProjectCases(project, card) {
     }
   }
   const editor = testCaseEditor(list, update, { compact: true });
+  recordInto = { list, render: () => editor.render(), changed: update };
   card.casesArea = el('div', { class: 'tc-area' },
       el('h3', {}, 'Add test cases'),
       el('p', { class: 'muted small-text' }, 'Name the elements of each page once (pick them from the page, or scan it), and the steps you repeat as methods. They are saved in qa-library.json in the project. Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared ones such as Elements, Methods and locators.json.'),

@@ -15,7 +15,8 @@ import path from 'node:path';
 export interface PickedElement {
   /** A number that counts up, so the page asks only for newer picks. */
   id: number;
-  kind: 'pick' | 'scan';
+  /** pick: an element was clicked; scan: the elements of a page; step: a recorded step; mode: the window stopped recording. */
+  kind: 'pick' | 'scan' | 'step' | 'mode';
   name: string;
   target: string;
   /** The iframe the element is in, as a target, or '' on the page itself. */
@@ -23,7 +24,13 @@ export interface PickedElement {
   url: string;
   title: string;
   elements?: { name: string, target: string }[];
+  /** A recorded step: its action, and the text typed, the option chosen or the address opened. */
+  action?: string;
+  value?: string;
 }
+
+/** The steps that the recorder writes. */
+export const recordedActions = ['open', 'click', 'fill', 'select', 'check', 'uncheck', 'press', 'expectText'];
 
 /** Where Chrome, Edge and Chromium are installed, for each system, in the order the picker tries them. */
 export function browserPaths(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
@@ -81,6 +88,21 @@ export function cleanPick(payload: string): Omit<PickedElement, 'id'> | null {
     return { name: namePattern.test(name) ? name : 'Element', target };
   };
   const page = { url: text(raw.url, 500) ?? '', title: text(raw.title, 200)?.trim() ?? '' };
+  if (raw.kind === 'mode')
+    return raw.mode === 'pick' ? { kind: 'mode', name: '', target: '', frame: '', url: '', title: '' } : null;
+  if (raw.kind === 'step') {
+    if (!recordedActions.includes(raw.action))
+      return null;
+    const value = typeof raw.value === 'string' && raw.value.length <= 2000 && !/[\u0000-\u0008\u000b-\u001f]/.test(raw.value) ? raw.value : null;
+    if (value === null)
+      return null;
+    if (raw.action === 'open')
+      return /^https?:\/\//i.test(value) ? { kind: 'step', action: 'open', value, name: '', target: '', frame: '', ...page } : null;
+    const step = element(raw);
+    if (!step)
+      return null;
+    return { kind: 'step', action: raw.action, value, ...step, frame: text(raw.frame, 300)?.trim() ?? '', ...page };
+  }
   if (raw.kind === 'scan') {
     if (!Array.isArray(raw.elements))
       return null;
@@ -167,6 +189,8 @@ export class Picker {
   private attached = new Set<string>();
   private sessions: string[] = [];
   private binding = `__qaPick_${randomBytes(6).toString('hex')}`;
+  /** Recording goes on in the pages that a recorded click opens. */
+  private mode: 'pick' | 'record' = 'pick';
   private nextId = 1;
 
   private options: PickerOptions;
@@ -245,7 +269,9 @@ export class Picker {
       if (method === 'Runtime.executionContextCreated' && params.context.auxData?.isDefault && sessionId) {
         const contextId = params.context.id;
         void cdp.send('Runtime.addBinding', { name: this.binding, executionContextId: contextId }, sessionId).catch(() => {})
-          .then(() => cdp.send('Runtime.evaluate', { expression: this.source(), contextId }, sessionId)).catch(() => {});
+          .then(() => cdp.send('Runtime.evaluate', { expression: this.source(), contextId }, sessionId))
+          .then(() => this.mode === 'record' ? cdp.send('Runtime.evaluate', { expression: `window[${JSON.stringify(`${this.binding}Mode`)}]?.('record', true)`, contextId }, sessionId) : null)
+          .catch(() => {});
       }
     });
     await cdp.send('Target.setDiscoverTargets', { discover: true });
@@ -279,6 +305,8 @@ export class Picker {
     const pick = cleanPick(payload);
     if (!pick)
       return;
+    if (pick.kind === 'mode')
+      this.mode = 'pick';
     this.picks.push({ id: this.nextId++, ...pick });
     if (this.picks.length > maxPicks)
       this.picks.splice(0, this.picks.length - maxPicks);
@@ -339,6 +367,43 @@ export class Picker {
   }
 
   /** Scans the tab that is in front: its elements come as a pick of kind scan. False when no tab can be scanned. */
+  /** Starts recording in every tab, each with a step that opens its page (the page keeps the first), or stops it. */
+  async setMode(mode: 'pick' | 'record'): Promise<boolean> {
+    if (!this.cdp)
+      return false;
+    this.mode = mode;
+    const call = `window[${JSON.stringify(`${this.binding}Mode`)}]`;
+    let any = false;
+    for (const sessionId of [...this.sessions].reverse()) {
+      try {
+        const { result } = await this.cdp.send('Runtime.evaluate', {
+          expression: `typeof ${call} === 'function' ? (${call}(${JSON.stringify(mode)}), true) : false`, returnByValue: true,
+        }, sessionId);
+        any ||= result.value === true;
+      } catch {
+        // A closed tab.
+      }
+    }
+    return any;
+  }
+
+  /** While recording: the next click in the window adds a check of the element's text. */
+  async checkNext(): Promise<boolean> {
+    if (!this.cdp)
+      return false;
+    const call = `window[${JSON.stringify(`${this.binding}Check`)}]`;
+    for (const sessionId of [...this.sessions].reverse()) {
+      try {
+        const { result } = await this.cdp.send('Runtime.evaluate', { expression: `typeof ${call} === 'function' && ${call}() === true`, returnByValue: true }, sessionId);
+        if (result.value === true)
+          return true;
+      } catch {
+        // A closed tab.
+      }
+    }
+    return false;
+  }
+
   async scan(): Promise<boolean> {
     if (!this.cdp)
       return false;

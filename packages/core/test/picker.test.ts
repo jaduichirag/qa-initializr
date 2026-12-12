@@ -35,6 +35,13 @@ describe('element picker', () => {
     assert.deepEqual(cleanPick(JSON.stringify({ kind: 'scan', url: 'https://a.test/', title: 'Shop', elements: [{ name: 'Buy button', target: '#buy' }, { name: 'x', target: '' }, 'nope', { name: '<b>', target: '#b' }] })),
       { kind: 'scan', name: '', target: '', frame: '', url: 'https://a.test/', title: 'Shop', elements: [{ name: 'Buy button', target: '#buy' }, { name: 'Element', target: '#b' }] });
     assert.equal(cleanPick(JSON.stringify({ kind: 'scan', elements: 'x' })), null);
+    // Recorded steps: known actions only, an open step needs a web address.
+    assert.deepEqual(cleanPick(JSON.stringify({ kind: 'step', action: 'fill', name: 'Username field', target: 'label:Username', value: 'demo', url: 'https://a.test/', title: 'Login' })),
+      { kind: 'step', action: 'fill', value: 'demo', name: 'Username field', target: 'label:Username', frame: '', url: 'https://a.test/', title: 'Login' });
+    assert.equal(cleanPick(JSON.stringify({ kind: 'step', action: 'runScript', target: '#a', value: 'x' })), null);
+    assert.equal(cleanPick(JSON.stringify({ kind: 'step', action: 'open', value: 'javascript:alert(1)' })), null);
+    assert.equal(cleanPick(JSON.stringify({ kind: 'step', action: 'click', target: '', value: '' })), null);
+    assert.equal(cleanPick(JSON.stringify({ kind: 'mode', mode: 'pick' }))!.kind, 'mode');
     assert.equal(cleanPick(JSON.stringify({ kind: 'scan', elements: Array.from({ length: 400 }, (_, i) => ({ name: 'A', target: `#a${i}` })) }))!.elements!.length, 300);
     assert.equal(cleanPick('not json'), null);
     assert.equal(cleanPick('{"target":""}'), null);
@@ -79,7 +86,7 @@ describe('element picker', () => {
         <button type="submit"><span class="icon">*</span> Log in</button>
         <button type="button" data-testid="cancel-btn">Cancel</button>
         <a href="/help">Help</a> <a href="/help-center">Help center</a>
-        <select aria-label="Country"><option>A</option></select>
+        <select aria-label="Country"><option>A</option><option>Belgium</option></select>
       </form>
       <p role="status" id="message">You are logged in.</p>
       <ul class="cart"><li>One</li><li>Two</li></ul>
@@ -169,6 +176,50 @@ describe('element picker', () => {
       await picker.evaluate(`dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
       await picker.evaluate(`document.querySelector('h1').click()`);
       assert.deepEqual(await picker.picksAfter(scans[0].id, 500), []);
+
+      // Recording: the page works as usual, and each change and click becomes a step.
+      assert.equal(await picker.setMode('record'), true);
+      await picker.evaluate(`(u => { u.value = 'demo'; u.dispatchEvent(new Event('change', { bubbles: true })); u.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })(document.querySelector('#u'))`);
+      await picker.evaluate(`document.querySelector('input[type=checkbox]').click()`);
+      await picker.evaluate(`(s => { s.value = 'Belgium'; s.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('select'))`);
+      await picker.evaluate(`document.querySelector('[data-testid]').click()`);
+      await picker.evaluate(`document.querySelector('#editor').contentDocument.querySelector('button').click()`);
+      // Check a text: the next click adds a check instead of a click.
+      assert.equal(await picker.checkNext(), true);
+      await picker.evaluate(`document.querySelector('#message').click()`);
+      let steps: Awaited<ReturnType<typeof picker.picksAfter>> = [];
+      for (let tries = 0; steps.length < 8 && tries < 50; tries++) {
+        await new Promise(done => setTimeout(done, 100));
+        steps = (await picker.picksAfter(scans[0].id, 0)).filter(p => p.kind === 'step');
+      }
+      assert.deepEqual(steps.map(p => [p.action, p.target, p.value, p.frame]), [
+        ['open', '', `http://127.0.0.1:${(site.address() as { port: number }).port}/`, ''],
+        ['fill', 'label:Username', 'demo', ''],
+        ['press', 'label:Username', 'Enter', ''],
+        ['check', 'label:Remember me', '', ''],
+        ['select', 'label:Country', 'Belgium', ''],
+        ['click', 'testid:cancel-btn', '', ''],
+        ['click', 'role:button:Bold', '', 'css:iframe#editor'],
+        ['expectText', 'text:You are logged in.', 'You are logged in.', ''],
+      ]);
+      assert.equal(await picker.evaluate(`document.querySelector('input[type=checkbox]').checked`), true, 'a recorded click reaches the page');
+      // A recorded link opens the next page, and recording goes on there, without a step to open it.
+      await picker.evaluate(`document.querySelector('a[href="/help"]').click()`);
+      for (let tries = 0; !(await picker.evaluate(`location.pathname === '/help' && document.readyState === 'complete' && !!window.__qaRecording`).catch(() => false)); tries++) {
+        assert.ok(tries < 100, 'recording goes on in the next page');
+        await new Promise(done => setTimeout(done, 100));
+      }
+      await picker.evaluate(`(u => { u.value = 'again'; u.dispatchEvent(new Event('change', { bubbles: true })); })(document.querySelector('#u'))`);
+      let more: typeof steps = [];
+      for (let tries = 0; more.length < 2 && tries < 50; tries++) {
+        await new Promise(done => setTimeout(done, 100));
+        more = (await picker.picksAfter(steps.at(-1)!.id, 0)).filter(p => p.kind === 'step');
+      }
+      assert.deepEqual(more.map(p => [p.action, p.target, p.value]), [['click', 'a[href="/help"]', ''], ['fill', 'label:Username', 'again']]);
+      steps = [...steps, ...more];
+      await picker.setMode('pick');
+      await picker.evaluate(`document.querySelector('[data-testid]').click()`);
+      assert.deepEqual((await picker.picksAfter(steps.at(-1)!.id, 500)).map(p => p.kind), ['pick'], 'after recording, a click picks again');
     } finally {
       picker.stop();
       site.close();

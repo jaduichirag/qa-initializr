@@ -636,3 +636,13 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 .own-layout p { margin: 0 0 4px; }
 .own-layout ul { margin: 0; padding-left: 18px; }
 .banner-note { border-left: 3px solid #d97706; padding: 4px 12px; }
+
+.tc-data { margin: 8px 0 4px; padding: 8px 10px; border: 1px dashed var(--border, #d1d5db); border-radius: 6px; }
+.data-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.data-head input { flex: 1 1 200px; }
+.data-grid { display: grid; gap: 4px 6px; align-items: center; }
+.data-col { font: 12px/1.4 ui-monospace, monospace; color: var(--muted, #6b7280); }
+.data-grid input { min-width: 0; }
+
+.failed-step { margin: 2px 0; color: var(--danger, #b91c1c); }
+.link-button { background: none; border: 0; padding: 0; color: var(--accent, #2563eb); text-decoration: underline; cursor: pointer; font: inherit; }

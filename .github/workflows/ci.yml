@@ -114,7 +114,7 @@ jobs:
         run: |
           cli=packages/${{ matrix.project.tool }}-initializr/dist/cli.js
           node $cli --example ${{ matrix.project.language }} \
-            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');console.log(JSON.stringify(c))})" > config.json
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');const l=require('./packages/core/test/fixtures/demo-library.json');c.elements=l.elements;c.methods=l.methods;console.log(JSON.stringify(c))})" > config.json
           mkdir out
           node $cli --config config.json --out out --test
       - name: Type-check
@@ -146,7 +146,7 @@ jobs:
         run: |
           cli=packages/playwright-initializr/dist/cli.js
           node $cli --example ${{ matrix.language }} \
-            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern='${{ matrix.pattern }}';c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');console.log(JSON.stringify(c))})" > config.json
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern='${{ matrix.pattern }}';c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');const l=require('./packages/core/test/fixtures/demo-library.json');c.elements=l.elements;c.methods=l.methods;console.log(JSON.stringify(c))})" > config.json
           mkdir out
           node $cli --config config.json --out out --test
       - name: Type-check

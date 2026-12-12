@@ -110,6 +110,17 @@ Step 7 of the page, **Test cases**, turns test cases into real tests in the lang
 
 **Loops, conditions and variables.** **If visible**, **If not visible**, **If text**, **If enabled**, **If ticked** and **If URL contains** run the steps up to **End** only when that is true now (they do not wait), with an optional **Else**. **Repeat while visible** runs its steps again and again while an element is on the page, such as a "Load more" button, and stops after 100 times so a test cannot run for ever. **Repeat times** runs its steps a number of times, and **For each** once for each value. **Save text as** keeps the text of an element for later steps. Use the values as `${i}`, `${item}` or `${orderId}` in a later step's value, such as `user${i}@example.com`. In a loop inside a loop, the inner ones are `${i2}` and `${item2}`. These become real `if`, `for` and variables in every language. The editor's **+ If** and **+ Loop** buttons add a block with its End, and the steps inside a block are indented. Keyword-driven tables and BDD feature files have no `if` or loops: there Repeat and For each are written out step by step, and If, Repeat while and Save text become notes that still need code.
 
+**Named elements and methods.** Under **Named elements**, give an element a name once, such as *Login button* for `role:button:Log in`, and type the name in any step instead of the target. Under **Methods**, give a group of steps a name, such as *Log in*, with inputs such as `user, password`, and use them in its steps as `${user}`. A test case runs it with a **Call method** step and the values for its inputs, separated by `;` (`demo; demo123`). The code gets each element and method once, and the tests call them:
+
+| Project | Named elements | Methods |
+|---|---|---|
+| Playwright TypeScript or JavaScript | `pages/Elements.ts`: `elements.loginButton(page)` | `pages/Methods.ts`: `await methods.logIn(page, 'demo', 'demo123')` |
+| Playwright Python | `pages/elements.py`: `elements.login_button(page)` | `pages/methods.py`: `methods.log_in(page, "demo", "demo123")` |
+| Playwright Java, C# | `Elements.loginButton(page)`, `Elements.LoginButton(_page)` | `Methods.logIn(page, ...)`, `await Methods.LogInAsync(_page, ...)` |
+| Selenium (every language) | `Elements.LOGIN_BUTTON` (a `By`) | `Methods.logIn(steps, ...)`, which uses the `StepsPage` waits |
+
+Change an element or a method once, and every test that uses it follows. An If or a loop can have a name too, such as *If the cookie banner shows*: it becomes a comment above its code. Keyword-driven and BDD tables write a method out step by step where it is called; named elements go into `locators.json` as `elements.loginButton`. In `qa-standard.json` they are the `elements` and `methods` fields.
+
 An element is `label:Username`, `role:button:Log in`, `text:Welcome`, `placeholder:Search`, `testid:submit`, `xpath://h1`, or a CSS selector. Playwright gets its own locators (`getByLabel`, `getByRole`...); Selenium gets the same elements as CSS or XPath. The Files tab shows the generated code as you type.
 
 **From a CSV or Excel file.** Click **Import CSV or Excel**. The tool reads:

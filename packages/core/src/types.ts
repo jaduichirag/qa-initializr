@@ -84,12 +84,16 @@ export interface ProjectConfig {
   browsers: string[];
   /** Test cases written in the step editor or imported from a file. Each one becomes a test. */
   testCases?: TestCase[];
+  /** Elements with a name, that steps use as their target. */
+  elements?: NamedElement[];
+  /** Steps with a name, that test cases run with a Call method step. */
+  methods?: TestMethod[];
   /** Present when the config is a team standard. */
   standard?: Standard;
 }
 
-export type { TestCase, TestStep } from './testcases.ts';
-import type { TestCase } from './testcases.ts';
+export type { NamedElement, TestCase, TestMethod, TestStep } from './testcases.ts';
+import type { NamedElement, TestCase, TestMethod } from './testcases.ts';
 
 export interface PlannedFile {
   path: string;

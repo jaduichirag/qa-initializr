@@ -145,5 +145,22 @@
       { "action": "end" },
       { "action": "expectHidden", "target": "role:button:More" }
     ]
+  },
+  {
+    "title": "Named elements and methods",
+    "steps": [
+      {"action": "open", "value": "login.html"},
+      {"action": "callMethod", "target": "Log in", "value": "demo; demo123"},
+      {"action": "expectText", "target": "Message", "value": "You are logged in."},
+      {"action": "ifVisible", "target": "Log in button", "name": "If the form is still there"},
+      {"action": "callMethod", "target": "Log in", "value": "demo; demo123"},
+      {"action": "end"},
+      {"action": "forEach", "value": "wrong; also wrong", "name": "For each wrong password"},
+      {"action": "open", "value": "login.html"},
+      {"action": "callMethod", "target": "Log in", "value": "demo; ${item}"},
+      {"action": "callMethod", "target": "Expect an error"},
+      {"action": "end"},
+      {"action": "expectVisible", "target": "Log in button"}
+    ]
   }
 ]

@@ -1,0 +1,26 @@
+{
+  "elements": [
+    { "name": "Username", "target": "label:Username" },
+    { "name": "Password", "target": "label:Password" },
+    { "name": "Log in button", "target": "role:button:Log in" },
+    { "name": "Message", "target": "role:status" }
+  ],
+  "methods": [
+    {
+      "name": "Log in",
+      "params": ["user", "secret"],
+      "steps": [
+        { "action": "fill", "target": "Username", "value": "${user}" },
+        { "action": "fill", "target": "Password", "value": "${secret}" },
+        { "action": "click", "target": "Log in button" },
+        { "action": "waitGone", "target": "css:.loading-spinner" }
+      ]
+    },
+    {
+      "name": "Expect an error",
+      "steps": [
+        { "action": "expectText", "target": "Message", "value": "Wrong username or password." }
+      ]
+    }
+  ]
+}

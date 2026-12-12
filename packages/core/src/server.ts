@@ -504,7 +504,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       }
       const project = knownProject(body.projectDir);
       if (pathname === '/api/project/testcases') {
-        const result = addTestCases(project.dir, project.config, project.combo, body.testCases, body.dryRun === true);
+        const result = addTestCases(project.dir, project.config, project.combo, body.testCases, body.dryRun === true, { elements: body.elements, methods: body.methods });
         sendJson(res, 200, result);
         return;
       }

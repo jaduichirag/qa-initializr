@@ -8,16 +8,20 @@ import { defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import {
   missingSupport, parseCsv, parseStepText, parseTarget, readTestCaseFile, rowsToTestCases, seleniumLocator,
-  dialogsFirst, slugOf, tableSteps, testCaseFiles, validateTestCases, type TestCase,
+  dialogsFirst, expandCalls, methodArgs, slugOf, tableSteps, testCaseFiles, validateLibrary, validateTestCases, withLibrary,
+  type NamedElement, type TestCase, type TestMethod,
 } from '../src/testcases.ts';
 import { createZip } from '../src/zip.ts';
 
 const demo: TestCase[] = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures/demo-test-cases.json'), 'utf8'));
+/** The named elements and methods that the demo test cases use. */
+const library: { elements: NamedElement[], methods: TestMethod[] } = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, 'fixtures/demo-library.json'), 'utf8'));
 const combo = (id: string) => combos.find(c => c.id === id)!;
+const withLib = <T>(work: () => T) => withLibrary(library.elements, library.methods, work);
 
 function planWith(id: string, pattern: string, testCases: unknown = demo) {
   const c = combo(id);
-  const { config, errors } = validateConfig({ ...defaultConfig(c), pattern, samples: true, testCases });
+  const { config, errors } = validateConfig({ ...defaultConfig(c), pattern, samples: true, testCases, ...library });
   assert.deepEqual(errors, []);
   return buildPlan(config!, c, 'posix');
 }
@@ -81,8 +85,13 @@ describe('test cases', () => {
 
   it('is part of the config and the schema', () => {
     const c = combo('playwright-typescript');
-    const { config } = validateConfig({ ...defaultConfig(c), testCases: demo });
-    assert.equal(config!.testCases!.length, 5);
+    const { config, errors } = validateConfig({ ...defaultConfig(c), testCases: demo, ...library });
+    assert.deepEqual(errors, []);
+    assert.equal(config!.testCases!.length, 6);
+    assert.deepEqual(config!.elements, library.elements);
+    assert.equal(config!.methods!.length, 2);
+    // A test case that calls a method needs the method.
+    assert.match(validateConfig({ ...defaultConfig(c), testCases: demo }).errors.join(), /there is no method "Log in"/);
     assert.equal(validateConfig(defaultConfig(c)).config!.testCases, undefined);
     assert.match(validateConfig({ ...defaultConfig(c), testCases: [{ title: 'x', steps: [{ action: 'nope' }] }] }).errors.join(), /unknown action/);
   });
@@ -363,6 +372,118 @@ describe('test cases', () => {
     const feature = file(planWith('playwright-typescript', 'bdd', [demo[4]]), 'features/waits-alerts-frames-tabs-and-more-conditions.feature')!;
     assert.match(feature, /I accept the next alert with "Ann"\n\s*(When|And) I run the script/);
     assert.match(feature, /I pause for 0\.2 seconds/);
+  });
+
+  it('checks named elements and methods', () => {
+    assert.deepEqual(validateLibrary(library.elements, library.methods).errors, []);
+    const errors = (elements: unknown, methods: unknown = []) => validateLibrary(elements, methods).errors.join('\n');
+    assert.match(errors([{ name: '1st', target: '#a' }]), /starting with a letter/);
+    assert.match(errors([{ name: 'Save', target: '#a' }, { name: 'save', target: '#b' }]), /same name in code/);
+    assert.match(errors([{ name: 'Login button', target: '#a' }, { name: 'Login-button', target: '#b' }]), /same name in code/);
+    assert.match(errors([{ name: 'class', target: '#a' }]), /word of a programming language/);
+    assert.match(errors([{ name: 'css:x', target: '#a' }]), /needs letters, digits, spaces/);
+    assert.match(errors([{ name: 'A', target: '#a' }, { name: 'B', target: 'A' }]), /name of another element/);
+    assert.match(errors([{ name: 'Field', target: 'role::x' }]), /needs a role/);
+    assert.match(errors([], [{ name: 'Log in', params: ['page'], steps: [{ action: 'click', target: '#a' }] }]), /"page" is a name the generated code uses/);
+    assert.match(errors([], [{ name: 'Log in', params: ['user', 'user'], steps: [{ action: 'click', target: '#a' }] }]), /there twice/);
+    assert.match(errors([], [{ name: 'Log in', steps: [] }]), /at least one step/);
+    assert.match(errors([], [{ name: 'A', steps: [{ action: 'callMethod', target: 'B' }] }, { name: 'B', steps: [{ action: 'reload' }] }]), /cannot call another method/);
+    // A method and an element cannot share a name.
+    assert.match(errors([{ name: 'Log in', target: '#a' }], [{ name: 'Log in', steps: [{ action: 'reload' }] }]), /same name in code/);
+    const calls = (steps: unknown[]) => validateTestCases([{ title: 't', steps }], library.methods).errors.join('\n');
+    assert.equal(calls([{ action: 'callMethod', target: 'Log in', value: 'a; b' }]), '');
+    assert.match(calls([{ action: 'callMethod', target: 'Log in', value: 'a' }]), /needs 2 values, separated by ;, not 1/);
+    assert.match(calls([{ action: 'callMethod', target: 'Expect an error', value: 'x' }]), /needs no values, not 1/);
+    assert.match(calls([{ action: 'callMethod', target: 'Nope' }]), /there is no method "Nope"/);
+    assert.deepEqual(methodArgs(' a ;b; '), ['a', 'b', '']);
+    assert.deepEqual(methodArgs('  '), []);
+    // A name for an If or a loop is kept; on other steps it is dropped.
+    const named = validateTestCases([{ title: 't', steps: [{ action: 'repeat', value: '2', name: ' Twice ' }, { action: 'reload', name: 'x' }, { action: 'end' }] }]).testCases[0].steps;
+    assert.deepEqual(named, [{ action: 'repeat', value: '2', name: 'Twice' }, { action: 'reload' }, { action: 'end' }]);
+  });
+
+  it('writes named elements and methods once, and calls them from the tests, in every language', () => {
+    const named = demo[5];
+    const expected: Record<string, { files: Record<string, RegExp[]>, test: RegExp[] }> = {
+      'playwright-typescript': {
+        files: {
+          'pages/Elements.ts': [/logInButton: \(page: Page\) => page\.getByRole\('button', \{ name: 'Log in' \}\),/, /message: \(page: Page\) => page\.getByRole\('status'\),/],
+          'pages/Methods.ts': [/export async function logIn\(page: Page, user: string, secret: string\): Promise<void> \{\n  \/\/ Fill Username with "\$\{user\}"\n  await elements\.username\(page\)\.fill\(user\);/,
+            /export async function expectAnError\(page: Page\): Promise<void> \{\n[\s\S]*await expect\(elements\.message\(page\)\)\.toContainText\('Wrong username or password\.'\);/],
+        },
+        test: [/import \{ elements \} from '\.\.\/pages\/Elements';\nimport \* as methods from '\.\.\/pages\/Methods';/, /await methods\.logIn\(page, 'demo', 'demo123'\);/,
+          /\/\/ If the form is still there\n  if \(await elements\.logInButton\(page\)\.first\(\)\.isVisible\(\)\)/, /\/\/ For each wrong password\n  for \(const item of \['wrong', 'also wrong'\]\)/,
+          /await methods\.logIn\(page, 'demo', item\);/, /await test\.step\('Log in \(demo, ' \+ item \+ '\)'/],
+      },
+      'playwright-javascript': {
+        files: { 'pages/Elements.js': [/logInButton: page => page\.getByRole/, /module\.exports = \{ elements \};/], 'pages/Methods.js': [/async function logIn\(page, user, secret\) \{/, /module\.exports = \{ logIn, expectAnError \};/] },
+        test: [/const methods = require\('\.\.\/pages\/Methods'\);/],
+      },
+      'playwright-python': {
+        files: { 'pages/elements.py': [/def log_in_button\(page: Page\) -> Locator:\n    return page\.get_by_role\("button", name="Log in"\)/], 'pages/methods.py': [/def log_in\(page: Page, user: str, secret: str\) -> None:\n    # Fill Username/, /from pages import elements/] },
+        test: [/from pages import elements, methods/, /methods\.log_in\(page, "demo", item\)/, /methods\.expect_an_error\(page\)/],
+      },
+      'playwright-java': {
+        files: { 'src/test/java/com/example/pages/Elements.java': [/public static Locator logInButton\(Page page\) \{\n    return page\.getByRole\(AriaRole\.BUTTON, new Page\.GetByRoleOptions\(\)\.setName\("Log in"\)\);/],
+          'src/test/java/com/example/pages/Methods.java': [/public static void logIn\(Page page, String user, String secret\) \{/] },
+        test: [/import com\.example\.pages\.Elements;\nimport com\.example\.pages\.Methods;/, /Methods\.logIn\(page, "demo", item\);/],
+      },
+      'playwright-csharp': {
+        files: { 'Pages/Elements.cs': [/public static ILocator LogInButton\(IPage page\) => page\.GetByRole\(AriaRole\.Button, new\(\) \{ Name = "Log in" \}\);/],
+          'Pages/Methods.cs': [/public static async Task LogInAsync\(IPage _page, string user, string secret\)\n    \{\n        \/\/ Fill Username[^\n]*\n        await Elements\.Username\(_page\)\.FillAsync\(user\);/] },
+        test: [/using QaTests\.Pages;/, /await Methods\.LogInAsync\(_page, "demo", item\);/, /await Methods\.ExpectAnErrorAsync\(_page\);/],
+      },
+      'selenium-java': {
+        files: { 'src/test/java/com/example/pages/Elements.java': [/public static final By LOG_IN_BUTTON = By\.xpath\(/], 'src/test/java/com/example/pages/Methods.java': [/public static void logIn\(StepsPage steps, String user, String secret\) \{\n    \/\/ Fill Username[^\n]*\n    steps\.fill\(Elements\.USERNAME, user\);/] },
+        test: [/Methods\.logIn\(steps, "demo", "demo123"\);/, /if \(steps\.isShown\(Elements\.LOG_IN_BUTTON\)\)/],
+      },
+      'selenium-python': {
+        files: { 'pages/elements.py': [/LOG_IN_BUTTON = \(By\.XPATH, /], 'pages/methods.py': [/def log_in\(steps: StepsPage, user: str, secret: str\) -> None:\n    # Fill Username[^\n]*\n    steps\.type\(elements\.USERNAME, user\)/] },
+        test: [/from pages import elements, methods\nfrom pages\.steps_page import StepsPage/, /methods\.log_in\(steps, "demo", item\)/],
+      },
+      'selenium-csharp': {
+        files: { 'Pages/Elements.cs': [/public static readonly By LogInButton = By\.XPath\(/], 'Pages/Methods.cs': [/public static void LogIn\(StepsPage steps, string user, string secret\)/] },
+        test: [/Methods\.LogIn\(steps, "demo", item\);/],
+      },
+      'selenium-typescript': {
+        files: { 'pages/Elements.ts': [/logInButton: By\.xpath\(/], 'pages/Methods.ts': [/export async function logIn\(steps: StepsPage, user: string, secret: string\): Promise<void> \{\n  \/\/ Fill Username[^\n]*\n  await steps\.fill\(elements\.username, user\);/] },
+        test: [/import \{ elements \} from '\.\.\/pages\/Elements';/, /await methods\.logIn\(steps, 'demo', item\);/],
+      },
+      'selenium-ruby': {
+        files: { 'pages/elements.rb': [/module Elements\n[\s\S]*LOG_IN_BUTTON = \[:xpath, [^\n]*\]\.freeze/], 'pages/methods.rb': [/module Methods\n  extend RSpec::Matchers\n/, /def self\.log_in\(steps, user, secret\)\n    # Fill Username[^\n]*\n    steps\.type\(Elements::USERNAME, user\)/] },
+        test: [/require_relative '\.\.\/pages\/elements'\nrequire_relative '\.\.\/pages\/methods'/, /Methods\.log_in\(steps, 'demo', item\)/],
+      },
+    };
+    for (const [id, want] of Object.entries(expected)) {
+      const plan = planWith(id, 'pom', [named]);
+      for (const [p, patterns] of Object.entries(want.files)) {
+        const content = file(plan, p);
+        assert.ok(content, `${id}: ${p}`);
+        for (const pattern of patterns)
+          assert.match(content!, pattern, `${id} ${p}: ${pattern}`);
+      }
+      const test = plan.files.find(f => /named.?elements.?and.?methods|NamedElementsAndMethods/i.test(f.path))!.content;
+      for (const pattern of want.test)
+        assert.match(test, pattern, `${id}: ${pattern}`);
+    }
+    // A test that uses neither imports neither.
+    assert.doesNotMatch(file(planWith('playwright-typescript', 'pom', [demo[0]]), 'tests/log-in-with-the-right-password.spec.ts')!, /Elements|Methods/);
+  });
+
+  it('writes methods out step by step in tables, with the names of the elements', () => {
+    const rows = file(planWith('playwright-typescript', 'keyword-driven', [demo[5]]), 'test-cases/named-elements-and-methods.csv')!;
+    assert.match(rows, /^type,elements\.username,demo,/m);
+    assert.match(rows, /^type,elements\.password,also wrong,/m);
+    assert.match(rows, /^verifyContains,elements\.message,Wrong username or password\.,/m);
+    const repository = JSON.parse(file(planWith('playwright-typescript', 'keyword-driven', [demo[5]]), 'object-repository/locators.json')!);
+    assert.deepEqual(repository['elements.logInButton'], { role: 'button', name: 'Log in' });
+    const feature = file(planWith('playwright-typescript', 'bdd', [demo[5]]), 'features/named-elements-and-methods.feature')!;
+    assert.match(feature, /I fill "label:Username" with "demo"\n\s*And I fill "label:Password" with "demo123"\n\s*And I click "role:button:Log in"/);
+    assert.match(feature, /# TODO: If the form is still there: tables have no If/);
+    // No Elements or Methods files for tables.
+    assert.ok(!planWith('playwright-typescript', 'bdd', [demo[5]]).files.some(f => /pages\/(Elements|Methods)/.test(f.path)));
+    const expanded = withLib(() => expandCalls([{ action: 'callMethod', target: 'Log in', value: 'a; ${item}' }]));
+    assert.deepEqual(expanded.map(s => s.value), ['a', '${item}', undefined, undefined]);
   });
 
   it('keeps loop values and saved text out of the data file', () => {

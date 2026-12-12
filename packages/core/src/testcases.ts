@@ -9,17 +9,32 @@ export type StepAction =
   | 'waitVisible' | 'waitClickable' | 'waitText' | 'waitGone' | 'waitUrl' | 'waitTitle' | 'waitLoad' | 'waitSeconds'
   | 'goBack' | 'goForward' | 'reload' | 'acceptAlert' | 'dismissAlert' | 'switchFrame' | 'switchPage' | 'switchTab' | 'switchFirstTab' | 'runScript' | 'screenshot'
   | 'store' | 'ifVisible' | 'ifNotVisible' | 'ifText' | 'ifEnabled' | 'ifChecked' | 'ifUrl' | 'else' | 'repeat' | 'forEach' | 'whileVisible' | 'end'
-  | 'note';
+  | 'callMethod' | 'note';
 
 /** One step of a test case. `target` says which element, `value` what to type, pick or expect. */
 export interface TestStep {
   action: StepAction;
   target?: string;
   value?: string;
+  /** For an If or a loop: a name that says what it is for, such as "If the cookie banner shows". */
+  name?: string;
 }
 
 export interface TestCase {
   title: string;
+  steps: TestStep[];
+}
+
+/** An element with a name, such as "Login button" for role:button:Log in. Steps use the name as their target. */
+export interface NamedElement {
+  name: string;
+  target: string;
+}
+
+/** Steps with a name, that test cases run with a "Call method" step. `params` are its inputs, used as ${name}. */
+export interface TestMethod {
+  name: string;
+  params?: string[];
   steps: TestStep[];
 }
 
@@ -88,6 +103,7 @@ export const stepActions: Record<StepAction, ActionInfo> = {
   forEach: { label: 'For each', target: 'none', value: 'Values, such as red; green; blue', group: 'Variables and flow' },
   whileVisible: { label: 'Repeat while visible', target: 'required', value: null, group: 'Variables and flow' },
   end: { label: 'End (of If or a loop)', target: 'none', value: null, group: 'Variables and flow' },
+  callMethod: { label: 'Call method', target: 'required', value: 'Values for its inputs, separated by ;', group: 'Variables and flow' },
   note: { label: 'Note (needs code)', target: 'none', value: 'What the step does', group: 'Other' },
 };
 
@@ -127,6 +143,38 @@ export function checkBlocks(steps: TestStep[]): string[] {
   return errors;
 }
 
+// ---------- Named elements and methods ----------
+
+/** The named elements and methods that the code being written can use. Set while files are written. */
+interface Library {
+  elements: Map<string, string>;
+  methods: Map<string, TestMethod>;
+}
+let library: Library = { elements: new Map(), methods: new Map() };
+
+/** Runs `work` with these named elements and methods. */
+export function withLibrary<T>(elements: NamedElement[] | undefined, methods: TestMethod[] | undefined, work: () => T): T {
+  const before = library;
+  library = { elements: new Map((elements ?? []).map(e => [e.name, e.target])), methods: new Map((methods ?? []).map(m => [m.name, m])) };
+  try {
+    return work();
+  } finally {
+    library = before;
+  }
+}
+
+const isElement = (text: string | undefined) => !!text && library.elements.has(text.trim());
+
+/** The name of a method in code: logIn, log_in, LogIn. */
+function methodId(lang: Lang, name: string): string {
+  return lang === 'py' || lang === 'rb' ? snakeOf(name) : lang === 'cs' ? pascalOf(name) : camelOf(name);
+}
+
+/** The values a Call method step passes, as strings in code. They can use loop values and saved text. */
+function callArgs(lang: Lang, step: TestStep, scope?: Scope): string[] {
+  return methodArgs(step.value).map(value => textExpr(lang, value, scope));
+}
+
 export type TargetKind = 'label' | 'text' | 'role' | 'placeholder' | 'testid' | 'css' | 'xpath';
 
 export interface Target {
@@ -141,6 +189,10 @@ export interface Target {
  * "placeholder:Search", "testid:submit", "xpath://h1" or "css:#id". Text without a prefix is CSS.
  */
 export function parseTarget(text: string): Target {
+  // A named element stands for its target.
+  const named = library.elements.get(text.trim());
+  if (named !== undefined)
+    text = named;
   const match = /^(label|text|role|placeholder|testid|css|xpath):([\s\S]*)$/i.exec(text.trim());
   if (!match)
     return { by: 'css', value: text.trim() };
@@ -159,7 +211,117 @@ const maxSteps = 200;
 const maxText = 2000;
 
 /** Checks test cases from a config file or the page. Returns the cleaned cases and any errors. */
-export function validateTestCases(input: unknown): { testCases: TestCase[], errors: string[] } {
+/** Names that a method input cannot have, as they are words of a language or names the generated code uses. */
+const reservedNames = new Set(['page', 'steps', 'driver', 'self', 'this', 'class', 'def', 'end', 'if', 'else', 'elif', 'for', 'while', 'in', 'do', 'new',
+  'var', 'let', 'const', 'string', 'int', 'return', 'true', 'false', 'null', 'nil', 'none', 'and', 'or', 'not', 'is', 'test', 'expect', 're', 'tries',
+  'waited', 'row', 'index', 'elements', 'methods', 'assert', 'await', 'async', 'function', 'void', 'public', 'static', 'import', 'from', 'with', 'object',
+  'base', 'default', 'case', 'switch', 'try', 'catch', 'finally', 'throw', 'pass', 'lambda', 'yield', 'global', 'module', 'begin', 'rescue', 'then', 'unless', 'until']);
+/** More words of Java, C#, Python, Ruby and JavaScript, that an element or method name cannot be in code. */
+const codeWords = new Set(['abstract', 'boolean', 'break', 'byte', 'char', 'continue', 'delete', 'double', 'enum', 'export', 'extends', 'final', 'float', 'goto',
+  'implements', 'instanceof', 'interface', 'long', 'native', 'package', 'private', 'protected', 'short', 'super', 'synchronized', 'throws', 'transient',
+  'typeof', 'volatile', 'as', 'assert', 'del', 'except', 'nonlocal', 'raise', 'alias', 'defined', 'ensure', 'redo', 'retry', 'undef', 'when', 'checked',
+  'decimal', 'delegate', 'event', 'explicit', 'extern', 'fixed', 'foreach', 'implicit', 'internal', 'lock', 'namespace', 'operator', 'out', 'override',
+  'params', 'readonly', 'ref', 'sbyte', 'sealed', 'sizeof', 'stackalloc', 'struct', 'uint', 'ulong', 'unchecked', 'unsafe', 'ushort', 'using', 'virtual',
+  'locator', 'by', 'to_s', 'freeze', 'equals', 'tostring', 'gethashcode', 'gettype', 'hashcode', 'getclass', 'notify', 'wait', 'clone', 'finalize',
+  'constructor', 'prototype', 'arguments', 'eval', 'require', 'exports', 'stepspage', 'enumerable']);
+const namePattern = /^[A-Za-z][A-Za-z0-9 _-]{0,59}$/;
+const maxElements = 300;
+const maxMethods = 50;
+
+/** Checks the steps of a test case or a method. `methods` are the methods a Call method step can call; null inside a method. */
+function validateSteps(raw: any[], where: string, errors: string[], methods: Map<string, TestMethod> | null | undefined, params: string[] = []): TestStep[] {
+  if (raw.length > maxSteps)
+    errors.push(`${where} can have at most ${maxSteps} steps.`);
+  const steps: TestStep[] = [];
+  raw.slice(0, maxSteps).forEach((s: any, j: number) => {
+    const at = `${where}, step ${j + 1}`;
+    const action = s?.action as StepAction;
+    const info = stepActions[action];
+    if (!info) {
+      errors.push(`${at}: unknown action "${s?.action}". Use one of: ${Object.keys(stepActions).join(', ')}.`);
+      return;
+    }
+    const target = typeof s.target === 'string' ? s.target.trim() : '';
+    const value = typeof s.value === 'string' ? s.value : '';
+    const name = typeof s.name === 'string' ? s.name.trim() : '';
+    if (target.length > maxText || value.length > maxText)
+      errors.push(`${at}: the target and value can have at most ${maxText} characters.`);
+    if (name.length > 200)
+      errors.push(`${at}: the name can have at most 200 characters.`);
+    if (action === 'callMethod') {
+      if (methods === null)
+        errors.push(`${at}: a method cannot call another method.`);
+      else if (!target)
+        errors.push(`${at}: "Call method" needs the name of the method.`);
+      else if (methods && !methods.has(target))
+        errors.push(`${at}: there is no method "${target}". Add it under Methods, or check the name.`);
+      else if (methods) {
+        const wanted = methods.get(target)!.params?.length ?? 0;
+        const given = methodArgs(value).length;
+        if (wanted !== given)
+          errors.push(`${at}: "${target}" needs ${wanted === 0 ? 'no values' : `${wanted} value${wanted === 1 ? '' : 's'}, separated by ;`}, not ${given}.`);
+      }
+      const step: TestStep = { action, target };
+      if (value.trim())
+        step.value = value;
+      steps.push(step);
+      return;
+    }
+    if (info.target === 'required' && !target)
+      errors.push(`${at}: "${info.label}" needs a target, such as label:Username or role:button:Log in.`);
+    if (target) {
+      const parsed = parseTarget(target);
+      if (!parsed.value && parsed.by !== 'role')
+        errors.push(`${at}: the target "${target}" is empty after "${parsed.by}:".`);
+      if (parsed.by === 'role' && !/^[a-z]+$/.test(parsed.role ?? ''))
+        errors.push(`${at}: "${target}" needs a role, such as role:button:Log in.`);
+    }
+    if (info.value && action !== 'press' && action !== 'expectText' && action !== 'expectValue' && action !== 'acceptAlert' && !value.trim() && action !== 'note')
+      errors.push(`${at}: "${info.label}" needs a value (${info.value.toLowerCase()}).`);
+    if (action === 'press' && !/^[A-Za-z0-9+]+$/.test(value.trim()))
+      errors.push(`${at}: "Press key" needs a key name, such as Enter, Tab or ArrowDown.`);
+    if (action === 'expectText' && !value)
+      errors.push(`${at}: "Expect text" needs the text to look for.`);
+    if (action === 'note' && !value.trim())
+      errors.push(`${at}: a note needs text.`);
+    if (action === 'expectCount' && !/^\d{1,6}$/.test(value.trim()))
+      errors.push(`${at}: "Expect number of elements" needs a whole number, such as 3.`);
+    if (action === 'repeat' && !(/^\d{1,4}$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 1000))
+      errors.push(`${at}: "Repeat times" needs a number from 1 to 1000.`);
+    if (action === 'waitSeconds' && !(/^\d{1,3}(\.\d{1,3})?$/.test(value.trim()) && Number(value) > 0 && Number(value) <= 300))
+      errors.push(`${at}: "Pause" needs a number of seconds, from 0.1 to 300.`);
+    if (action === 'dragTo' && value.trim() && /^(role|label|text|placeholder|testid|css|xpath):\s*$/i.test(value.trim()))
+      errors.push(`${at}: "Drag to" needs the element to drop on, such as css:#bin.`);
+    if (action === 'forEach' && value.trim() && !listItems(value).length)
+      errors.push(`${at}: "For each" needs values separated by ;, such as red; green; blue.`);
+    if (action === 'store' && value.trim() && !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value.trim()))
+      errors.push(`${at}: "Save text as" needs a name of letters, digits and _, starting with a letter, such as orderId.`);
+    else if (action === 'store' && (/^(i|item)\d*$/.test(value.trim()) || params.includes(value.trim())))
+      errors.push(`${at}: ${value.trim()} is the name of a loop value or an input. Choose another name.`);
+    const step: TestStep = { action };
+    if (target && info.target !== 'none')
+      step.target = target;
+    if (info.value)
+      step.value = ['press', 'expectCount', 'repeat', 'store', 'waitSeconds', 'dragTo'].includes(action) ? value.trim() : value;
+    if (name && opensBlock(action))
+      step.name = name;
+    steps.push(step);
+  });
+  for (const problem of checkBlocks(steps))
+    errors.push(`${where}, ${problem}`);
+  return steps;
+}
+
+/** The values of a Call method step: "admin; secret". An empty value is no values. */
+export function methodArgs(value: string | undefined): string[] {
+  return value?.trim() ? value.split(';').map(v => v.trim()) : [];
+}
+
+/**
+ * Checks test cases from a config file or the page. Returns the cleaned cases and any errors.
+ * `methods` are the methods that Call method steps can call; without it, their names are not checked.
+ */
+export function validateTestCases(input: unknown, methods?: TestMethod[]): { testCases: TestCase[], errors: string[] } {
   const errors: string[] = [];
   if (input === undefined || input === null)
     return { testCases: [], errors };
@@ -167,6 +329,7 @@ export function validateTestCases(input: unknown): { testCases: TestCase[], erro
     return { testCases: [], errors: ['testCases must be a list.'] };
   if (input.length > maxCases)
     errors.push(`There can be at most ${maxCases} test cases.`);
+  const byName = methods ? new Map(methods.map(m => [m.name, m])) : undefined;
   const testCases: TestCase[] = [];
   input.slice(0, maxCases).forEach((raw, i) => {
     const where = `Test case ${i + 1}`;
@@ -183,65 +346,105 @@ export function validateTestCases(input: unknown): { testCases: TestCase[], erro
       errors.push(`${where} (${title || 'no title'}) needs at least one step.`);
       return;
     }
-    if (raw.steps.length > maxSteps)
-      errors.push(`${where} can have at most ${maxSteps} steps.`);
-    const steps: TestStep[] = [];
-    raw.steps.slice(0, maxSteps).forEach((s: any, j: number) => {
-      const at = `${where} (${title || 'no title'}), step ${j + 1}`;
-      const action = s?.action as StepAction;
-      const info = stepActions[action];
-      if (!info) {
-        errors.push(`${at}: unknown action "${s?.action}". Use one of: ${Object.keys(stepActions).join(', ')}.`);
-        return;
-      }
-      const target = typeof s.target === 'string' ? s.target.trim() : '';
-      const value = typeof s.value === 'string' ? s.value : '';
-      if (target.length > maxText || value.length > maxText)
-        errors.push(`${at}: the target and value can have at most ${maxText} characters.`);
-      if (info.target === 'required' && !target)
-        errors.push(`${at}: "${info.label}" needs a target, such as label:Username or role:button:Log in.`);
-      if (target) {
-        const parsed = parseTarget(target);
-        if (!parsed.value && parsed.by !== 'role')
-          errors.push(`${at}: the target "${target}" is empty after "${parsed.by}:".`);
-        if (parsed.by === 'role' && !/^[a-z]+$/.test(parsed.role ?? ''))
-          errors.push(`${at}: "${target}" needs a role, such as role:button:Log in.`);
-      }
-      if (info.value && action !== 'press' && action !== 'expectText' && action !== 'expectValue' && action !== 'acceptAlert' && !value.trim() && action !== 'note')
-        errors.push(`${at}: "${info.label}" needs a value (${info.value.toLowerCase()}).`);
-      if (action === 'press' && !/^[A-Za-z0-9+]+$/.test(value.trim()))
-        errors.push(`${at}: "Press key" needs a key name, such as Enter, Tab or ArrowDown.`);
-      if (action === 'expectText' && !value)
-        errors.push(`${at}: "Expect text" needs the text to look for.`);
-      if (action === 'note' && !value.trim())
-        errors.push(`${at}: a note needs text.`);
-      if (action === 'expectCount' && !/^\d{1,6}$/.test(value.trim()))
-        errors.push(`${at}: "Expect number of elements" needs a whole number, such as 3.`);
-      if (action === 'repeat' && !(/^\d{1,4}$/.test(value.trim()) && Number(value) >= 1 && Number(value) <= 1000))
-        errors.push(`${at}: "Repeat times" needs a number from 1 to 1000.`);
-      if (action === 'waitSeconds' && !(/^\d{1,3}(\.\d{1,3})?$/.test(value.trim()) && Number(value) > 0 && Number(value) <= 300))
-        errors.push(`${at}: "Pause" needs a number of seconds, from 0.1 to 300.`);
-      if (action === 'dragTo' && value.trim() && /^(role|label|text|placeholder|testid|css|xpath):\s*$/i.test(value.trim()))
-        errors.push(`${at}: "Drag to" needs the element to drop on, such as css:#bin.`);
-      if (action === 'forEach' && value.trim() && !listItems(value).length)
-        errors.push(`${at}: "For each" needs values separated by ;, such as red; green; blue.`);
-      if (action === 'store' && value.trim() && !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(value.trim()))
-        errors.push(`${at}: "Save text as" needs a name of letters, digits and _, starting with a letter, such as orderId.`);
-      else if (action === 'store' && /^(i|item)\d*$/.test(value.trim()))
-        errors.push(`${at}: ${value.trim()} is the name of a loop value. Choose another name.`);
-      const step: TestStep = { action };
-      if (target && info.target !== 'none')
-        step.target = target;
-      if (info.value)
-        step.value = ['press', 'expectCount', 'repeat', 'store', 'waitSeconds', 'dragTo'].includes(action) ? value.trim() : value;
-      steps.push(step);
-    });
-    for (const problem of checkBlocks(steps))
-      errors.push(`${where} (${title || 'no title'}), ${problem}`);
+    const steps = validateSteps(raw.steps, `${where} (${title || 'no title'})`, errors, byName);
     if (title)
       testCases.push({ title, steps });
   });
   return { testCases, errors };
+}
+
+/** Checks the named elements and the methods of a config or the page. */
+export function validateLibrary(rawElements: unknown, rawMethods: unknown): { elements: NamedElement[], methods: TestMethod[], errors: string[] } {
+  const errors: string[] = [];
+  const elements: NamedElement[] = [];
+  const methods: TestMethod[] = [];
+  const ids = new Set<string>();
+  /** A name that is valid and not taken yet, in the form each language uses for it. */
+  const checkName = (name: string, where: string) => {
+    if (!namePattern.test(name)) {
+      errors.push(`${where}: the name "${name}" needs letters, digits, spaces, _ or -, starting with a letter, at most 60.`);
+      return false;
+    }
+    const id = snakeOf(name);
+    if ([id, camelOf(name).toLowerCase(), pascalOf(name).toLowerCase()].some(n => reservedNames.has(n) || codeWords.has(n))) {
+      errors.push(`${where}: "${name}" is a word of a programming language or a name the generated code uses. Choose a longer name, such as ${name} button.`);
+      return false;
+    }
+    if (ids.has(id)) {
+      errors.push(`${where}: "${name}" has the same name in code as another element or method. Choose another name.`);
+      return false;
+    }
+    ids.add(id);
+    return true;
+  };
+  if (rawElements !== undefined && rawElements !== null) {
+    if (!Array.isArray(rawElements))
+      errors.push('elements must be a list.');
+    else {
+      if (rawElements.length > maxElements)
+        errors.push(`There can be at most ${maxElements} named elements.`);
+      rawElements.slice(0, maxElements).forEach((raw: any, i: number) => {
+        const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
+        const target = typeof raw?.target === 'string' ? raw.target.trim() : '';
+        const where = `Element ${i + 1}${name ? ` (${name})` : ''}`;
+        if (!checkName(name, where))
+          return;
+        if (!target) {
+          errors.push(`${where} needs a target, such as role:button:Log in.`);
+          return;
+        }
+        if (target.length > maxText)
+          errors.push(`${where}: the target can have at most ${maxText} characters.`);
+        if (rawElements.some((other: any) => typeof other?.name === 'string' && other.name.trim() === target)) {
+          errors.push(`${where}: the target is the name of another element. Give the target itself, such as role:button:Log in.`);
+          return;
+        }
+        const parsed = parseTarget(target);
+        if (!parsed.value && parsed.by !== 'role')
+          errors.push(`${where}: the target "${target}" is empty after "${parsed.by}:".`);
+        if (parsed.by === 'role' && !/^[a-z]+$/.test(parsed.role ?? ''))
+          errors.push(`${where}: "${target}" needs a role, such as role:button:Log in.`);
+        elements.push({ name, target });
+      });
+    }
+  }
+  if (rawMethods !== undefined && rawMethods !== null) {
+    if (!Array.isArray(rawMethods))
+      errors.push('methods must be a list.');
+    else {
+      if (rawMethods.length > maxMethods)
+        errors.push(`There can be at most ${maxMethods} methods.`);
+      rawMethods.slice(0, maxMethods).forEach((raw: any, i: number) => {
+        const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
+        const where = `Method ${i + 1}${name ? ` (${name})` : ''}`;
+        if (!checkName(name, where))
+          return;
+        const params: string[] = [];
+        if (raw.params !== undefined && !Array.isArray(raw.params))
+          errors.push(`${where}: params must be a list of names.`);
+        for (const p of Array.isArray(raw.params) ? raw.params.slice(0, 10) : []) {
+          const param = typeof p === 'string' ? p.trim() : '';
+          if (!/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(param))
+            errors.push(`${where}: the input "${param}" needs letters, digits and _, starting with a letter, such as username.`);
+          else if (reservedNames.has(param.toLowerCase()) || /^(i|item)\d*$/.test(param) || /^saved/i.test(param) || /^alert\d+$/.test(param))
+            errors.push(`${where}: "${param}" is a name the generated code uses. Choose another name for the input.`);
+          else if (params.includes(param))
+            errors.push(`${where}: the input "${param}" is there twice.`);
+          else
+            params.push(param);
+        }
+        if (Array.isArray(raw.params) && raw.params.length > 10)
+          errors.push(`${where} can have at most 10 inputs.`);
+        if (!Array.isArray(raw.steps) || !raw.steps.length) {
+          errors.push(`${where} needs at least one step.`);
+          return;
+        }
+        const steps = validateSteps(raw.steps, where, errors, null, params);
+        methods.push({ name, ...(params.length ? { params } : {}), steps });
+      });
+    }
+  }
+  return { elements, methods, errors };
 }
 
 // ---------- Names and quoting ----------
@@ -297,8 +500,14 @@ function escapeRegExp(text: string): string {
 
 /** A sentence for a step, used for test.step names, comments and Gherkin. */
 export function describeStep(step: TestStep): string {
+  if (step.name && opensBlock(step.action))
+    return step.name;
   const target = step.target ? targetLabel(step.target) : '';
   switch (step.action) {
+    case 'callMethod': {
+      const args = methodArgs(step.value);
+      return args.length ? `${step.target} (${args.join(', ')})` : `${step.target}`;
+    }
     case 'open': return `Open ${step.value}`;
     case 'click': return `Click ${target}`;
     case 'doubleClick': return `Double-click ${target}`;
@@ -359,6 +568,8 @@ export function describeStep(step: TestStep): string {
 }
 
 function targetLabel(text: string): string {
+  if (isElement(text))
+    return text.trim();
   const t = parseTarget(text);
   switch (t.by) {
     case 'role': return t.value ? `the "${t.value}" ${t.role}` : `the ${t.role}`;
@@ -380,7 +591,7 @@ type Lang = 'js' | 'py' | 'java' | 'cs' | 'rb';
 
 /** A value a step can use as ${name}: the count of a Repeat, the value of a For each, or a saved text. */
 interface Variable {
-  kind: 'index' | 'item' | 'saved';
+  kind: 'index' | 'item' | 'saved' | 'param';
   name: string;
 }
 type Scope = Map<string, Variable>;
@@ -390,8 +601,8 @@ type Scope = Map<string, Variable>;
  * Loops inside loops get i2, item2, and so on. Saved texts can be used anywhere, as they are
  * declared at the start of the test.
  */
-function variablesOf(steps: TestStep[]): Array<{ scope: Scope, starts?: Variable }> {
-  const saved: Scope = new Map();
+function variablesOf(steps: TestStep[], params: string[] = []): Array<{ scope: Scope, starts?: Variable }> {
+  const saved: Scope = new Map(params.map(name => [name, { kind: 'param', name }]));
   for (const step of steps) {
     if (step.action === 'store' && step.value)
       saved.set(step.value, { kind: 'saved', name: step.value });
@@ -476,10 +687,10 @@ function commented(step: TestStep, code: string, mark: '//' | '#'): string {
  * The steps of a test as code: saved texts declared first, then each step, with If, Else,
  * Repeat and For each as real blocks of the language. `indent` is where the steps start.
  */
-function writeSteps(steps: TestStep[], writer: StepWriter, indent: string): string {
+function writeSteps(steps: TestStep[], writer: StepWriter, indent: string, params: string[] = []): string {
   const { lang } = writer;
   const unit = lang === 'py' || lang === 'cs' ? '    ' : '  ';
-  const info = variablesOf(steps);
+  const info = variablesOf(steps, params);
   const out: string[] = [];
   const saved = [...new Set(steps.filter(s => s.action === 'store' && s.value).map(s => s.value!))];
   for (const name of saved) {
@@ -575,6 +786,11 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string): stri
 // ---------- Playwright locators ----------
 
 function pwLocator(lang: 'js' | 'py' | 'java' | 'cs', page: string, text: string): string {
+  // A named element is a function of the page. In a frame, its locator is written out.
+  if (isElement(text) && (page === 'page' || page === '_page')) {
+    const name = text.trim();
+    return ({ js: `elements.${camelOf(name)}(${page})`, py: `elements.${snakeOf(name)}(${page})`, java: `Elements.${camelOf(name)}(${page})`, cs: `Elements.${pascalOf(name)}(${page})` })[lang];
+  }
   const t = parseTarget(text);
   const q = lang === 'js' ? js : dq;
   const call = (js: string, py: string, java: string, cs: string) => ({ js, py, java, cs })[lang];
@@ -729,6 +945,7 @@ function pwJsStep(step: TestStep, scope?: Scope, page = 'page', root = page): st
     case 'runScript': return `await ${page}.evaluate(${v});`;
     case 'screenshot': return `await ${page}.screenshot({ path: ${textExpr('js', screenshotPath(step.value ?? ''), scope)} });`;
     case 'store': return `${variableName('js', { kind: 'saved', name: step.value ?? '' })} = await ${L()}.innerText();`;
+    case 'callMethod': return `await methods.${methodId('js', step.target ?? '')}(${[page, ...callArgs('js', step, scope)].join(', ')});`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
     default: return `// ${comment(describeStep(step))}`;
   }
@@ -811,6 +1028,7 @@ function pwPyStep(step: TestStep, scope?: Scope, root = 'page'): string {
     case 'runScript': return `page.evaluate(${v})`;
     case 'screenshot': return `page.screenshot(path=${textExpr('py', screenshotPath(step.value ?? ''), scope)})`;
     case 'store': return `${variableName('py', { kind: 'saved', name: step.value ?? '' })} = ${L()}.inner_text()`;
+    case 'callMethod': return `methods.${methodId('py', step.target ?? '')}(${['page', ...callArgs('py', step, scope)].join(', ')})`;
     case 'note': return `# TODO: ${comment(step.value ?? '')}`;
     default: return `# ${comment(describeStep(step))}`;
   }
@@ -871,6 +1089,7 @@ function pwJavaStep(step: TestStep, scope?: Scope, root = 'page'): string {
     case 'runScript': return `page.evaluate(${v});`;
     case 'screenshot': return `page.screenshot(new Page.ScreenshotOptions().setPath(java.nio.file.Paths.get(${textExpr('java', screenshotPath(step.value ?? ''), scope)})));`;
     case 'store': return `${variableName('java', { kind: 'saved', name: step.value ?? '' })} = ${L()}.innerText();`;
+    case 'callMethod': return `Methods.${methodId('java', step.target ?? '')}(${['page', ...callArgs('java', step, scope)].join(', ')});`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
     default: return `// ${comment(describeStep(step))}`;
   }
@@ -931,6 +1150,7 @@ function pwCsStep(step: TestStep, scope?: Scope, root = '_page', index = 0): str
     case 'runScript': return `await _page.EvaluateAsync(${v});`;
     case 'screenshot': return `await _page.ScreenshotAsync(new() { Path = ${textExpr('cs', screenshotPath(step.value ?? ''), scope)} });`;
     case 'store': return `${variableName('cs', { kind: 'saved', name: step.value ?? '' })} = await ${L()}.InnerTextAsync();`;
+    case 'callMethod': return `await Methods.${methodId('cs', step.target ?? '')}Async(${['_page', ...callArgs('cs', step, scope)].join(', ')});`;
     case 'note': return `// TODO: ${comment(step.value ?? '')}`;
     default: return `// ${comment(describeStep(step))}`;
   }
@@ -989,6 +1209,10 @@ function seleniumKey(key: string): string {
 type SeLang = 'java' | 'py' | 'cs' | 'js' | 'rb';
 
 function seBy(lang: SeLang, text: string): string {
+  if (isElement(text)) {
+    const name = text.trim();
+    return ({ java: `Elements.${snakeOf(name).toUpperCase()}`, py: `elements.${snakeOf(name).toUpperCase()}`, cs: `Elements.${pascalOf(name)}`, js: `elements.${camelOf(name)}`, rb: `Elements::${snakeOf(name).toUpperCase()}` })[lang];
+  }
   const { kind, value } = seleniumLocator(text);
   switch (lang) {
     case 'java': return kind === 'css' ? `By.cssSelector(${dq(value)})` : `By.xpath(${dq(value)})`;
@@ -1067,6 +1291,7 @@ function seStep(lang: SeLang, step: TestStep, scope?: Scope): string {
     case 'runScript': return run('runScript', 'run_script', 'RunScript', 'runScript', 'run_script', v);
     case 'screenshot': return run('screenshot', 'screenshot', 'Screenshot', 'screenshot', 'screenshot', v);
     case 'store': return `${variableName(lang, { kind: 'saved', name: step.value ?? '' })} = ${call(name('textOf', 'text_of', 'TextOf', 'textOf', 'text_of'), by())}${end}`;
+    case 'callMethod': return `${({ java: 'Methods.', py: 'methods.', cs: 'Methods.', js: 'await methods.', rb: 'Methods.' })[lang]}${methodId(lang, step.target ?? '')}(${['steps', ...callArgs(lang, step, scope)].join(', ')})${end}`;
     case 'note': return `${lang === 'py' || lang === 'rb' ? '#' : '//'} TODO: ${comment(step.value ?? '')}`;
     default: return `${lang === 'py' || lang === 'rb' ? '#' : '//'} ${comment(describeStep(step))}`;
   }
@@ -2967,7 +3192,7 @@ const maxTableSteps = 300;
  */
 export function tableSteps(input: TestStep[]): TestStep[] {
   // The tables are for Playwright, which handles an alert before the step that opens it.
-  const steps = dialogsFirst(input);
+  const steps = dialogsFirst(expandCalls(input));
   const out: TestStep[] = [];
   const blockEnd = (from: number) => {
     let depth = 0;
@@ -3020,6 +3245,31 @@ export function tableSteps(input: TestStep[]): TestStep[] {
   return out;
 }
 
+/**
+ * Tables have no methods: a Call method step becomes the method's steps, with its inputs
+ * filled in.
+ */
+export function expandCalls(steps: TestStep[]): TestStep[] {
+  return steps.flatMap(step => {
+    if (step.action !== 'callMethod')
+      return [step];
+    const method = library.methods.get(step.target ?? '');
+    if (!method)
+      return [{ action: 'note', value: `${describeStep(step)}: there is no method with this name.` } as TestStep];
+    const args = methodArgs(step.value);
+    const values = new Map((method.params ?? []).map((p, i) => [p, args[i] ?? '']));
+    const fill = (text: string | undefined) => text?.replace(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g, (all, name: string) => values.get(name) ?? all);
+    return method.steps.map(s => {
+      const copy: TestStep = { ...s };
+      if (s.value !== undefined)
+        copy.value = fill(s.value);
+      if (s.target !== undefined && !isElement(s.target))
+        copy.target = fill(s.target);
+      return copy;
+    });
+  });
+}
+
 /** The keywords that generated rows can use, as the keyword-driven template defines them. */
 export const generatedKeywords = ['open', 'type', 'click', 'select', 'check', 'press', 'verifyText', 'verifyContains', 'verifyVisible', 'verifyUrl', 'waitUntilGone', 'waitForPageLoad',
   'doubleClick', 'rightClick', 'hover', 'clear', 'uncheck', 'upload', 'scrollTo',
@@ -3058,6 +3308,189 @@ export interface GeneratedTests {
  * files are merged or kept, and new file names do not clash.
  */
 export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  return withLibrary(config.elements, config.methods, () => {
+    const result = testCaseFilesWith(config, combo, testCases, existing);
+    if (!testCases.length)
+      return result;
+    const taken = new Set(result.files.map(f => f.path.toLowerCase()));
+    for (const file of libraryFiles(config)) {
+      if (taken.has(file.path.toLowerCase()))
+        continue;
+      const current = existing(file.path);
+      if (current !== null && current !== file.content)
+        result.notes.push(`${file.path} is written again, with the named elements and methods on the page. Elements and methods that are no longer there are gone from it.`);
+      result.files.push(file);
+    }
+    return result;
+  });
+}
+
+/** The imports of Elements and Methods for a JavaScript or TypeScript test, when it uses them. */
+function nodeLibraryImports(ts: boolean, steps: TestStep[]): string {
+  const use = libraryUse(steps);
+  return (use.elements ? (ts ? `\nimport { elements } from '../pages/Elements';` : `\nconst { elements } = require('../pages/Elements');`) : '')
+    + (use.methods ? (ts ? `\nimport * as methods from '../pages/Methods';` : `\nconst methods = require('../pages/Methods');`) : '');
+}
+
+/** The Python import of elements and methods, when a test uses them. */
+function pyLibraryImport(steps: TestStep[]): string {
+  const use = libraryUse(steps);
+  const names = [...(use.elements ? ['elements'] : []), ...(use.methods ? ['methods'] : [])];
+  return names.length ? `from pages import ${names.join(', ')}\n` : '';
+}
+
+/** Which named elements and methods the steps of a test case use. */
+function libraryUse(steps: TestStep[]): { elements: boolean, methods: boolean } {
+  return {
+    elements: steps.some(s => isElement(s.target) || (s.action === 'dragTo' && isElement(s.value))),
+    methods: steps.some(s => s.action === 'callMethod'),
+  };
+}
+
+/** A step with the targets of named elements written out, for feature files, whose step definitions read the target text. */
+function resolvedStep(step: TestStep): TestStep {
+  const copy = { ...step };
+  if (isElement(step.target))
+    copy.target = library.elements.get(step.target!.trim());
+  if (step.action === 'dragTo' && isElement(step.value))
+    copy.value = library.elements.get(step.value!.trim());
+  return copy;
+}
+
+const elementsNote = 'The named elements of the test cases. Change a locator here, and every step that uses it follows.';
+const methodsNote = 'Steps with a name, that test cases call. Change them here, and every test that calls them follows.';
+
+/**
+ * The files of the named elements and the methods: Elements with a locator for each, and
+ * Methods with a method for each, in the project's language. Tables (keyword-driven, BDD)
+ * have none: their rows use the names, and methods are written out.
+ */
+function libraryFiles(config: ProjectConfig): PlannedFile[] {
+  const node = config.language === 'typescript' || config.language === 'javascript';
+  const ts = config.language === 'typescript';
+  const ext = ts ? 'ts' : 'js';
+  if (config.framework === 'playwright' && node && (config.pattern === 'bdd' || config.pattern === 'keyword-driven'))
+    return [];
+  const elements = [...library.elements];
+  const methods = [...library.methods.values()];
+  const files: PlannedFile[] = [];
+  const add = (path: string, lines: string[]) => files.push({ path, content: lines.join('\n') + '\n' });
+  const about = (name: string, target: string) => comment(`${name}: ${target}`);
+  /** The steps of a method, indented, with "pass" for Python when they are only comments. */
+  const body = (method: TestMethod, writer: StepWriter, indent: string) => {
+    const code = writeSteps(method.steps, writer, indent, method.params ?? []);
+    if (writer.lang === 'py' && !/^\s*[^#\s]/m.test(code))
+      return `${code}\n${indent}pass`;
+    return code;
+  };
+  const params = (lang: Lang, first: string, m: TestMethod) => [first, ...(m.params ?? []).map(p => ({ js: ts ? `${p}: string` : p, py: `${p}: str`, java: `String ${p}`, cs: `string ${p}`, rb: p })[lang])].join(', ');
+
+  if (config.framework === 'playwright') {
+    const pw = (lang: 'js' | 'py' | 'java' | 'cs', m: TestMethod, page: string, indent: string) => {
+      const steps = dialogsFirst(m.steps);
+      const roots = pwRoots(steps, lang, page);
+      const step = (st: TestStep, scope: Scope, k: number) => {
+        switch (lang) {
+          case 'js': return commented(st, pwJsStep(st, scope, page, roots[k]), '//') + dialogWait('js', st);
+          case 'py': return commented(st, pwPyStep(st, scope, roots[k]), '#') + dialogWait('py', st);
+          case 'java': return commented(st, pwJavaStep(st, scope, roots[k]), '//') + dialogWait('java', st);
+          case 'cs': return commented(st, pwCsStep(st, scope, roots[k], k), '//') + dialogWait('cs', st);
+        }
+      };
+      return body({ ...m, steps }, { lang, condition: pwCondition(lang, page, roots), step }, indent);
+    };
+    if (node) {
+      if (elements.length) {
+        const entries = elements.map(([name, target]) => `  /** ${about(name, target)} */\n  ${camelOf(name)}: ${ts ? '(page: Page)' : 'page'} => ${pwLocator('js', 'page', target)},`);
+        add(`pages/Elements.${ext}`, ts
+          ? [`import type { Page } from '@playwright/test';`, '', `/** ${elementsNote} */`, 'export const elements = {', ...entries, '};']
+          : [`/** ${elementsNote} */`, 'const elements = {', ...entries, '};', '', 'module.exports = { elements };']);
+      }
+      if (methods.length) {
+        const fns = methods.map(m => `\n/** ${comment(m.name)} */\n${ts ? 'export ' : ''}async function ${camelOf(m.name)}(${params('js', ts ? 'page: Page' : 'page', m)})${ts ? ': Promise<void>' : ''} {\n${pw('js', m, 'page', '  ')}\n}`);
+        add(`pages/Methods.${ext}`, ts
+          ? [`import { expect, type Page } from '@playwright/test';`, ...(elements.length ? [`import { elements } from './Elements';`] : []), '', `// ${methodsNote}`, ...fns]
+          : [`const { expect } = require('@playwright/test');`, ...(elements.length ? [`const { elements } = require('./Elements');`] : []), '', `// ${methodsNote}`, ...fns, '', `module.exports = { ${methods.map(m => camelOf(m.name)).join(', ')} };`]);
+      }
+    } else if (config.language === 'python') {
+      if (elements.length)
+        add('pages/elements.py', [`"""${elementsNote}"""`, 'from playwright.sync_api import Locator, Page',
+          ...elements.map(([name, target]) => `\n\n# ${about(name, target)}\ndef ${snakeOf(name)}(page: Page) -> Locator:\n    return ${pwLocator('py', 'page', target)}`)]);
+      if (methods.length)
+        add('pages/methods.py', [`"""${methodsNote}"""`, 'import re  # noqa: F401', '', 'from playwright.sync_api import Page, expect  # noqa: F401',
+          ...(elements.length ? ['', 'from pages import elements  # noqa: F401'] : []),
+          ...methods.map(m => `\n\n# ${comment(m.name)}\ndef ${snakeOf(m.name)}(${params('py', 'page: Page', m)}) -> None:\n${pw('py', m, 'page', '    ')}`)]);
+    } else if (config.language === 'java') {
+      if (elements.length)
+        add('src/test/java/com/example/pages/Elements.java', ['package com.example.pages;', '', 'import com.microsoft.playwright.Locator;', 'import com.microsoft.playwright.Page;', 'import com.microsoft.playwright.options.AriaRole;', '',
+          `/** ${elementsNote} */`, 'public final class Elements {', '  private Elements() {', '  }',
+          ...elements.map(([name, target]) => `\n  /** ${about(name, target)} */\n  public static Locator ${camelOf(name)}(Page page) {\n    return ${pwLocator('java', 'page', target)};\n  }`), '}']);
+      if (methods.length)
+        add('src/test/java/com/example/pages/Methods.java', ['package com.example.pages;', '', 'import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;', '',
+          'import com.microsoft.playwright.*;', 'import com.microsoft.playwright.options.*;', 'import java.util.regex.Pattern;', '',
+          `/** ${methodsNote} */`, 'public final class Methods {', '  private Methods() {', '  }',
+          ...methods.map(m => `\n  /** ${comment(m.name)} */\n  public static void ${camelOf(m.name)}(${params('java', 'Page page', m)}) {\n${pw('java', m, 'page', '    ')}\n  }`), '}']);
+    } else {
+      if (elements.length)
+        add('Pages/Elements.cs', ['using Microsoft.Playwright;', '', 'namespace QaTests.Pages;', '', `// ${elementsNote}`, 'public static class Elements', '{',
+          elements.map(([name, target]) => `    // ${about(name, target)}\n    public static ILocator ${pascalOf(name)}(IPage page) => ${pwLocator('cs', 'page', target)};`).join('\n\n'), '}']);
+      if (methods.length)
+        add('Pages/Methods.cs', ['using System.Text.RegularExpressions;', 'using Microsoft.Playwright;', 'using static Microsoft.Playwright.Assertions;', '', 'namespace QaTests.Pages;', '',
+          `// ${methodsNote}`, 'public static class Methods', '{',
+          methods.map(m => `    // ${comment(m.name)}\n    public static async Task ${pascalOf(m.name)}Async(${params('cs', 'IPage _page', m)})\n    {\n${pw('cs', m, '_page', '        ')}\n    }`).join('\n\n'), '}']);
+    }
+    return files;
+  }
+
+  // Selenium: elements are locators (By), and methods get the StepsPage.
+  const se = (lang: SeLang, m: TestMethod, indent: string) =>
+    body(m, { lang, condition: seCondition(lang), step: (st, scope) => commented(st, seStep(lang, st, scope), lang === 'py' || lang === 'rb' ? '#' : '//') }, indent);
+  if (config.language === 'java') {
+    if (elements.length)
+      add('src/test/java/com/example/pages/Elements.java', ['package com.example.pages;', '', 'import org.openqa.selenium.By;', '', `/** ${elementsNote} */`, 'public final class Elements {', '  private Elements() {', '  }',
+        ...elements.map(([name, target]) => `\n  /** ${about(name, target)} */\n  public static final By ${snakeOf(name).toUpperCase()} = ${seBy('java', target)};`), '}']);
+    if (methods.length)
+      add('src/test/java/com/example/pages/Methods.java', ['package com.example.pages;', '', 'import static org.junit.jupiter.api.Assertions.assertTrue;', '', 'import org.openqa.selenium.By;', '',
+        `/** ${methodsNote} */`, 'public final class Methods {', '  private Methods() {', '  }',
+        ...methods.map(m => `\n  /** ${comment(m.name)} */\n  public static void ${camelOf(m.name)}(${params('java', 'StepsPage steps', m)}) {\n${se('java', m, '    ')}\n  }`), '}']);
+  } else if (config.language === 'python') {
+    if (elements.length)
+      add('pages/elements.py', [`"""${elementsNote}"""`, 'from selenium.webdriver.common.by import By', ...elements.map(([name, target]) => `\n# ${about(name, target)}\n${snakeOf(name).toUpperCase()} = ${seBy('py', target)}`)]);
+    if (methods.length)
+      add('pages/methods.py', [`"""${methodsNote}"""`, 'from selenium.webdriver.common.by import By  # noqa: F401', '',
+        ...(elements.length ? ['from pages import elements  # noqa: F401'] : []), 'from pages.steps_page import StepsPage',
+        ...methods.map(m => `\n\n# ${comment(m.name)}\ndef ${snakeOf(m.name)}(${params('py', 'steps: StepsPage', m)}) -> None:\n${se('py', m, '    ')}`)]);
+  } else if (config.language === 'csharp') {
+    if (elements.length)
+      add('Pages/Elements.cs', ['using OpenQA.Selenium;', '', 'namespace QaTests.Pages;', '', `// ${elementsNote}`, 'public static class Elements', '{',
+        elements.map(([name, target]) => `    // ${about(name, target)}\n    public static readonly By ${pascalOf(name)} = ${seBy('cs', target)};`).join('\n\n'), '}']);
+    if (methods.length)
+      add('Pages/Methods.cs', ['using NUnit.Framework;', 'using OpenQA.Selenium;', '', 'namespace QaTests.Pages;', '', `// ${methodsNote}`, 'public static class Methods', '{',
+        methods.map(m => `    // ${comment(m.name)}\n    public static void ${pascalOf(m.name)}(${params('cs', 'StepsPage steps', m)})\n    {\n${se('cs', m, '        ')}\n    }`).join('\n\n'), '}']);
+  } else if (node) {
+    if (elements.length) {
+      const entries = elements.map(([name, target]) => `  /** ${about(name, target)} */\n  ${camelOf(name)}: ${seBy('js', target)},`);
+      add(`pages/Elements.${ext}`, ts
+        ? [`import { By } from 'selenium-webdriver';`, '', `/** ${elementsNote} */`, 'export const elements = {', ...entries, '};']
+        : [`const { By } = require('selenium-webdriver');`, '', `/** ${elementsNote} */`, 'const elements = {', ...entries, '};', '', 'module.exports = { elements };']);
+    }
+    if (methods.length) {
+      const fns = methods.map(m => `\n/** ${comment(m.name)} */\n${ts ? 'export ' : ''}async function ${camelOf(m.name)}(${params('js', ts ? 'steps: StepsPage' : 'steps', m)})${ts ? ': Promise<void>' : ''} {\n${se('js', m, '  ')}\n}`);
+      add(`pages/Methods.${ext}`, ts
+        ? [`import assert from 'node:assert/strict';`, `import { By } from 'selenium-webdriver';`, `import type { StepsPage } from './StepsPage';`, ...(elements.length ? [`import { elements } from './Elements';`] : []), '', `// ${methodsNote}`, ...fns]
+        : [`const assert = require('node:assert/strict');`, `const { By } = require('selenium-webdriver');`, ...(elements.length ? [`const { elements } = require('./Elements');`] : []), '', `// ${methodsNote}`, ...fns, '', `module.exports = { ${methods.map(m => camelOf(m.name)).join(', ')} };`]);
+    }
+  } else {
+    if (elements.length)
+      add('pages/elements.rb', [`# ${elementsNote}`, 'module Elements', ...elements.map(([name, target]) => `  # ${about(name, target)}\n  ${snakeOf(name).toUpperCase()} = ${seBy('rb', target)}.freeze`), 'end']);
+    if (methods.length)
+      add('pages/methods.rb', [`require 'rspec/expectations'`, ...(elements.length ? [`require_relative 'elements'`] : []), '', `# ${methodsNote}`, 'module Methods', '  extend RSpec::Matchers',
+        ...methods.map(m => `\n  # ${comment(m.name)}\n  def self.${snakeOf(m.name)}(${params('rb', 'steps', m)})\n${se('rb', m, '    ')}\n  end`), 'end']);
+  }
+  return files;
+}
+
+function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
   const files: PlannedFile[] = [];
   const notes: string[] = [];
   if (!testCases.length)
@@ -3126,6 +3559,13 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
         const nameOf = (target: string) => {
           let name = names.get(target) ?? '';
           if (!name) {
+            // A named element keeps its name, shared by all test cases.
+            if (isElement(target)) {
+              name = `elements.${camelOf(target.trim())}`;
+              names.set(target, name);
+              added[name] = elementDef(target);
+              return name;
+            }
             const base = `${slug}.${camelOf(parseTarget(target).value || parseTarget(target).role || 'element')}`;
             name = base;
             for (let n = 2; name in repository || name in added; n++)
@@ -3171,7 +3611,7 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
     if (config.pattern === 'bdd') {
       helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I take a screenshot \{string\}/, snippet: bddExtraSteps(ts), at: 'file-end' });
       for (const testCase of testCases) {
-        const steps = tableSteps(testCase.steps);
+        const steps = tableSteps(testCase.steps).map(resolvedStep);
         const lines = [`Feature: ${comment(testCase.title)}`, '', ...(steps.some(s => s.action === 'note') ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
         let first = true;
         let previous = '';
@@ -3234,9 +3674,10 @@ export function testCaseFiles(config: ProjectConfig, combo: Combo, testCases: Te
           },
         }, '    ');
         const type = ts ? `\n\ninterface Row {\n${Object.keys(row).map(k => `  ${k}: string;`).join('\n')}\n}` : '';
-        const imports = ts
+        let imports = ts
           ? `import { test, expect } from '@playwright/test';\nimport { readJson } from '../utils/dataReader';`
           : `const { test, expect } = require('@playwright/test');\nconst { readJson } = require('../utils/dataReader');`;
+        imports += nodeLibraryImports(ts, testCase.steps);
         add(free(n => `tests/${slug}${n ? `-${n}` : ''}.data.spec.${ext}`), `${imports}${type}
 
 // The test runs once for each row in test-data/${fileName}. Add rows there to test more data.
@@ -3265,7 +3706,7 @@ ${body}
           ? pwJsStep(step, scope)
           : inTestStep(textExpr('js', describeStep(step), scope), pwJsStep(step, scope, 'page', roots[k])) + dialogWait('js', step),
       }, '  ');
-      const imports = ts ? `import { test, expect } from '@playwright/test';` : `const { test, expect } = require('@playwright/test');`;
+      const imports = (ts ? `import { test, expect } from '@playwright/test';` : `const { test, expect } = require('@playwright/test');`) + nodeLibraryImports(ts, testCase.steps);
       add(free(n => `tests/${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`), `${imports}
 
 test(${js(testCase.title)}, async ({ page }) => {${hasNotes(testCase) ? `\n  test.fixme(true, ${js(needsCodeReason)});` : ''}
@@ -3284,7 +3725,7 @@ ${body}
       const roots = pwRoots(steps, 'py', 'page');
       const body = writeSteps(steps, { lang: 'py', condition: pwCondition('py', 'page', roots), step: (step, scope, k) => commented(step, pwPyStep(step, scope, roots[k]), '#') + dialogWait('py', step) }, '    ');
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
-
+${pyLibraryImport(testCase.steps) ? `\n${pyLibraryImport(testCase.steps)}` : ''}
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(page: Page) -> None:
     """${comment(testCase.title).replace(/"""/g, "'''")}"""
 ${body}
@@ -3308,6 +3749,8 @@ ${body}
       const imports = [
         'import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;',
         '',
+        ...(libraryUse(testCase.steps).elements ? ['import com.example.pages.Elements;'] : []),
+        ...(libraryUse(testCase.steps).methods ? ['import com.example.pages.Methods;'] : []),
         'import com.example.support.BrowserFactory;',
         'import com.example.support.Settings;',
         'import com.microsoft.playwright.Browser;',
@@ -3380,7 +3823,7 @@ ${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots
       const roots = pwRoots(steps, 'cs', '_page');
       add(path, `using Microsoft.Playwright;
 using NUnit.Framework;
-using QaTests.Support;
+${Object.values(libraryUse(testCase.steps)).some(Boolean) ? 'using QaTests.Pages;\n' : ''}using QaTests.Support;
 ${usesUrl ? 'using System.Text.RegularExpressions;\n' : ''}using static Microsoft.Playwright.Assertions;
 
 namespace QaTests.Tests;
@@ -3427,7 +3870,7 @@ ${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), 
       const usesAssert = testCase.steps.some(s => s.action.startsWith('expect'));
       add(path, `package com.example.tests;
 ${usesAssert ? '\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n' : ''}
-import com.example.pages.StepsPage;
+${libraryUse(testCase.steps).elements ? 'import com.example.pages.Elements;\n' : ''}${libraryUse(testCase.steps).methods ? 'import com.example.pages.Methods;\n' : ''}import com.example.pages.StepsPage;
 import com.example.support.DriverFactory;
 import org.junit.jupiter.api.AfterEach;
 ${hasNotes(testCase) ? 'import org.junit.jupiter.api.Disabled;\n' : ''}import org.junit.jupiter.api.DisplayName;
@@ -3464,7 +3907,7 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), ste
       const name = snakeOf(testCase.title);
       add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${hasNotes(testCase) ? 'import pytest\n' : ''}${usesTarget(testCase) ? 'from selenium.webdriver.common.by import By\n' : ''}from selenium.webdriver.remote.webdriver import WebDriver
 
-from pages.steps_page import StepsPage
+${pyLibraryImport(testCase.steps)}from pages.steps_page import StepsPage
 
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(driver: WebDriver, base_url: str) -> None:
     """${comment(testCase.title).replace(/"""/g, "'''")}"""
@@ -3518,8 +3961,8 @@ ${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (
     helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bswitchToFirstTab\s*\(/, snippet: ts ? helperExtras.seleniumTs : helperExtras.seleniumJs, at: 'class-end' });
     for (const testCase of testCases) {
       const imports = ts
-        ? `import assert from 'node:assert/strict';\nimport { ${usesTarget(testCase) ? 'By, ' : ''}type WebDriver } from 'selenium-webdriver';\nimport { StepsPage } from '../pages/StepsPage';\nimport { createDriver } from '../support/driverFactory';\nimport { BROWSERS } from '../support/settings';`
-        : `const assert = require('node:assert/strict');\n${usesTarget(testCase) ? "const { By } = require('selenium-webdriver');\n" : ''}const { StepsPage } = require('../pages/StepsPage');\nconst { createDriver } = require('../support/driverFactory');\nconst { BROWSERS } = require('../support/settings');`;
+        ? `import assert from 'node:assert/strict';\nimport { ${usesTarget(testCase) ? 'By, ' : ''}type WebDriver } from 'selenium-webdriver';\nimport { StepsPage } from '../pages/StepsPage';\nimport { createDriver } from '../support/driverFactory';\nimport { BROWSERS } from '../support/settings';${nodeLibraryImports(true, testCase.steps)}`
+        : `const assert = require('node:assert/strict');\n${usesTarget(testCase) ? "const { By } = require('selenium-webdriver');\n" : ''}const { StepsPage } = require('../pages/StepsPage');\nconst { createDriver } = require('../support/driverFactory');\nconst { BROWSERS } = require('../support/settings');${nodeLibraryImports(false, testCase.steps)}`;
       add(free(n => `tests/${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`), `${imports}
 
 for (const browser of BROWSERS) {
@@ -3546,7 +3989,7 @@ ${writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (
   helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumRuby, at: 'ruby-end' });
   for (const testCase of testCases) {
     add(free(n => `spec/${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`), `require_relative '../pages/steps_page'
-
+${libraryUse(testCase.steps).elements ? "require_relative '../pages/elements'\n" : ''}${libraryUse(testCase.steps).methods ? "require_relative '../pages/methods'\n" : ''}
 RSpec.describe ${ruby(testCase.title)} do
   Settings::BROWSERS.each do |browser|
     context "in #{browser}" do

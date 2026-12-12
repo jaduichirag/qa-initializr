@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { missingSupport, testCaseFiles, validateTestCases } from './testcases.ts';
+import { missingSupport, testCaseFiles, validateLibrary, validateTestCases } from './testcases.ts';
 import type { Combo, ProjectConfig } from './types.ts';
 
 /** Folders that hold installed packages, build output or reports: never listed, read or written. */
@@ -116,8 +116,10 @@ export interface AddedTestCases {
  * Existing files are kept: new files get a free name, and shared files are merged.
  * With `dryRun`, nothing is written.
  */
-export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean): AddedTestCases {
-  const { testCases, errors } = validateTestCases(input);
+export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean, library: { elements?: unknown, methods?: unknown } = {}): AddedTestCases {
+  const lib = validateLibrary(library.elements, library.methods);
+  const { testCases, errors } = validateTestCases(input, lib.methods);
+  errors.unshift(...lib.errors);
   if (errors.length)
     throw new WorkspaceError(errors.join('\n'));
   if (!testCases.length)
@@ -133,7 +135,7 @@ export function addTestCases(projectDir: string, config: ProjectConfig, combo: C
   const missing = missingSupport(config, existing);
   if (missing.length)
     throw new WorkspaceError(`The generated tests need files that this project does not have: ${missing.join(', ')}. They are in projects that this tool creates. Copy the test steps into your own tests instead, or create a new project with these test cases.`);
-  const generated = testCaseFiles(config, combo, testCases, existing);
+  const generated = testCaseFiles({ ...config, elements: lib.elements, methods: lib.methods }, combo, testCases, existing);
   const files = generated.files.map(f => ({ ...f, merged: existing(f.path) !== null }));
   if (!dryRun) {
     for (const f of files) {

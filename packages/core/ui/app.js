@@ -891,12 +891,18 @@ function selectCombo(id, config, mode) {
   const previousSamples = state.config?.samples;
   // Test cases do not depend on the language, so they move along.
   const previousCases = state.config?.testCases;
+  const previousElements = state.config?.elements;
+  const previousMethods = state.config?.methods;
   state.config = config ? structuredClone(config) : { ...structuredClone(state.catalog.defaults[id]), projectName };
   state.config.pattern ??= 'pom';
   if (!config && previousSamples !== undefined)
     state.config.samples = previousSamples;
   if (!config && previousCases?.length)
     state.config.testCases = previousCases;
+  if (!config && previousElements?.length)
+    state.config.elements = previousElements;
+  if (!config && previousMethods?.length)
+    state.config.methods = previousMethods;
   // Keep the design pattern when the new language has it too.
   if (!config && previousPattern && combo.patterns.some(p => p.id === previousPattern) && !isLocked('pattern')) {
     state.config.pattern = previousPattern;
@@ -1728,17 +1734,34 @@ const targetHelp = [
   ['testid:submit', 'the element with data-testid="submit"'],
   ['xpath://h1', 'an XPath'],
   ['#login .submit', 'anything else is a CSS selector'],
+  ['Login button', 'a named element: give it a name once under Named elements, then pick it in any step'],
 ];
 
 const stepActionInfo = () => state.catalog.stepActions;
 
 /** What is missing in a step, or '' when it can become code. The server checks it again. */
-function stepProblem(step) {
+function stepProblem(step, inMethod = false) {
   const info = stepActionInfo()[step.action];
   if (!info)
     return 'Choose an action.';
   const target = (step.target ?? '').trim();
   const value = step.value ?? '';
+  if (step.action === 'callMethod') {
+    if (inMethod)
+      return 'A method cannot call another method. Copy its steps here instead.';
+    if (!target)
+      return 'Pick the method to call.';
+    const method = readyMethods().find(m => m.name === target);
+    if (!method)
+      return (state.config.methods ?? []).some(m => m.name.trim() === target) ? `The method "${target}" is not finished yet.` : `There is no method "${target}". Add it under Methods.`;
+    const wanted = method.params?.length ?? 0;
+    const given = value.trim() ? value.split(';').length : 0;
+    if (wanted === given)
+      return '';
+    if (!wanted)
+      return 'This method has no inputs: leave the value empty.';
+    return wanted === 1 ? `Give the value of its input ${method.params[0]}.` : `Give ${wanted} values, separated by ;, for ${method.params.join('; ')}.`;
+  }
   if (info.target === 'required' && !target)
     return 'Say which element, for example label:Username or role:button:Log in.';
   if (target && info.target !== 'none') {
@@ -1806,9 +1829,9 @@ function blockLayout(steps) {
 }
 
 /** The test cases that can become code: with a title and at least one step, all steps complete. */
-function cleanTestCases(list) {
+function cleanTestCases(list, inMethod = false) {
   return list
-    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step)) && !blockLayout(tc.steps).problem)
+    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step, inMethod)) && !blockLayout(tc.steps).problem)
     .map(tc => ({
       title: tc.title.trim(),
       steps: tc.steps.map(step => {
@@ -1816,11 +1839,143 @@ function cleanTestCases(list) {
         const out = { action: step.action };
         if (info.target !== 'none' && (step.target ?? '').trim())
           out.target = step.target.trim();
-        if (info.value)
+        if (info.value && (step.action !== 'callMethod' || (step.value ?? '').trim()))
           out.value = step.value ?? '';
+        if (opensBlock(step.action) && (step.name ?? '').trim())
+          out.name = step.name.trim();
         return out;
       }),
     }));
+}
+
+// ---------- Named elements and methods ----------
+
+const libraryName = /^[A-Za-z][A-Za-z0-9 _-]{0,59}$/;
+/** The name of an element or method as the server compares them: login_button. */
+const libraryKey = name => name.normalize('NFKD').replace(/[^\w\s-]/g, ' ').split(/[\s_-]+/).filter(Boolean).join('_').toLowerCase();
+
+/** What is wrong with a name of an element or method, or ''. `others` are the other names. */
+function libraryNameProblem(name, others) {
+  name = name.trim();
+  if (!name)
+    return 'Give it a name, such as Login button.';
+  if (!libraryName.test(name))
+    return 'Use letters, digits, spaces, _ or -, starting with a letter.';
+  if (/^(label|text|role|placeholder|testid|css|xpath):/i.test(name))
+    return 'This looks like a target. Choose a name such as Login button.';
+  if (others.some(o => libraryKey(o) === libraryKey(name)))
+    return 'Another element or method has this name.';
+  return '';
+}
+
+function elementProblem(element, index) {
+  const names = [...(state.config.elements ?? []).filter((_, i) => i !== index).map(e => e.name), ...(state.config.methods ?? []).map(m => m.name)];
+  const problem = libraryNameProblem(element.name, names);
+  if (problem)
+    return problem;
+  const target = element.target.trim();
+  if (!target)
+    return 'Say which element, for example role:button:Log in.';
+  if ((state.config.elements ?? []).some(e => e !== element && e.name.trim() === target))
+    return 'Give the target itself, not the name of another element.';
+  const role = /^role:([^:]*)/i.exec(target);
+  if (role && !/^[a-z]+$/i.test(role[1].trim()))
+    return 'Add the role, for example role:button:Log in.';
+  if (/^(label|text|placeholder|testid|css|xpath):\s*$/i.test(target))
+    return 'Add the text after the colon.';
+  return '';
+}
+
+/** The inputs of a method, from what was typed: "user, secret". */
+const paramsOf = text => (text ?? '').split(/[,;\s]+/).map(p => p.trim()).filter(Boolean);
+
+function methodProblem(method, index) {
+  const names = [...(state.config.elements ?? []).map(e => e.name), ...(state.config.methods ?? []).filter((_, i) => i !== index).map(m => m.name)];
+  const problem = libraryNameProblem(method.name, names);
+  if (problem)
+    return problem;
+  const params = paramsOf(method.paramsText ?? (method.params ?? []).join(', '));
+  if (params.length > 10)
+    return 'A method can have at most 10 inputs.';
+  const bad = params.find(p => !/^[A-Za-z][A-Za-z0-9_]{0,39}$/.test(p));
+  if (bad)
+    return `The input "${bad}" needs letters, digits and _, starting with a letter.`;
+  if (new Set(params).size !== params.length)
+    return 'An input is there twice.';
+  if (!method.steps.length)
+    return 'Add at least one step.';
+  return '';
+}
+
+/** The named elements that are finished. */
+function readyElements() {
+  return (state.config.elements ?? []).filter((e, i) => !elementProblem(e, i)).map(e => ({ name: e.name.trim(), target: e.target.trim() }));
+}
+
+/** The methods that are finished: a name, inputs, and steps that can become code. */
+function readyMethods() {
+  return (state.config.methods ?? [])
+    .filter((m, i) => !methodProblem(m, i) && m.steps.every(step => !stepProblem(step, true)) && !blockLayout(m.steps).problem)
+    .map(m => {
+      const params = paramsOf(m.paramsText ?? (m.params ?? []).join(', '));
+      const [clean] = cleanTestCases([{ title: m.name, steps: m.steps }], true);
+      return { name: m.name.trim(), ...(params.length ? { params } : {}), steps: clean.steps };
+    });
+}
+
+/** The lists that the target fields suggest: the names of the elements and methods. */
+function updateLibraryLists() {
+  let elementList = $('element-names');
+  if (!elementList) {
+    elementList = el('datalist', { id: 'element-names' });
+    document.body.append(elementList, el('datalist', { id: 'method-names' }));
+  }
+  elementList.replaceChildren(...(state.config.elements ?? []).filter(e => e.name.trim()).map(e => el('option', { value: e.name.trim() }, e.target)));
+  $('method-names').replaceChildren(...(state.config.methods ?? []).filter(m => m.name.trim()).map(m => el('option', { value: m.name.trim() })));
+}
+
+/** The editor of the named elements: a name and a target on each row. */
+function elementsEditor(list, onChange) {
+  const root = el('div', { class: 'lib-editor' });
+  function render() {
+    setChildren(root,
+        list.length ? el('div', { class: 'lib-rows' }, list.map((element, index) => {
+          const problem = el('div', { class: 'problem', role: 'status' });
+          const mark = () => {
+            const message = elementProblem(element, index);
+            const show = message && (element.name || element.target);
+            problem.textContent = show ? message : '';
+            problem.hidden = !show;
+          };
+          const row = el('div', { class: 'lib-row' },
+              el('input', { type: 'text', value: element.name, maxlength: '60', placeholder: 'Name, such as Login button', 'aria-label': `Name of element ${index + 1}`, oninput: event => {
+                element.name = event.target.value;
+                mark();
+                onChange();
+              } }),
+              el('input', { type: 'text', value: element.target, spellcheck: 'false', placeholder: 'role:button:Log in, label:Username, #id...', 'aria-label': `Target of element ${index + 1}`, oninput: event => {
+                element.target = event.target.value;
+                mark();
+                onChange();
+              } }),
+              el('button', { type: 'button', class: 'ghost', title: 'Delete element', 'aria-label': `Delete element ${index + 1}`, onclick: () => {
+                list.splice(index, 1);
+                render();
+                onChange();
+              } }, '✕'),
+              problem);
+          mark();
+          return row;
+        })) : el('p', { class: 'muted small-text' }, 'No named elements yet. Give an element a name once, such as Login button for role:button:Log in, and pick the name in any step. The code gets one locator for it, so a change is made in one place.'),
+        el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+          list.push({ name: '', target: '' });
+          render();
+          onChange();
+          root.querySelector('.lib-row:last-child input')?.focus();
+        } }, '+ Element'));
+  }
+  render();
+  return root;
 }
 
 /** The config with only the complete test cases, for the preview. */
@@ -1831,11 +1986,29 @@ function planConfig() {
     config.testCases = cases;
   else
     delete config.testCases;
+  const elements = readyElements();
+  const methods = readyMethods();
+  if (elements.length)
+    config.elements = elements;
+  else
+    delete config.elements;
+  if (methods.length)
+    config.methods = methods;
+  else
+    delete config.methods;
   return config;
 }
 
 /** Stops with a message when a test case is not finished, so that nothing is left out by surprise. */
 function checkTestCases(list) {
+  const elements = state.config.elements ?? [];
+  const methods = state.config.methods ?? [];
+  const brokenElements = elements.filter((e, i) => (e.name || e.target) && elementProblem(e, i));
+  const brokenMethods = methods.filter((m, i) => methodProblem(m, i) || m.steps.some(step => stepProblem(step, true)) || blockLayout(m.steps).problem);
+  if (brokenElements.length || brokenMethods.length) {
+    showBanner(`Not finished: ${[...brokenElements.map(e => `the element "${e.name.trim() || 'no name'}"`), ...brokenMethods.map(m => `the method "${m.name.trim() || 'no name'}"`)].join(', ')}. Finish what is marked in red, or delete it.`);
+    return false;
+  }
   const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem) || blockLayout(tc.steps).problem);
   if (!unfinished.length)
     return true;
@@ -1851,6 +2024,9 @@ const newStep = (action = 'click') => ({ action, target: '', value: '' });
  */
 function testCaseEditor(list, onChange, options = {}) {
   const root = el('div', { class: 'tc-editor' });
+  // Methods use the same editor: a name and inputs instead of a title.
+  const methods = options.kind === 'method';
+  const titleOf = tc => (methods ? tc.name : tc.title) ?? '';
   const changed = (structure = false) => {
     if (structure)
       render();
@@ -1860,15 +2036,18 @@ function testCaseEditor(list, onChange, options = {}) {
   const focusLater = selector => root.querySelector(selector)?.focus();
 
   function stepRow(tc, step, index, caseIndex, depth = 0) {
-    const actions = stepActionInfo();
+    const actions = Object.fromEntries(Object.entries(stepActionInfo()).filter(([id]) => !methods || id !== 'callMethod' || step.action === id));
     const info = actions[step.action];
     const problem = el('div', { class: 'problem', role: 'status' });
+    const call = step.action === 'callMethod';
+    const calledParams = call ? (state.config.methods ?? []).find(m => m.name.trim() === (step.target ?? '').trim()) : null;
     const targetInput = el('input', {
       type: 'text',
       value: step.target ?? '',
       spellcheck: 'false',
-      'aria-label': `Step ${index + 1} element`,
-      placeholder: info.target === 'optional' ? 'element (optional)' : 'label:Username, role:button:Log in, #id...',
+      list: call ? 'method-names' : 'element-names',
+      'aria-label': `Step ${index + 1} ${call ? 'method' : 'element'}`,
+      placeholder: call ? 'Method, such as Log in' : info.target === 'optional' ? 'element (optional)' : 'Login button, label:Username, role:button:Log in, #id...',
       class: info.target === 'none' ? 'hidden-field' : '',
       tabindex: info.target === 'none' ? '-1' : null,
       oninput: event => {
@@ -1876,12 +2055,18 @@ function testCaseEditor(list, onChange, options = {}) {
         mark();
         changed();
       },
+      onchange: () => {
+        // The value of a Call method step shows the inputs of the method picked.
+        if (call)
+          changed(true);
+      },
     });
     const valueInput = el('input', {
       type: 'text',
       value: step.value ?? '',
       'aria-label': `Step ${index + 1} ${info.value ? info.value.toLowerCase() : 'value'}`,
-      placeholder: info.value ?? '',
+      placeholder: call ? (calledParams ? (paramsOf(calledParams.paramsText ?? (calledParams.params ?? []).join(', ')).join('; ') || 'no inputs') : 'values, separated by ;') : info.value ?? '',
+      ...(step.action === 'dragTo' ? { list: 'element-names' } : {}),
       class: info.value ? '' : 'hidden-field',
       tabindex: info.value ? null : '-1',
       oninput: event => {
@@ -1900,7 +2085,7 @@ function testCaseEditor(list, onChange, options = {}) {
       },
     });
     function mark() {
-      const message = stepProblem(step);
+      const message = stepProblem(step, methods);
       // Only point at a problem once the step has some content, not while it is new and empty.
       const show = message && (step.target || step.value || row.dataset.touched);
       problem.textContent = show ? message : '';
@@ -1937,6 +2122,18 @@ function testCaseEditor(list, onChange, options = {}) {
               tc.steps.splice(index, 1);
               changed(true);
             } }, '✕')),
+        opensBlock(step.action) ? el('input', {
+          type: 'text',
+          class: 'block-name',
+          value: step.name ?? '',
+          maxlength: '200',
+          'aria-label': `Step ${index + 1} name`,
+          placeholder: `Name (optional): what this ${step.action.startsWith('if') ? 'If' : 'loop'} is for, such as ${step.action.startsWith('if') ? 'If the cookie banner shows' : 'For each user'}`,
+          oninput: event => {
+            step.name = event.target.value;
+            changed();
+          },
+        }) : null,
         problem);
     if (depth)
       row.style.setProperty('--depth', String(Math.min(depth, 6)));
@@ -1952,38 +2149,66 @@ function testCaseEditor(list, onChange, options = {}) {
 
   function caseCard(tc, caseIndex) {
     const layout = blockLayout(tc.steps);
-    const broken = tc.steps.some(stepProblem) || !!layout.problem;
+    const headProblem = methods ? methodProblem(tc, caseIndex) : '';
+    const broken = tc.steps.some(step => stepProblem(step, methods)) || !!layout.problem || !!headProblem;
     /** Adds a block with one empty step in it and its End, after the last step. */
     const addBlock = opener => {
       tc.steps.push(opener, newStep(), newStep('end'));
       changed(true);
       focusLater(`[data-case="${caseIndex}"] .tc-step:nth-last-child(3) input:not(.hidden-field)`);
     };
-    return el('div', { class: `tc${broken && tc.steps.some(s => s.target || s.value) ? ' invalid' : ''}`, 'data-case': String(caseIndex) },
+    const what = methods ? 'method' : 'test case';
+    const headStatus = el('div', { class: 'problem block-problem', role: 'status', hidden: !(headProblem && (titleOf(tc) || tc.steps.some(s => s.target || s.value))) }, headProblem);
+    const recheck = () => {
+      const message = methods ? methodProblem(tc, caseIndex) : '';
+      headStatus.textContent = message;
+      headStatus.hidden = !message;
+    };
+    return el('div', { class: `tc${broken && (titleOf(tc) || tc.steps.some(s => s.target || s.value)) ? ' invalid' : ''}${methods ? ' method' : ''}`, 'data-case': String(caseIndex) },
         el('div', { class: 'tc-head' },
             el('input', {
               type: 'text',
-              value: tc.title,
-              maxlength: '200',
-              placeholder: 'Title, for example: Log in with a valid password',
-              'aria-label': `Title of test case ${caseIndex + 1}`,
-              'aria-invalid': String(!tc.title.trim() && tc.steps.some(s => s.target || s.value)),
+              value: titleOf(tc),
+              maxlength: methods ? '60' : '200',
+              placeholder: methods ? 'Name, for example: Log in' : 'Title, for example: Log in with a valid password',
+              'aria-label': `${methods ? 'Name' : 'Title'} of ${what} ${caseIndex + 1}`,
+              'aria-invalid': String(!titleOf(tc).trim() && tc.steps.some(s => s.target || s.value)),
               oninput: event => {
-                tc.title = event.target.value;
+                if (methods)
+                  tc.name = event.target.value;
+                else
+                  tc.title = event.target.value;
+                recheck();
                 changed();
               },
             }),
+            methods ? el('input', {
+              type: 'text',
+              class: 'tc-params',
+              value: tc.paramsText ?? (tc.params ?? []).join(', '),
+              spellcheck: 'false',
+              placeholder: 'Inputs, such as user, password',
+              title: 'The values a test gives when it calls this method. Use them in the steps as ${user}.',
+              'aria-label': `Inputs of method ${caseIndex + 1}`,
+              oninput: event => {
+                tc.paramsText = event.target.value;
+                tc.params = paramsOf(event.target.value);
+                recheck();
+                changed();
+              },
+            }) : null,
             el('span', { class: 'tc-count' }, `${tc.steps.length} step${tc.steps.length === 1 ? '' : 's'}`),
-            el('button', { type: 'button', class: 'ghost small-button', title: 'Make a copy of this test case', onclick: () => {
-              list.splice(caseIndex + 1, 0, { ...structuredClone(tc), title: `${tc.title} (copy)` });
+            el('button', { type: 'button', class: 'ghost small-button', title: `Make a copy of this ${what}`, onclick: () => {
+              list.splice(caseIndex + 1, 0, methods ? { ...structuredClone(tc), name: `${tc.name} copy` } : { ...structuredClone(tc), title: `${tc.title} (copy)` });
               changed(true);
             } }, 'Copy'),
-            el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete test case ${caseIndex + 1}`, onclick: async () => {
-              if ((tc.title || tc.steps.some(s => s.target || s.value)) && !(await askDialog(`Delete the test case "${tc.title || 'no title'}"?`, { okLabel: 'Delete' })))
+            el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete ${what} ${caseIndex + 1}`, onclick: async () => {
+              if ((titleOf(tc) || tc.steps.some(s => s.target || s.value)) && !(await askDialog(`Delete the ${what} "${titleOf(tc) || 'no name'}"?`, { okLabel: 'Delete' })))
                 return;
               list.splice(caseIndex, 1);
               changed(true);
             } }, 'Delete')),
+        headStatus,
         el('div', { class: 'tc-steps' }, tc.steps.map((step, i) => stepRow(tc, step, i, caseIndex, layout.depths[i]))),
         layout.problem ? el('div', { class: 'problem block-problem', role: 'status' }, layout.problem) : null,
         el('div', { class: 'tc-foot' },
@@ -1998,10 +2223,28 @@ function testCaseEditor(list, onChange, options = {}) {
               focusLater(`[data-case="${caseIndex}"] .tc-step:last-child input:not(.hidden-field)`);
             } }, '+ Check'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run only when an element is visible', onclick: () => addBlock(newStep('ifVisible')) }, '+ If'),
-            el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run once for each value. Use the value as ${item}.', onclick: () => addBlock({ action: 'forEach', target: '', value: '' }) }, '+ Loop')));
+            el('button', { type: 'button', class: 'ghost small-button', title: 'Steps that run once for each value. Use the value as ${item}.', onclick: () => addBlock({ action: 'forEach', target: '', value: '' }) }, '+ Loop'),
+            !methods && (state.config.methods ?? []).length ? el('button', { type: 'button', class: 'ghost small-button', title: 'Run the steps of a method', onclick: () => {
+              const only = state.config.methods.length === 1 ? state.config.methods[0].name.trim() : '';
+              tc.steps.push({ action: 'callMethod', target: only, value: '' });
+              changed(true);
+              // With one method, it is already picked: go to its values.
+              focusLater(`[data-case="${caseIndex}"] .tc-step:last-child input:nth-of-type(${only ? 2 : 1})`);
+            } }, '+ Call method') : null));
   }
 
   function render() {
+    if (methods) {
+      setChildren(root,
+          list.length ? el('div', { class: 'tc-list' }, list.map(caseCard))
+            : el('p', { class: 'muted small-text' }, 'No methods yet. A method is steps with a name, such as Log in, that test cases run with a Call method step, as many times as they need. Give it inputs, such as user, password, and use them in its steps as ${user}. The code gets one method that every test calls.'),
+          el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+            list.push({ name: '', params: [], paramsText: '', steps: [newStep('fill'), newStep()] });
+            changed(true);
+            root.querySelector('.tc:last-child .tc-head input')?.focus();
+          } }, '+ Method'));
+      return;
+    }
     const addCase = () => {
       list.push({ title: '', steps: [{ action: 'open', target: '', value: '' }, newStep()] });
       changed(true);
@@ -2046,12 +2289,49 @@ function summary(list) {
 let testCaseEditorForm = null;
 function renderTestCases() {
   state.config.testCases ??= [];
+  state.config.elements ??= [];
+  state.config.methods ??= [];
+  // Steps from a config have no empty fields; the editor needs them.
+  for (const m of state.config.methods)
+    m.steps = m.steps.map(step => ({ target: '', value: '', ...step }));
   const list = state.config.testCases;
-  testCaseEditorForm = testCaseEditor(list, () => {
+  const changed = () => {
     updateRunTests();
     refresh();
+  };
+  testCaseEditorForm = testCaseEditor(list, changed);
+  // The steps of test cases and methods check the names, so they are checked again on each change.
+  const libraryChanged = () => {
+    updateLibraryLists();
+    elementCount.textContent = String(state.config.elements.filter(e => e.name.trim()).length);
+    methodCount.textContent = String(state.config.methods.filter(m => m.name.trim()).length);
+    changed();
+  };
+  const elementCount = el('span', { class: 'count' });
+  const methodCount = el('span', { class: 'count' });
+  const methodEditor = testCaseEditor(state.config.methods, () => {
+    libraryChanged();
+    testCaseEditorForm.render();
+  }, { kind: 'method' });
+  const elementEditor = elementsEditor(state.config.elements, () => {
+    libraryChanged();
+    clearTimeout(renderTestCases.timer);
+    // Re-render the steps when typing pauses, so the focus stays in the field.
+    renderTestCases.timer = setTimeout(() => {
+      methodEditor.render();
+      testCaseEditorForm.render();
+    }, 600);
   });
-  $('testcases').replaceChildren(testCaseEditorForm);
+  updateLibraryLists();
+  libraryChanged.call();
+  $('testcases').replaceChildren(
+      el('details', { class: 'lib-section', open: state.config.elements.length > 0 },
+          el('summary', {}, 'Named elements ', elementCount),
+          elementEditor),
+      el('details', { class: 'lib-section', open: state.config.methods.length > 0 },
+          el('summary', {}, 'Methods ', methodCount),
+          methodEditor),
+      testCaseEditorForm);
 }
 
 let testCaseFileTarget = null;
@@ -2120,7 +2400,7 @@ function toggleProjectCases(project, card) {
       return;
     setBusy(true);
     try {
-      const response = await (await api('/api/project/testcases', { projectDir: project.dir, testCases: cleanTestCases(list), dryRun })).json();
+      const response = await (await api('/api/project/testcases', { projectDir: project.dir, testCases: cleanTestCases(list), elements: readyElements(), methods: readyMethods(), dryRun })).json();
       showBanner('');
       setChildren(result,
           el('p', { class: 'small-text' }, dryRun ? 'These files will be added:' : 'Added these files:'),

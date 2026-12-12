@@ -400,6 +400,7 @@ body.importing #summary, body.importing #zip-button, body.importing #create-butt
 .tc-step .row-buttons { display: flex; gap: 2px; }
 .tc-step .row-buttons button { padding: 2px 6px; font-size: 12px; }
 .tc-step .problem { grid-column: 3 / -1; color: var(--danger); font-size: 12px; margin-top: -3px; }
+.tc-step .block-name { grid-column: 3 / 5; font-size: 12px; padding-top: 3px; padding-bottom: 3px; color: var(--muted); }
 /* Steps inside an If, Repeat or For each are indented, with a line that shows the block. */
 .tc-step { --depth: 0; padding-left: calc(var(--depth) * 18px); background-image: repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px 18px); background-size: calc(var(--depth) * 18px) 100%; background-repeat: no-repeat; background-position: 4px 0; }
 .tc-step.block-step select { font-weight: 600; }
@@ -593,3 +594,17 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 
 .tools-notice .trust p { margin: 0 0 6px; }
 .tools-notice button { margin-top: 4px; }
+
+/* ---------- Named elements and methods ---------- */
+.lib-section { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; margin-bottom: 10px; }
+.lib-section > summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.lib-section > summary .count { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
+.lib-section[open] > summary { margin-bottom: 8px; }
+.lib-editor { display: grid; gap: 8px; justify-items: start; }
+.lib-rows { display: grid; gap: 5px; width: 100%; }
+.lib-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 5px; align-items: center; }
+.lib-row input { width: 100%; min-width: 0; font-size: 13px; }
+.lib-row button { padding: 2px 6px; font-size: 12px; }
+.lib-row .problem { grid-column: 1 / -1; color: var(--danger); font-size: 12px; }
+.tc-head .tc-params { flex: 0 1 220px; min-width: 0; font-size: 13px; font-weight: 400; }
+.tc.method { background: var(--surface-2, transparent); }

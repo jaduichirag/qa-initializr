@@ -94,6 +94,8 @@ describe('element picker', () => {
       <textarea id="APjFqb" name="q"></textarea>
       <section id="ti6dpd" class="gLFyf"><i class="RNNXgb"></i></section>
       <iframe id="editor" srcdoc="<button>Bold</button>"></iframe>
+      <p id="drag" draggable="true">Box</p> <p data-testid="bin">Bin</p> <b id="chip">Chip</b>
+      <input type="file" aria-label="Photo">
     </body></html>`;
     const site = http.createServer((_, res) => {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -104,7 +106,7 @@ describe('element picker', () => {
     try {
       await picker.open(`http://127.0.0.1:${(site.address() as { port: number }).port}/`);
       // The picker is added to the page and the frame, and the page can send picks to the tool.
-      const ready = `!!window.__qaPicker && !!document.querySelector('#editor').contentWindow.__qaPicker
+      const ready = `!!window.__qaPicker && !!document.querySelector('#editor')?.contentWindow?.__qaPicker
         && Object.getOwnPropertyNames(window).some(k => /^__qaPick_[0-9a-f]+$/.test(k) && typeof window[k] === 'function')`;
       for (let tries = 0; !(await picker.evaluate(ready)); tries++) {
         assert.ok(tries < 100, 'the picker was not added to the page');
@@ -187,8 +189,35 @@ describe('element picker', () => {
       // Check a text: the next click adds a check instead of a click.
       assert.equal(await picker.checkNext(), true);
       await picker.evaluate(`document.querySelector('#message').click()`);
+      // Hover: the next click moves the mouse over the element instead.
+      assert.equal(await picker.checkNext('hover'), true);
+      await picker.evaluate(`document.querySelector('h1').click()`);
+      // HTML drag and drop, then a mouse that goes down on one element and up on another.
+      await picker.evaluate(`(() => {
+        const box = document.querySelector('#drag'), bin = document.querySelector('[data-testid=bin]');
+        box.dispatchEvent(new DragEvent('dragstart', { bubbles: true }));
+        bin.dispatchEvent(new DragEvent('drop', { bubbles: true }));
+        box.dispatchEvent(new DragEvent('dragend', { bubbles: true }));
+      })()`);
+      await new Promise(done => setTimeout(done, 500));
+      await picker.evaluate(`(() => {
+        const chip = document.querySelector('#chip'), bin = document.querySelector('[data-testid=bin]');
+        chip.scrollIntoView();
+        const a = chip.getBoundingClientRect(), b = bin.getBoundingClientRect();
+        chip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: a.x + 2, clientY: a.y + 2 }));
+        bin.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0, clientX: b.x + 2, clientY: b.y + 2 }));
+        document.body.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      })()`);
+      // A file: the page knows only its name.
+      await picker.evaluate(`(() => {
+        const input = document.querySelector('input[type=file]');
+        const files = new DataTransfer();
+        files.items.add(new File(['x'], 'photo.png'));
+        input.files = files.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
       let steps: Awaited<ReturnType<typeof picker.picksAfter>> = [];
-      for (let tries = 0; steps.length < 8 && tries < 50; tries++) {
+      for (let tries = 0; steps.length < 12 && tries < 50; tries++) {
         await new Promise(done => setTimeout(done, 100));
         steps = (await picker.picksAfter(scans[0].id, 0)).filter(p => p.kind === 'step');
       }
@@ -201,7 +230,12 @@ describe('element picker', () => {
         ['click', 'testid:cancel-btn', '', ''],
         ['click', 'role:button:Bold', '', 'css:iframe#editor'],
         ['expectText', 'text:You are logged in.', 'You are logged in.', ''],
+        ['hover', 'role:heading:Demo login', '', ''],
+        ['dragTo', 'text:Box', 'testid:bin', ''],
+        ['dragTo', 'text:Chip', 'testid:bin', ''],
+        ['upload', 'label:Photo', 'photo.png', ''],
       ]);
+      assert.deepEqual(steps.find(p => p.action === 'dragTo')?.drop, { name: 'Bin text', target: 'testid:bin' });
       assert.equal(await picker.evaluate(`document.querySelector('input[type=checkbox]').checked`), true, 'a recorded click reaches the page');
       // A recorded link opens the next page, and recording goes on there, without a step to open it.
       await picker.evaluate(`document.querySelector('a[href="/help"]').click()`);

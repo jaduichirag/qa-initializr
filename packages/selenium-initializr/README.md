@@ -30,7 +30,7 @@ Every project uses the Page Object Model: a `pages/` folder with a base page, a 
 - **Pick, record and check:** pick elements from a page of your app in Chrome or Edge, or scan the whole page; record a test case by using the page; check that saved elements are still found after the app changes. Elements and methods (steps with a name) are saved in `qa-library.json`, so every test uses the same ones.
 - **Test data:** run a test case once for each row of a table, such as several users, with `${username}` in its steps.
 - **Results by step:** after a run, each failed test says the step it stopped at, with a link to the line.
-- **Your own projects:** add test cases to Java and Python projects that this tool did not create; new tests follow their base test or driver fixture and their folders.
+- **Your own projects:** add test cases to projects that this tool did not create, in every language; new tests follow their base class, driver fixture or helper, their test runner and their folders.
 - **Open an existing project:** from a folder on your computer, or from GitHub, Azure Repos, GitLab or Bitbucket. See which packages are out of date, update them and run the tests.
 
 ## Without the browser

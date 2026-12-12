@@ -2300,17 +2300,25 @@ function addRecorded(step) {
       picker.recordFrame = step.frame;
     }
     const page = pickPage(step);
-    let element = lib.elements.find(e => (e.page ?? '').trim() === page && e.target.trim() === step.target);
-    if (!element) {
-      element = { page, name: freeElementName(step.name, page), target: step.target };
-      lib.elements.push(element);
-    }
+    const named = picked => {
+      let element = lib.elements.find(e => (e.page ?? '').trim() === page && e.target.trim() === picked.target);
+      if (!element) {
+        element = { page, name: freeElementName(picked.name, page), target: picked.target };
+        lib.elements.push(element);
+      }
+      return elementRefOf(element);
+    };
     // A text typed twice into the same field keeps the last one.
     const last = testCase.steps.at(-1);
-    const ref = elementRefOf(element);
+    const ref = named(step);
     if (step.action === 'fill' && last?.action === 'fill' && last.target === ref)
       testCase.steps.pop();
-    testCase.steps.push({ action: step.action, target: ref, value: step.action === 'click' || step.action === 'check' || step.action === 'uncheck' ? '' : step.value });
+    // A drag drops on an element of its own; a hover before a click on the same element is not needed.
+    const value = step.action === 'dragTo' && step.drop ? named(step.drop)
+      : ['click', 'check', 'uncheck', 'hover'].includes(step.action) ? '' : step.value;
+    testCase.steps.push({ action: step.action, target: ref, value });
+    if (step.action === 'upload')
+      showBanner(`Recorded an upload of "${step.value}". The browser gives only the name of the file: change it to its path, such as test-data/${step.value}.`, 'info');
   }
   picker.status = `Recording "${recordName(testCase)}": ${testCase.steps.length} step${testCase.steps.length === 1 ? '' : 's'}.`;
   target.render();
@@ -2362,6 +2370,15 @@ function pickerBar() {
             }
             pickerChanged(false);
           } }, 'Check a text') : null,
+          picker.recording ? el('button', { type: 'button', class: 'small-button', title: 'The next element you click in the picker window adds a step that moves the mouse over it, such as to open a menu.', onclick: async () => {
+            try {
+              await api('/api/picker/check', { mode: 'hover' });
+              picker.status = 'Click the element to move the mouse over in the picker window, such as a menu.';
+            } catch (error) {
+              picker.status = error.message;
+            }
+            pickerChanged(false);
+          } }, 'Hover') : null,
           picker.running ? el('button', { type: 'button', class: 'ghost small-button', onclick: async () => {
             picker.running = false;
             picker.recording = false;
@@ -3122,7 +3139,7 @@ async function toggleProjectCases(project, card) {
       el('p', { class: 'muted small-text' }, 'Name the elements of each page once (pick them from the page, or scan it), and the steps you repeat as methods. They are saved in qa-library.json in the project. Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared ones such as Elements, Methods and locators.json.'),
       saved.layout ? (saved.layout.length
         ? el('div', { class: 'own-layout' }, el('p', {}, el('strong', {}, 'Your own project. '), 'New tests follow its layout:'), el('ul', {}, saved.layout.map(line => el('li', {}, line))))
-        : el('p', { class: 'banner-note' }, 'This project was not created by this tool, and test cases can be added only to Selenium Java and Selenium Python projects of your own for now. Named elements and methods are still saved here.')) : null,
+        : el('p', { class: 'banner-note' }, 'This project was not created by this tool, and no tests were found that show where new tests go. Add one test of your own first, then open the project again. Named elements and methods are still saved here.')) : null,
       ...libraryEditors(() => editor, saveLibrary),
       saveState,
       el('h4', {}, 'Test cases'),

@@ -2,6 +2,28 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
+## Unreleased
+
+### Projects of your own, in every language
+
+- **Add test cases** now works in Selenium C#, JavaScript, TypeScript and Ruby projects that the tool did not create, as it did for Java and Python. New tests follow the project: its folders and namespaces, its test runner (NUnit, xUnit, MSTest, Mocha or Jest, RSpec), its base class, driver helper or `spec_helper` driver, and ES modules or CommonJS.
+- **Playwright projects of your own** too: in TypeScript and JavaScript, tests go to the `testDir` of `playwright.config` and use the project's own `test` with its fixtures; in Python they go next to its tests; in Java (JUnit 5, TestNG) and C# (NUnit) they start Playwright themselves.
+- CI adds test cases to a sample project of each kind and compiles it, or loads its tests.
+
+### Recording
+
+- **Hover**: click it, then the element to move the mouse over.
+- Dragging an element onto another records a **Drag to** step, with HTML drag and drop or with the mouse.
+- Choosing a file records an **Upload** step with the file's name.
+
+### VS Code extension
+
+- **Check Against the Team Standard** lists what does not follow the standard in the **Problems** panel, on the line of each package, and checks again when a package file is saved. **Update to the Team Standard** sets the versions and offers to install them. The setting `qaInitializr.teamStandard` names the standard: a file or an `https://` address.
+
+### Docs
+
+- A short demo GIF at the top of the README.
+
 ## 0.4.0
 
 The first version for npm. The VS Code extension is 0.1.0.

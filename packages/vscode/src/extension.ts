@@ -10,6 +10,7 @@ import path from 'node:path';
 import * as vscode from 'vscode';
 import { startServer } from '../../core/src/server.ts';
 import { fileInProject, isServerPage, pageUrl, readPageMessage, safeFileName, statusText, webviewHtml, type HostMessage } from './page.ts';
+import { checkAgainst, isPackageFile, readStandard, updateTo, type Problem } from './standard.ts';
 
 declare const EXTENSION_VERSION: string;
 
@@ -20,9 +21,15 @@ let pageReady = false;
 let waiting: HostMessage[] = [];
 let status: vscode.StatusBarItem;
 let extensionPath = '';
+let subscriptions: { dispose(): unknown }[] = [];
+/** The Problems panel entries of the team standard check, made on the first check. */
+let diagnostics: vscode.DiagnosticCollection | null = null;
+/** The last check: the project and the standard, to check again when a package file is saved. */
+let lastCheck: { dir: string, source: string } | null = null;
 
 export function activate(context: vscode.ExtensionContext) {
   extensionPath = context.extensionPath;
+  subscriptions = context.subscriptions;
   status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 50);
   resetStatus();
   status.show();
@@ -37,6 +44,16 @@ export function activate(context: vscode.ExtensionContext) {
       }),
       vscode.commands.registerCommand('qaInitializr.openProject', () => show({ type: 'open-project' })),
       vscode.commands.registerCommand('qaInitializr.stop', stop),
+      vscode.commands.registerCommand('qaInitializr.checkStandard', async (folder?: vscode.Uri) => {
+        const dir = folder?.fsPath ?? await pickProjectFolder();
+        if (dir)
+          await checkStandard(dir);
+      }),
+      vscode.commands.registerCommand('qaInitializr.updateToStandard', async (folder?: vscode.Uri) => {
+        const dir = folder?.fsPath ?? await pickProjectFolder();
+        if (dir)
+          await updateToStandard(dir);
+      }),
       { dispose: () => void stop() });
 }
 
@@ -206,4 +223,114 @@ async function openFolder(dir: string) {
     await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(dir), { forceNewWindow: true });
   else if (choice === 'Add to Workspace')
     vscode.workspace.updateWorkspaceFolders(vscode.workspace.workspaceFolders?.length ?? 0, 0, { uri: vscode.Uri.file(dir) });
+}
+
+// ---------- The team standard, in the Problems panel ----------
+
+/** Where the team standard is: the qaInitializr.teamStandard setting, the one picked before, or one the user picks now. */
+async function standardSource(dir: string): Promise<string | undefined> {
+  const configured = vscode.workspace.getConfiguration('qaInitializr', vscode.Uri.file(dir)).get<string>('teamStandard')?.trim();
+  if (configured)
+    return configured;
+  if (lastCheck)
+    return lastCheck.source;
+  const pick = await vscode.window.showQuickPick([
+    { label: '$(file) Choose a JSON file', id: 'file' },
+    { label: '$(link) Enter an https:// address', id: 'url' },
+  ], { placeHolder: 'Which team standard? Set "qaInitializr.teamStandard" in the settings to skip this question.' });
+  if (pick?.id === 'file') {
+    const chosen = await vscode.window.showOpenDialog({ canSelectFiles: true, canSelectFolders: false, filters: { 'Team standard': ['json'] }, openLabel: 'Use this standard' });
+    return chosen?.[0]?.fsPath;
+  }
+  if (pick?.id === 'url') {
+    const url = await vscode.window.showInputBox({
+      prompt: 'The address of the team standard',
+      placeHolder: 'https://example.com/qa-standard.json',
+      validateInput: value => /^https:\/\/\S+$/i.test(value.trim()) ? null : 'Use an https:// address.',
+    });
+    return url?.trim() || undefined;
+  }
+  return undefined;
+}
+
+/** Checks a project against the team standard and puts what is wrong in the Problems panel. Quiet: no messages, for a check after a save. */
+async function checkStandard(dir: string, quiet = false) {
+  const source = quiet && lastCheck ? lastCheck.source : await standardSource(dir);
+  if (!source)
+    return;
+  let standard;
+  try {
+    standard = await readStandard(source, vscode.workspace.workspaceFolders?.find(f => !path.relative(f.uri.fsPath, dir).startsWith('..'))?.uri.fsPath ?? workspaceDir());
+  } catch (error) {
+    if (!quiet)
+      vscode.window.showErrorMessage((error as Error).message);
+    return;
+  }
+  const { findings, problems } = checkAgainst(standard, dir);
+  lastCheck = { dir, source };
+  showProblems(problems);
+  if (quiet)
+    return;
+  const errors = findings.filter(f => f.level === 'error').length;
+  if (!findings.length) {
+    vscode.window.showInformationMessage(`${path.basename(dir)} follows ${standard.name}.`);
+    return;
+  }
+  const text = `${errors} error(s) and ${findings.length - errors} warning(s) against ${standard.name}. They are in the Problems panel.`;
+  const choice = await (errors ? vscode.window.showErrorMessage : vscode.window.showWarningMessage)(text, 'Update the Project', 'Show Problems');
+  if (choice === 'Update the Project')
+    await updateToStandard(dir);
+  else if (choice === 'Show Problems')
+    await vscode.commands.executeCommand('workbench.actions.view.problems');
+}
+
+function showProblems(problems: Problem[]) {
+  if (!diagnostics) {
+    diagnostics = vscode.languages.createDiagnosticCollection('qa-initializr');
+    subscriptions.push(diagnostics, vscode.workspace.onDidSaveTextDocument(document => {
+      const file = document.uri.fsPath;
+      if (lastCheck && isPackageFile(file) && !path.relative(lastCheck.dir, file).startsWith('..'))
+        void checkStandard(lastCheck.dir, true);
+    }));
+  }
+  diagnostics.clear();
+  const byFile = new Map<string, vscode.Diagnostic[]>();
+  for (const problem of problems) {
+    const range = new vscode.Range(problem.line, problem.start, problem.line, problem.end || Number.MAX_SAFE_INTEGER);
+    const diagnostic = new vscode.Diagnostic(range, problem.message, problem.level === 'error' ? vscode.DiagnosticSeverity.Error : vscode.DiagnosticSeverity.Warning);
+    diagnostic.source = 'QA Initializr';
+    byFile.set(problem.file, [...byFile.get(problem.file) ?? [], diagnostic]);
+  }
+  for (const [file, list] of byFile)
+    diagnostics.set(vscode.Uri.file(file), list);
+}
+
+/** Sets the versions that the standard wants (it never removes a package), then offers to install them. */
+async function updateToStandard(dir: string) {
+  const source = await standardSource(dir);
+  if (!source)
+    return;
+  let standard;
+  try {
+    standard = await readStandard(source, workspaceDir());
+  } catch (error) {
+    vscode.window.showErrorMessage((error as Error).message);
+    return;
+  }
+  const result = updateTo(standard, dir);
+  lastCheck = { dir, source };
+  if (result.manual.length)
+    vscode.window.showWarningMessage(`Change these by hand: ${result.manual.join(' ')}`);
+  if (!result.changes.length) {
+    if (!result.manual.length)
+      vscode.window.showInformationMessage(`${path.basename(dir)} already has the versions of ${standard.name}.`);
+  } else {
+    const choice = await vscode.window.showInformationMessage(`Updated: ${result.changes.join('; ')}. Install the new versions with: ${result.installCommand}`, 'Install Now');
+    if (choice === 'Install Now') {
+      const terminal = vscode.window.createTerminal({ name: 'QA Initializr', cwd: dir });
+      terminal.show();
+      terminal.sendText(result.installCommand);
+    }
+  }
+  await checkStandard(dir, true);
 }

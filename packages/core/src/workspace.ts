@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { describeOwnJavaLayout, describeOwnPythonLayout, readOwnJavaLayout, readOwnPythonLayout } from './layout.ts';
-import { libraryComment, libraryFileName, missingSupport, ownJavaTestFiles, ownPythonTestFiles, testCaseFiles, validateLibrary, validateTestCases, type NamedElement, type TestMethod } from './testcases.ts';
+import * as layouts from './layout.ts';
+import { libraryComment, libraryFileName, missingSupport, ownCsharpTestFiles, ownJavaTestFiles, ownNodeTestFiles, ownPlaywrightCsharpFiles, ownPlaywrightJavaFiles, ownPlaywrightNodeFiles, ownPlaywrightPythonFiles, ownPythonTestFiles, ownRubyTestFiles, testCaseFiles, validateLibrary, validateTestCases, type GeneratedTests, type NamedElement, type TestCase, type TestMethod } from './testcases.ts';
 import type { Combo, ProjectConfig } from './types.ts';
 
 /** Folders that hold installed packages, build output or reports: never listed, read or written. */
@@ -161,18 +161,57 @@ export function ownLayoutOf(projectDir: string, config: ProjectConfig): string[]
       return null;
     }
   };
-  if (!missingSupport(config, existing).length)
-    return null;
-  if (config.framework === 'selenium' && config.language === 'java') {
-    const own = readOwnJavaLayout(projectDir);
-    return own ? describeOwnJavaLayout(own) : [];
-  }
-  if (config.framework === 'selenium' && config.language === 'python') {
-    const own = readOwnPythonLayout(projectDir);
-    return own ? describeOwnPythonLayout(own) : [];
-  }
-  return [];
+  const missing = missingSupport(config, existing).length > 0;
+  return ownProject(projectDir, config, missing)?.lines ?? (missing ? [] : null);
 }
+
+/**
+ * A Selenium project that this tool did not create, in a language it can add tests to: what was
+ * found, in words, and how to write the tests in its layout. Null when its layout cannot be read.
+ */
+function ownProject(projectDir: string, config: ProjectConfig, missing: boolean): { lines: string[], write: (config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null) => GeneratedTests } | null {
+  type Write<L> = (layout: L, config: ProjectConfig, cases: TestCase[], existing: (path: string) => string | null) => GeneratedTests;
+  type WriteWithCombo<L> = (layout: L, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null) => GeneratedTests;
+  const pick = <L>(layout: L | null, describe: (layout: L) => string[], write: Write<L>) =>
+    pickWith(layout, describe, (l, c, _combo, cases, existing) => write(l, c, cases, existing));
+  const pickWith = <L>(layout: L | null, describe: (layout: L) => string[], write: WriteWithCombo<L>) =>
+    layout ? { lines: describe(layout), write: (c: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null) => write(layout, c, combo, cases, existing) } : null;
+  if (config.framework === 'playwright') {
+    switch (config.language) {
+      // Java and C#: tests that start Playwright themselves, as the project has no BrowserFactory of this tool.
+      case 'java': return missing ? pickWith(layouts.readOwnJavaLayout(projectDir), playwrightLines(layouts.describeOwnJavaLayout), ownPlaywrightJavaFiles) : null;
+      case 'csharp': return missing ? pickWith(layouts.readOwnCsharpLayout(projectDir), playwrightLines(layouts.describeOwnCsharpLayout), ownPlaywrightCsharpFiles) : null;
+      // JavaScript, TypeScript and Python: the tests of this tool run anywhere, so they move only to the project's folders.
+      case 'javascript':
+      case 'typescript': {
+        const layout = layouts.readOwnPlaywrightNodeLayout(projectDir, config.language);
+        const moved = layout && (missing || layout.testsDir !== 'tests' || layout.pagesDir !== 'pages' || layout.fixture || (config.language === 'javascript' && layout.esm));
+        return moved ? pickWith(layout, layouts.describeOwnPlaywrightNodeLayout, ownPlaywrightNodeFiles) : null;
+      }
+      case 'python': {
+        const layout = layouts.readOwnPythonLayout(projectDir);
+        const moved = layout && (layout.testsDir !== 'tests' || layout.pagesModule !== 'pages');
+        return moved ? pickWith(layout, l => [`Tests go to ${l.testsDir || 'the project folder'}, with pytest and its page fixture.`, `Elements and methods go to ${l.pagesDir} (from ${l.pagesModule} import ...).`], ownPlaywrightPythonFiles) : null;
+      }
+      default: return null;
+    }
+  }
+  if (config.framework !== 'selenium' || !missing)
+    return null;
+  switch (config.language) {
+    case 'java': return pick(layouts.readOwnJavaLayout(projectDir), layouts.describeOwnJavaLayout, ownJavaTestFiles);
+    case 'python': return pick(layouts.readOwnPythonLayout(projectDir), layouts.describeOwnPythonLayout, ownPythonTestFiles);
+    case 'csharp': return pick(layouts.readOwnCsharpLayout(projectDir), layouts.describeOwnCsharpLayout, ownCsharpTestFiles);
+    case 'javascript':
+    case 'typescript': return pick(layouts.readOwnNodeLayout(projectDir, config.language), layouts.describeOwnNodeLayout, ownNodeTestFiles);
+    case 'ruby': return pick(layouts.readOwnRubyLayout(projectDir), layouts.describeOwnRubyLayout, ownRubyTestFiles);
+    default: return null;
+  }
+}
+
+/** The lines of a Selenium layout, for Playwright: where tests and pages go, not how they get a driver. */
+const playwrightLines = <L>(describe: (layout: L) => string[]) => (layout: L) =>
+  [...describe(layout).filter(line => !/driver/i.test(line)).map(line => line.replace('StepsPage, Elements and Methods', 'Elements and Methods'))];
 
 export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean, library: { elements?: unknown, methods?: unknown } = {}): AddedTestCases {
   const lib = validateLibrary(library.elements, library.methods);
@@ -191,27 +230,16 @@ export function addTestCases(projectDir: string, config: ProjectConfig, combo: C
     }
   };
   const missing = missingSupport(config, existing);
-  // A Selenium Java project of its own: the tests follow its packages, base test and runner.
-  const own = missing.length && config.framework === 'selenium' && config.language === 'java' ? readOwnJavaLayout(projectDir) : null;
+  // A Selenium project of its own: the tests follow its folders, base class or driver, and runner.
+  const own = ownProject(projectDir, config, missing.length > 0);
   if (own) {
     let generated;
     try {
-      generated = ownJavaTestFiles(own, { ...config, elements: lib.elements, methods: lib.methods }, testCases, existing);
+      generated = own.write({ ...config, elements: lib.elements, methods: lib.methods }, combo, testCases, existing);
     } catch (error) {
       throw new WorkspaceError((error as Error).message);
     }
-    return write(generated, describeOwnJavaLayout(own));
-  }
-  // A Selenium Python project of its own: the tests follow its folders and driver fixture.
-  const ownPy = missing.length && config.framework === 'selenium' && config.language === 'python' ? readOwnPythonLayout(projectDir) : null;
-  if (ownPy) {
-    let generated;
-    try {
-      generated = ownPythonTestFiles(ownPy, { ...config, elements: lib.elements, methods: lib.methods }, testCases, existing);
-    } catch (error) {
-      throw new WorkspaceError((error as Error).message);
-    }
-    return write(generated, describeOwnPythonLayout(ownPy));
+    return write(generated, own.lines);
   }
   if (missing.length)
     throw new WorkspaceError(`The generated tests need files that this project does not have: ${missing.join(', ')}. They are in projects that this tool creates. Copy the test steps into your own tests instead, or create a new project with these test cases.`);

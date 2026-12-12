@@ -39,6 +39,7 @@ All five patterns are available for TypeScript and JavaScript; the other languag
 - **Pick, record and check:** pick elements from a page of your app in Chrome or Edge, or scan the whole page; record a test case by using the page; check that saved elements are still found after the app changes. Elements and methods (steps with a name) are saved in `qa-library.json`, so every test uses the same ones.
 - **Test data:** run a test case once for each row of a table, such as several users, with `${username}` in its steps.
 - **Results by step:** after a run, each failed test says the step it stopped at, with a link to the line.
+- **Your own projects:** add test cases to Playwright projects that this tool did not create; new tests go to the folders of the project and, in TypeScript and JavaScript, use its own `test` with its fixtures.
 - **Open an existing project:** from a folder on your computer, or from GitHub, Azure Repos, GitLab or Bitbucket. See which packages are out of date, update them and run the tests.
 
 ## Without the browser

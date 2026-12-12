@@ -263,3 +263,277 @@ export function describeOwnPythonLayout(layout: OwnPythonLayout): string[] {
     `StepsPage, elements and methods go to ${layout.pagesDir} (from ${layout.pagesModule} import ...).`,
   ];
 }
+
+// ---------- Any language: the source files of a project ----------
+
+interface SourceFile { path: string, dir: string, name: string, source: string }
+
+const otherSkipped = new Set(['.git', 'node_modules', 'bin', 'obj', 'dist', 'build', 'out', 'coverage', 'vendor', '.bundle', 'TestResults', 'playwright-report', 'test-results', 'allure-results', '.idea', '.vs', '.vscode']);
+
+/** The files of a project with these extensions, such as .cs, without build and package folders. */
+function sourceFiles(projectDir: string, extensions: string[]): SourceFile[] {
+  const found: SourceFile[] = [];
+  const walk = (dir: string, depth: number) => {
+    if (depth > 10 || found.length >= maxFiles)
+      return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!otherSkipped.has(entry.name) && !entry.name.startsWith('.'))
+          walk(full, depth + 1);
+        continue;
+      }
+      const ext = extensions.find(e => entry.name.endsWith(e) && !entry.name.endsWith(`.d${e}`));
+      if (!entry.isFile() || !ext)
+        continue;
+      try {
+        if (fs.statSync(full).size > 500_000)
+          continue;
+        const relative = path.relative(projectDir, full).split(path.sep).join('/');
+        found.push({ path: relative, dir: relative.includes('/') ? relative.slice(0, relative.lastIndexOf('/')) : '', name: entry.name.slice(0, -ext.length), source: fs.readFileSync(full, 'utf8') });
+      } catch {
+        // Unreadable: skipped.
+      }
+    }
+  };
+  walk(projectDir, 0);
+  return found;
+}
+
+/** A folder next to another, such as Pages next to Tests. */
+const sibling = (dir: string, name: string) => dir.includes('/') ? `${dir.slice(0, dir.lastIndexOf('/'))}/${name}` : name;
+
+// ---------- C# ----------
+
+/** How a Selenium C# project of its own is laid out, as read from its files. */
+export interface OwnCsharpLayout {
+  testsDir: string;
+  testsNamespace: string;
+  pagesDir: string;
+  pagesNamespace: string;
+  runner: 'nunit' | 'xunit' | 'mstest';
+  /** What the test classes look like: their attributes, base class and constructor. Null base: each test opens Chrome itself. */
+  base: { name: string, namespace: string, driver: string } | null;
+  attributes: string[];
+  /** A constructor, as the tests have one: its parameters and what it gives the base class. */
+  ctor: { params: string, baseArgs: string, primary: boolean } | null;
+}
+
+const namespaceOf = (source: string) => /^\s*namespace\s+([\w.]+)/m.exec(source)?.[1] ?? '';
+
+/** Reads a Selenium C# project that this tool did not create. Null without NUnit, xUnit or MSTest tests. */
+export function readOwnCsharpLayout(projectDir: string): OwnCsharpLayout | null {
+  const files = sourceFiles(projectDir, ['.cs']);
+  const tests = files.filter(f => /\[\s*(Test|TestCase|Fact|Theory|TestMethod)\b/.test(f.source) && /\bclass\s+\w+/.test(f.source));
+  if (!tests.length)
+    return null;
+  const usings = tests.map(t => t.source).join('\n');
+  const runner = /using\s+Xunit\s*;/.test(usings) ? 'xunit' : /using\s+Microsoft\.VisualStudio\.TestTools\.UnitTesting\s*;/.test(usings) ? 'mstest' : 'nunit';
+  const testsDir = mostCommon(tests, t => t.dir)!.dir;
+  const namespaced = mostCommon(tests.filter(t => t.dir === testsDir), t => namespaceOf(t.source));
+  const testsNamespace = namespaced ? namespaceOf(namespaced.source) : '';
+
+  // The test classes: their attributes, base class and constructor.
+  const classes = tests.flatMap(t => [...t.source.matchAll(/((?:^[ \t]*\[[^\n]*\][ \t]*\r?\n)*)^[ \t]*(?:public\s+|internal\s+)?(?:sealed\s+|partial\s+)*class\s+(\w+)(?:\s*\(([^)]*)\))?(?:\s*:\s*([\w.]+)(?:\s*\(([^)]*)\))?)?/gm)]
+    .filter(m => /\[\s*(Test|TestCase|Fact|Theory|TestMethod)\b/.test(t.source.slice(m.index)))
+    .map(m => ({ file: t, attributes: m[1].split(/\r?\n/).map(a => a.trim()).filter(Boolean), name: m[2], primary: m[3] ?? null, base: m[4] && !/^I[A-Z]/.test(m[4]) ? m[4] : null, baseArgs: m[5] ?? null })));
+  const common = mostCommon(classes, c => c.base ?? '');
+  let base: OwnCsharpLayout['base'] = null;
+  let ctor: OwnCsharpLayout['ctor'] = null;
+  if (common?.base) {
+    const baseName = common.base.split('.').at(-1)!;
+    const baseFile = files.find(f => new RegExp(`\\bclass\\s+${baseName}\\b`).test(f.source));
+    // The driver of the base class: a field or property of type IWebDriver that tests can use.
+    const driver = baseFile ? /(?:protected|public|internal)\s+(?:static\s+)?(?:readonly\s+)?(?:IWebDriver|WebDriver|RemoteWebDriver|ChromeDriver)\??\s+(\w+)/.exec(baseFile.source)?.[1] : null;
+    if (baseFile && driver) {
+      base = { name: baseName, namespace: namespaceOf(baseFile.source), driver };
+      if (common.primary !== null)
+        ctor = { params: common.primary, baseArgs: common.baseArgs ?? '', primary: true };
+      else {
+        const explicit = new RegExp(`public\\s+${common.name}\\s*\\(([^)]*)\\)\\s*:\\s*base\\s*\\(([^)]*)\\)\\s*\\{\\s*\\}`).exec(common.file.source);
+        if (explicit)
+          ctor = { params: explicit[1].trim(), baseArgs: explicit[2].trim(), primary: false };
+      }
+    }
+  }
+  // Attributes of the test classes that set them up, such as [TestFixture], [Parallelizable] or [Collection("Browser")].
+  const attributes = base ? (common?.attributes ?? []) : (common?.attributes ?? []).filter(a => /^\[\s*(TestFixture|TestClass|Parallelizable|Category|Collection|TestCategory)\b/.test(a) && !/TestFixtureSource/.test(a));
+
+  const pageFiles = files.filter(f => /Page$/.test(f.name) && f.name !== 'StepsPage' && !tests.includes(f) && /\bclass\s+\w*Page\b/.test(f.source));
+  const pages = mostCommon(pageFiles, f => f.dir);
+  const root = testsNamespace.split('.')[0] || 'Tests';
+  return {
+    testsDir, testsNamespace: testsNamespace || root,
+    pagesDir: pages?.dir ?? sibling(testsDir, 'Pages'),
+    pagesNamespace: pages ? namespaceOf(pages.source) || root : `${root}.Pages`,
+    runner, base, attributes, ctor,
+  };
+}
+
+export function describeOwnCsharpLayout(layout: OwnCsharpLayout): string[] {
+  return [
+    `Tests go to ${layout.testsDir || 'the project folder'} (namespace ${layout.testsNamespace}), with ${{ nunit: 'NUnit', xunit: 'xUnit', mstest: 'MSTest' }[layout.runner]}.`,
+    layout.base ? `They extend ${layout.base.name} and use its ${layout.base.driver}.` : 'No base class with a driver was found, so each test opens Chrome itself.',
+    `StepsPage, Elements and Methods go to ${layout.pagesDir} (namespace ${layout.pagesNamespace}).`,
+  ];
+}
+
+// ---------- JavaScript and TypeScript ----------
+
+/** How a Selenium JavaScript or TypeScript project of its own is laid out. */
+export interface OwnNodeLayout {
+  testsDir: string;
+  pagesDir: string;
+  /** The end of test file names, such as .spec.js or .test.ts. */
+  suffix: string;
+  /** ES modules (import) or CommonJS (require), and whether relative imports end with .js. */
+  esm: boolean;
+  jsExtension: boolean;
+  /** A function of the project that makes a driver, and the module it comes from, relative to the project. Null: the test makes one. */
+  driver: { name: string, module: string } | null;
+}
+
+/** Reads a Selenium JavaScript or TypeScript project that this tool did not create. Null without describe/it tests. */
+export function readOwnNodeLayout(projectDir: string, language: 'javascript' | 'typescript'): OwnNodeLayout | null {
+  const ext = language === 'typescript' ? '.ts' : '.js';
+  const files = sourceFiles(projectDir, language === 'typescript' ? ['.ts'] : ['.js', '.mjs', '.cjs']);
+  const tests = files.filter(f => /\.(spec|test)$/.test(f.name) && /\b(it|test)\s*\(/.test(f.source) && /selenium-webdriver|driver/i.test(f.source));
+  if (!tests.length)
+    return null;
+  const testsDir = mostCommon(tests, t => t.dir)!.dir;
+  const suffix = `.${mostCommon(tests, t => t.name.endsWith('.test') ? 'test' : 'spec')!.name.endsWith('.test') ? 'test' : 'spec'}${ext}`;
+  let packageType = '';
+  try {
+    packageType = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8')).type ?? '';
+  } catch {}
+  const sources = tests.map(t => t.source).join('\n');
+  const esm = language === 'typescript' || packageType === 'module' || /^\s*import\s.+from\s+['"]/m.test(sources);
+  const jsExtension = /from\s+['"]\.{1,2}\/[^'"]+\.js['"]/.test(sources);
+  const pageFiles = files.filter(f => /Page$/i.test(f.name) && f.name !== 'StepsPage' && !tests.includes(f));
+  const pagesDir = mostCommon(pageFiles, f => f.dir)?.dir ?? sibling(testsDir, 'pages');
+  // A driver helper that the tests call with no arguments, such as const driver = await createDriver().
+  let driver: OwnNodeLayout['driver'] = null;
+  for (const test of tests) {
+    for (const m of test.source.matchAll(/(?:import\s*\{([^}]*)\}\s*from\s*['"](\.{1,2}\/[^'"]+)['"]|const\s*\{([^}]*)\}\s*=\s*require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\))/g)) {
+      const names = (m[1] ?? m[3]).split(',').map(n => n.trim().split(/\s+as\s+|\s*:\s*/).at(-1)!).filter(Boolean);
+      const spec = m[2] ?? m[4];
+      const name = names.find(n => /driver/i.test(n) && new RegExp(`await\\s+${n}\\s*\\(\\s*\\)`).test(test.source));
+      if (name) {
+        const resolved = path.posix.normalize(path.posix.join(test.dir, spec)).replace(/\.(js|ts|mjs|cjs)$/, '');
+        driver = { name, module: resolved };
+        break;
+      }
+    }
+    if (driver)
+      break;
+  }
+  return { testsDir, pagesDir, suffix, esm, jsExtension, driver };
+}
+
+export function describeOwnNodeLayout(layout: OwnNodeLayout): string[] {
+  return [
+    `Tests go to ${layout.testsDir || 'the project folder'} as *${layout.suffix}, with describe and it (Mocha or Jest)${layout.suffix.endsWith('.ts') ? '' : `, as ${layout.esm ? 'ES modules' : 'CommonJS modules'}`}.`,
+    layout.driver ? `They get the driver from your ${layout.driver.name}() in ${layout.driver.module}.` : 'No driver helper was found, so each test opens Chrome itself.',
+    `StepsPage, Elements and Methods go to ${layout.pagesDir}.`,
+  ];
+}
+
+// ---------- Ruby ----------
+
+/** How a Selenium Ruby project of its own (RSpec) is laid out. */
+export interface OwnRubyLayout {
+  specDir: string;
+  pagesDir: string;
+  /** How the specs reach the driver: a let(:name) or an @variable set by the project; null: the spec makes one. */
+  driver: string | null;
+  /** require lines the specs share, such as require 'spec_helper'. */
+  requires: string[];
+}
+
+/** Reads a Selenium Ruby project that this tool did not create. Null without RSpec specs. */
+export function readOwnRubyLayout(projectDir: string): OwnRubyLayout | null {
+  const files = sourceFiles(projectDir, ['.rb']);
+  const specs = files.filter(f => /_spec$/.test(f.name) && /\b(describe|it)\b/.test(f.source));
+  if (!specs.length)
+    return null;
+  const specDir = mostCommon(specs, s => s.dir)!.dir;
+  // The driver: @driver or a let(:driver) that spec_helper or a support file sets up, so a new spec has it too.
+  const shared = files.filter(f => !specs.includes(f)).map(f => f.source).join('\n');
+  const ivar = mostCommon(specs.flatMap(s => [...s.source.matchAll(/@(\w*driver\w*)\b/gi)].map(m => m[1])), n => n);
+  const letName = mostCommon([...shared.matchAll(/\blet!?\(:(\w*driver\w*)\)/gi)].map(m => m[1]), n => n);
+  const driver = ivar && new RegExp(`@${ivar}\\s*=`).test(shared) ? `@${ivar}` : letName ?? null;
+  const requires = [...new Set(specs.flatMap(s => [...s.source.matchAll(/^require\s+['"](spec_helper|rails_helper)['"]/gm)].map(m => `require '${m[1]}'`)))];
+  const pageFiles = files.filter(f => /_page$/.test(f.name) && f.name !== 'steps_page' && !specs.includes(f));
+  const pagesDir = mostCommon(pageFiles, f => f.dir)?.dir ?? sibling(specDir, 'pages');
+  return { specDir, pagesDir, driver, requires };
+}
+
+export function describeOwnRubyLayout(layout: OwnRubyLayout): string[] {
+  return [
+    `Specs go to ${layout.specDir || 'the project folder'}, with RSpec${layout.requires.length ? ` (${layout.requires.join(', ')})` : ''}.`,
+    layout.driver ? `They use your ${layout.driver} as the driver.` : 'No driver was found in the specs, so each spec opens Chrome itself.',
+    `steps_page.rb, elements.rb and methods.rb go to ${layout.pagesDir}.`,
+  ];
+}
+
+// ---------- Playwright for JavaScript and TypeScript ----------
+
+/** How a Playwright Test project of its own is laid out: from playwright.config and its tests. */
+export interface OwnPlaywrightNodeLayout {
+  testsDir: string;
+  pagesDir: string;
+  /** Such as .spec.ts. */
+  suffix: string;
+  esm: boolean;
+  jsExtension: boolean;
+  /** The project's own test with its fixtures, such as import { test } from '../fixtures', relative to the project; and whether expect comes from there too. */
+  fixture: { module: string, expect: boolean } | null;
+}
+
+/** Reads a Playwright Test project that this tool did not create. Null without a playwright.config and tests. */
+export function readOwnPlaywrightNodeLayout(projectDir: string, language: 'javascript' | 'typescript'): OwnPlaywrightNodeLayout | null {
+  const configName = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs', 'playwright.config.cjs'].find(n => fs.existsSync(path.join(projectDir, n)));
+  if (!configName)
+    return null;
+  const config = fs.readFileSync(path.join(projectDir, configName), 'utf8');
+  // The folder of the tests; Playwright takes the folder of the config when it is not set.
+  const testDir = path.posix.normalize(/\btestDir\s*:\s*['"`]([^'"`]+)['"`]/.exec(config)?.[1] ?? '.').replace(/^\.\/?|\/$/g, '').replace(/^\.$/, '');
+  const ext = language === 'typescript' ? '.ts' : '.js';
+  const files = sourceFiles(projectDir, language === 'typescript' ? ['.ts'] : ['.js', '.mjs', '.cjs']);
+  const inside = (dir: string) => !testDir || dir === testDir || dir.startsWith(`${testDir}/`);
+  const tests = files.filter(f => inside(f.dir) && /\.(spec|test)$/.test(f.name) && /\btest\s*(\.\w+\s*)?\(/.test(f.source));
+  if (!tests.length)
+    return null;
+  const testsDir = mostCommon(tests, t => t.dir)!.dir;
+  const suffix = `.${mostCommon(tests, t => t.name.endsWith('.test') ? 'test' : 'spec')!.name.endsWith('.test') ? 'test' : 'spec'}${ext}`;
+  let packageType = '';
+  try {
+    packageType = JSON.parse(fs.readFileSync(path.join(projectDir, 'package.json'), 'utf8')).type ?? '';
+  } catch {}
+  const sources = tests.map(t => t.source).join('\n');
+  const esm = language === 'typescript' || packageType === 'module' || /^\s*import\s.+from\s+['"]/m.test(sources);
+  const jsExtension = /from\s+['"]\.{1,2}\/[^'"]+\.js['"]/.test(sources);
+  const pageFiles = files.filter(f => /Page$/i.test(f.name) && f.name !== 'StepsPage' && !tests.includes(f));
+  const pagesDir = mostCommon(pageFiles, f => f.dir)?.dir ?? sibling(testsDir, 'pages');
+  // The project's test, with its fixtures: the relative module that most tests take test from.
+  const fixtures = tests.flatMap(t => [...t.source.matchAll(/(?:import\s*\{([^}]*)\}\s*from\s*['"](\.{1,2}\/[^'"]+)['"]|const\s*\{([^}]*)\}\s*=\s*require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\))/g)]
+    .map(m => ({ names: (m[1] ?? m[3]).split(',').map(n => n.trim().split(/\s+as\s+|\s*:\s*/)[0]), spec: m[2] ?? m[4], dir: t.dir }))
+    .filter(m => m.names.includes('test'))
+    .map(m => ({ module: path.posix.normalize(path.posix.join(m.dir, m.spec)).replace(/\.(js|ts|mjs|cjs)$/, ''), expect: m.names.includes('expect') })));
+  const fixture = mostCommon(fixtures, f => f.module);
+  return { testsDir, pagesDir, suffix, esm, jsExtension, fixture };
+}
+
+export function describeOwnPlaywrightNodeLayout(layout: OwnPlaywrightNodeLayout): string[] {
+  return [
+    `Tests go to ${layout.testsDir || 'the project folder'} as *${layout.suffix}${layout.suffix.endsWith('.ts') ? '' : `, as ${layout.esm ? 'ES modules' : 'CommonJS modules'}`}.`,
+    layout.fixture ? `They use your test from ${layout.fixture.module}, with its fixtures.` : 'They use test and expect from @playwright/test.',
+    `Elements and Methods go to ${layout.pagesDir}.`,
+  ];
+}

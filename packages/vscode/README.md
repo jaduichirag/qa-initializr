@@ -11,9 +11,11 @@ Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on a Mac) and type **QA I
 - **New Test Project**: choose Playwright or Selenium; TypeScript, JavaScript, Python, Java or C#; and a design pattern (Page Object Model, data-driven, keyword-driven, hybrid or BDD). Write test cases in a table, see every file before it is created, then create the project in your workspace folder. VS Code offers to open it.
 - **Open Project Home**: the home of the test project in your workspace. Run the tests (in one browser, or with the browser shown), see how many passed and failed with each error, open the HTML report, set the base URL of your app, add test cases, and update packages.
 - **Open a Test Project from Git or a Folder**: download a project from GitHub, Azure Repos, GitLab or Bitbucket, or open a folder, and see what it has.
+- **Check Against the Team Standard**: compare the packages of a project with your team's `qa-standard.json` (from **Export config**) or an `https://` address. What does not follow it shows in the **Problems** panel, on the line of each package, as an error or a warning, and is checked again when you save a package file. Set `qaInitializr.teamStandard` in the settings so it does not ask which standard.
+- **Update to the Team Standard**: set the versions that the standard wants (it never removes a package), then install them in a terminal.
 - **Stop the Server**
 
-Right-click a folder in the Explorer for **Open Project Home** and **New Test Project** there.
+Right-click a folder in the Explorer for **Open Project Home**, **New Test Project** and **Check Against the Team Standard** there.
 
 The status bar shows the result of the last run, such as `2 failed, 10 passed`. Click it to open the project home.
 

@@ -4886,3 +4886,515 @@ ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (
     return { files, notes };
   });
 }
+
+// ---------- Projects of their own: C#, JavaScript, TypeScript and Ruby ----------
+
+/** Writes the files of a project of its own: shared ones only when they are from qa-initializr, tests under free names. */
+function ownWriter(existing: (path: string) => string | null) {
+  const files: PlannedFile[] = [];
+  const taken = new Set<string>();
+  return {
+    files,
+    ours(path: string, content: string) {
+      const current = existing(path);
+      if (current !== null && !current.includes(ownFileMarker))
+        throw new Error(`${path} is already in the project and is not from qa-initializr. Rename it, then add the test cases again.`);
+      taken.add(path.toLowerCase());
+      files.push({ path, content });
+    },
+    free(make: (suffix: string) => string) {
+      for (let n = 1; ; n++) {
+        const path = make(n === 1 ? '' : `${n}`);
+        if (!taken.has(path.toLowerCase()) && existing(path) === null) {
+          taken.add(path.toLowerCase());
+          return path;
+        }
+      }
+    },
+  };
+}
+
+const skipNote = (testCases: TestCase[]) => {
+  const skipped = testCases.filter(hasNotes).length;
+  return skipped ? [`${skipped === 1 ? 'One test case has' : `${skipped} test cases have`} notes that still need code, so ${skipped === 1 ? 'it is' : 'they are'} marked to skip until you replace the notes with steps.`] : [];
+};
+const joinDir = (dir: string, name: string) => dir ? `${dir}/${name}` : name;
+/** A relative module path from one folder to a file, such as ../pages/StepsPage. */
+function relativeModule(fromDir: string, toPath: string): string {
+  const from = fromDir ? fromDir.split('/') : [];
+  const to = toPath.split('/');
+  let same = 0;
+  while (same < from.length && same < to.length - 1 && from[same] === to[same])
+    same++;
+  const up = from.length - same;
+  return `${up ? '../'.repeat(up) : './'}${to.slice(same).join('/')}`;
+}
+
+// C#
+
+/** C# with a namespace block, which every C# version reads. */
+const csNamespace = (namespace: string, body: string) => `namespace ${namespace}\n{\n${body.trimEnd()}\n}\n`;
+
+function ownCsharpStepsPage(namespace: string): string {
+  const helper = helpers.seleniumCsharp;
+  const body = helper.slice(helper.indexOf('    // The option is picked here'), helper.lastIndexOf('}'));
+  return `using System;
+using System.Collections.Generic;
+using System.Linq;
+using OpenQA.Selenium;
+using OpenQA.Selenium.Support.UI;
+
+${csNamespace(namespace, `// Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.
+/// <summary>The steps that test cases from ${ownFileMarker} use. They wait for each element.</summary>
+public class StepsPage
+{
+    protected IWebDriver Driver { get; }
+    protected WebDriverWait Wait { get; }
+
+    public StepsPage(IWebDriver driver)
+    {
+        Driver = driver;
+        Wait = new WebDriverWait(driver, TimeSpan.FromSeconds(10));
+        Wait.IgnoreExceptionTypes(typeof(NoSuchElementException), typeof(StaleElementReferenceException));
+    }
+
+    /// <summary>Opens an address, or a path against the BASE_URL variable or the page that is open.</summary>
+    public void OpenPath(string path)
+    {
+        var baseUrl = Environment.GetEnvironmentVariable("BASE_URL");
+        if (string.IsNullOrEmpty(baseUrl))
+            baseUrl = Driver.Url;
+        Driver.Navigate().GoToUrl(Uri.TryCreate(baseUrl, UriKind.Absolute, out var start) && start.Scheme.StartsWith("http") ? new Uri(start, path).AbsoluteUri : path);
+    }
+
+    protected IWebElement Find(By locator) => Wait.Until(d =>
+    {
+        var element = d.FindElement(locator);
+        return element.Displayed ? element : null;
+    })!;
+
+    protected void Type(By locator, string text)
+    {
+        var element = Find(locator);
+        element.Clear();
+        element.SendKeys(text);
+    }
+
+    protected void Click(By locator) => Find(locator).Click();
+
+    protected bool WaitForText(By locator, string text) => Wait.Until(d => d.FindElement(locator).Text.Contains(text));
+
+    public void ClickOn(By locator) => Click(locator);
+
+    public void Fill(By locator, string text) => Type(locator, text);
+
+${body.trimEnd()}
+}`)}`;
+}
+
+/** The checks of a test in the runner's words: Assert.That(x, Is.True) for NUnit. */
+const csAssert = (code: string, runner: 'nunit' | 'xunit' | 'mstest' | 'none') => runner === 'nunit' ? code
+  : code.replace(/Assert\.That\((.*), Is\.True\);/g, runner === 'xunit' ? 'Assert.True($1);' : runner === 'mstest' ? 'Assert.IsTrue($1);' : 'if (!($1)) throw new Exception("The check of a step failed.");');
+
+export function ownCsharpTestFiles(layout: import('./layout.ts').OwnCsharpLayout, config: ProjectConfig, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const testCases = expandData(cases);
+  const csConfig: ProjectConfig = { ...config, framework: 'selenium', language: 'csharp' };
+  return withLibrary(config.elements, config.methods, () => {
+    const out = ownWriter(existing);
+    const notes = skipNote(testCases);
+    const pagesNs = layout.pagesNamespace;
+    out.ours(joinDir(layout.pagesDir, 'StepsPage.cs'), ownCsharpStepsPage(pagesNs));
+    // Elements and Methods, in the namespace of the page objects. Methods check with an exception of their own,
+    // as page objects may be in a project without the test runner.
+    for (const file of libraryFiles(csConfig)) {
+      const [usings, rest] = [file.content.slice(0, file.content.indexOf('namespace ')), file.content.slice(file.content.indexOf('\n', file.content.indexOf('namespace ')) + 1)];
+      const content = `using System;\n${usings.replace('using NUnit.Framework;\n', '')}${csNamespace(pagesNs, `// Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.\n${csAssert(rest, 'none')}`)}`;
+      out.ours(joinDir(layout.pagesDir, file.path.slice(file.path.lastIndexOf('/') + 1)), content);
+    }
+    const runner = layout.runner;
+    const base = layout.base;
+    for (const testCase of testCases) {
+      const path = out.free(n => joinDir(layout.testsDir, `${pascalOf(testCase.title)}${n}Tests.cs`));
+      const className = path.slice(path.lastIndexOf('/') + 1, -'.cs'.length);
+      const notesToo = hasNotes(testCase);
+      const usings = [
+        { nunit: 'NUnit.Framework', xunit: 'Xunit', mstest: 'Microsoft.VisualStudio.TestTools.UnitTesting' }[runner],
+        'System', 'OpenQA.Selenium',
+        ...(base ? [] : ['OpenQA.Selenium.Chrome']),
+        ...(pagesNs !== layout.testsNamespace ? [pagesNs] : []),
+        ...(base && base.namespace && base.namespace !== layout.testsNamespace && base.namespace !== pagesNs ? [base.namespace] : []),
+      ];
+      const ownDriver = base ? '' : {
+        nunit: '    private IWebDriver driver = null!;\n\n    [SetUp]\n    public void OpenBrowser() => driver = new ChromeDriver();\n\n    [TearDown]\n    public void CloseBrowser()\n    {\n        driver?.Quit();\n        driver?.Dispose();\n    }\n\n',
+        xunit: '    private readonly IWebDriver driver = new ChromeDriver();\n\n    public void Dispose()\n    {\n        driver.Quit();\n        driver.Dispose();\n    }\n\n',
+        mstest: '    private IWebDriver driver = null!;\n\n    [TestInitialize]\n    public void OpenBrowser() => driver = new ChromeDriver();\n\n    [TestCleanup]\n    public void CloseBrowser()\n    {\n        driver?.Quit();\n        driver?.Dispose();\n    }\n\n',
+      }[runner];
+      const attributes = [...layout.attributes];
+      if (runner === 'mstest' && !attributes.some(a => /^\[\s*TestClass\b/.test(a)))
+        attributes.unshift('[TestClass]');
+      const ctor = layout.ctor;
+      const head = `public class ${className}${ctor?.primary ? `(${ctor.params})` : ''}${base ? ` : ${base.name}${ctor?.primary && ctor.baseArgs ? `(${ctor.baseArgs})` : ''}` : runner === 'xunit' ? ' : IDisposable' : ''}`;
+      const explicit = ctor && !ctor.primary ? `    public ${className}(${ctor.params}) : base(${ctor.baseArgs})\n    {\n    }\n\n` : '';
+      const testAttribute = {
+        nunit: `    [Test(Description = ${dq(testCase.title)})]${notesToo ? `\n    [Ignore(${dq(needsCodeReason)})]` : ''}`,
+        xunit: `    [Fact(DisplayName = ${dq(testCase.title)}${notesToo ? `, Skip = ${dq(needsCodeReason)}` : ''})]`,
+        mstest: `    [TestMethod]\n    [Description(${dq(testCase.title)})]${notesToo ? '\n    [Ignore]' : ''}`,
+      }[runner];
+      const steps = writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (step, scope) => commented(step, seStep('cs', step, scope), '//') }, '        ');
+      const body = `// Written by ${ownFileMarker} from a test case. Change it in Project home, or edit this file by hand.
+/// <summary>${comment(testCase.title)}</summary>
+${attributes.map(a => `${a}\n`).join('')}${head}
+{
+${explicit}${ownDriver}${testAttribute}
+    public void ${pascalOf(testCase.title)}()
+    {
+        var steps = new StepsPage(${base?.driver ?? 'driver'});
+${csAssert(steps, runner)}
+    }
+}`;
+      out.files.push({ path, content: `${[...new Set(usings)].map(u => `using ${u};`).join('\n')}\n\n${csNamespace(layout.testsNamespace, body)}` });
+    }
+    if (!base)
+      notes.push('No base class with a driver was found, so each test opens Chrome itself. Change the test to extend your base class, if you have one.');
+    return { files: out.files, notes };
+  });
+}
+
+// JavaScript and TypeScript
+
+/** CommonJS code as an ES module: require becomes import, module.exports becomes export. */
+function asEsm(code: string, extension: boolean): string {
+  // ES modules need the file's extension: on files of the project, and on files inside a package, such as selenium-webdriver/lib/select.
+  const local = (spec: string) => (spec.startsWith('.') ? extension : !spec.startsWith('node:') && /^(@[^/]+\/)?[^/@.][^/]*\/./.test(spec)) && !/\.(js|mjs|cjs)$/.test(spec) ? `${spec}.js` : spec;
+  return code
+    .replace(/^const \{([^}]*)\} = require\('([^']+)'\);$/gm, (_, names, spec) => `import {${names.replace(/(\w+): (\w+)/g, '$1 as $2')}} from '${local(spec)}';`)
+    .replace(/^const (\w+) = require\('([^']+)'\);$/gm, (_, name, spec) => spec.startsWith('.') ? `import * as ${name} from '${local(spec)}';` : `import ${name} from '${local(spec)}';`)
+    .replace(/^module\.exports = \{([^}]*)\};$/gm, 'export {$1};');
+}
+
+function ownNodeStepsPage(typescript: boolean, esm: boolean, extension: boolean): string {
+  const helper = typescript ? helpers.seleniumTs : helpers.seleniumJs;
+  const body = helper.slice(helper.indexOf('  async select('), helper.lastIndexOf(typescript ? '}' : '}\n\nmodule.exports'));
+  const t = (ts: string, js = '') => typescript ? ts : js;
+  const code = `${typescript ? "import { Key, until, type Locator, type WebDriver, type WebElement } from 'selenium-webdriver';\nimport { Select } from 'selenium-webdriver/lib/select';" : "const { Key, until } = require('selenium-webdriver');\nconst { Select } = require('selenium-webdriver/lib/select');"}
+
+// Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.
+/** The steps that test cases from ${ownFileMarker} use. They wait for each element. */
+${typescript ? 'export ' : ''}class StepsPage {
+${t('  protected readonly driver: WebDriver;\n  protected readonly timeout = 10_000;\n\n  constructor(driver: WebDriver) {\n    this.driver = driver;\n  }', '  constructor(driver) {\n    this.driver = driver;\n    this.timeout = 10_000;\n  }')}
+
+  /** Opens an address, or a path against the BASE_URL variable or the page that is open. */
+  async openPath(path${t(': string')}) {
+    const base = process.env.BASE_URL || (await this.driver.getCurrentUrl());
+    await this.driver.get(/^https?:/.test(base) ? new URL(path, base).href : path);
+  }
+
+  async find(locator${t(': Locator')})${t(': Promise<WebElement>')} {
+    const element = await this.driver.wait(until.elementLocated(locator), this.timeout);
+    await this.driver.wait(until.elementIsVisible(element), this.timeout);
+    return element;
+  }
+
+  async type(locator${t(': Locator')}, text${t(': string')}) {
+    const element = await this.find(locator);
+    await element.clear();
+    await element.sendKeys(text);
+  }
+
+  async click(locator${t(': Locator')}) {
+    await (await this.find(locator)).click();
+  }
+
+  async waitForText(locator${t(': Locator')}, text${t(': string')})${t(': Promise<boolean>')} {
+    const element = await this.find(locator);
+    await this.driver.wait(until.elementTextContains(element, text), this.timeout);
+    return true;
+  }
+
+  async clickOn(locator${t(': Locator')}) {
+    await this.click(locator);
+  }
+
+  async fill(locator${t(': Locator')}, text${t(': string')}) {
+    await this.type(locator, text);
+  }
+
+${body.trimEnd()}
+}
+${typescript ? '' : '\nmodule.exports = { StepsPage };\n'}`;
+  if (typescript && extension)
+    return code.replace("from 'selenium-webdriver/lib/select'", "from 'selenium-webdriver/lib/select.js'");
+  return !typescript && esm ? asEsm(code, true) : code;
+}
+
+export function ownNodeTestFiles(layout: import('./layout.ts').OwnNodeLayout, config: ProjectConfig, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const testCases = expandData(cases);
+  const typescript = config.language === 'typescript';
+  const ext = typescript ? 'ts' : 'js';
+  const nodeConfig: ProjectConfig = { ...config, framework: 'selenium', language: typescript ? 'typescript' : 'javascript' };
+  // ES module JavaScript needs .js on relative imports; TypeScript follows the tests of the project.
+  const extension = typescript ? layout.jsExtension : layout.esm;
+  const esm = typescript || layout.esm;
+  return withLibrary(config.elements, config.methods, () => {
+    const out = ownWriter(existing);
+    const notes = skipNote(testCases);
+    out.ours(joinDir(layout.pagesDir, `StepsPage.${ext}`), ownNodeStepsPage(typescript, esm, extension));
+    for (const file of libraryFiles(nodeConfig)) {
+      let content = `// Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.\n${file.content}`;
+      if (!typescript && esm)
+        content = asEsm(content, true);
+      if (typescript && extension)
+        content = content.replace(/from '(\.\/[^']+)'/g, "from '$1.js'");
+      out.ours(joinDir(layout.pagesDir, file.path.slice(file.path.lastIndexOf('/') + 1)), content);
+    }
+    const mod = (file: string) => {
+      const spec = relativeModule(layout.testsDir, file);
+      return extension ? `${spec}.js` : spec;
+    };
+    for (const testCase of testCases) {
+      const path = out.free(n => joinDir(layout.testsDir, `${slugOf(testCase.title)}${n ? `-${n}` : ''}${layout.suffix}`));
+      const use = libraryUse(testCase.steps);
+      const lines: [string, string][] = [
+        // [names, module]: names in braces, or "* as x", or a default name.
+        ['assert', 'node:assert/strict'],
+        [`{ ${[...(layout.driver ? [] : ['Builder']), ...(usesTarget(testCase) ? ['By'] : []), ...(typescript ? ['type WebDriver'] : [])].join(', ')} }`, 'selenium-webdriver'],
+        ['{ StepsPage }', mod(joinDir(layout.pagesDir, 'StepsPage'))],
+        ...(use.elements ? [['{ elements }', mod(joinDir(layout.pagesDir, 'Elements'))] as [string, string]] : []),
+        ...(use.methods ? [['* as methods', mod(joinDir(layout.pagesDir, 'Methods'))] as [string, string]] : []),
+        ...(layout.driver ? [[`{ ${layout.driver.name} }`, mod(layout.driver.module)] as [string, string]] : []),
+      ].filter(([names]) => names !== '{  }') as [string, string][];
+      const imports = lines.map(([names, spec]) => esm
+        ? `import ${names} from '${spec}';`
+        : names.startsWith('* as ') ? `const ${names.slice(5)} = require('${spec}');` : `const ${names.replace(/type \w+,? ?/g, '')} = require('${spec}');`).filter(line => !/^const \{\s*\} =/.test(line));
+      const makeDriver = layout.driver ? `await ${layout.driver.name}()` : "await new Builder().forBrowser('chrome').build()";
+      const steps = writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (step, scope) => commented(step, seStep('js', step, scope), '//') }, '    ');
+      out.files.push({ path, content: `// ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case.
+${imports.join('\n')}
+
+describe(${quoteFor('js')(testCase.title)}, () => {
+  let driver${typescript ? ': WebDriver | undefined' : ''};
+
+  afterEach(async () => {
+    await driver?.quit();
+  });
+
+  it${hasNotes(testCase) ? '.skip' : ''}(${quoteFor('js')(testCase.title)}, async () => {
+    driver = ${makeDriver};
+    const steps = new StepsPage(driver);
+${steps}
+  });
+});
+` });
+    }
+    if (!layout.driver)
+      notes.push('No driver helper was found, so each test opens Chrome itself. Change it to use your own helper, if you have one.');
+    return { files: out.files, notes };
+  });
+}
+
+// Ruby
+
+function ownRubyStepsPage(): string {
+  const helper = helpers.seleniumRuby;
+  const body = helper.slice(helper.indexOf('  def select('), helper.lastIndexOf('end'));
+  return `require 'selenium-webdriver'
+require 'uri'
+
+# Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.
+# The steps that test cases from ${ownFileMarker} use. They wait for each element.
+class StepsPage
+  def initialize(driver)
+    @driver = driver
+    @wait = Selenium::WebDriver::Wait.new(
+      timeout: 10,
+      ignore: [Selenium::WebDriver::Error::NoSuchElementError, Selenium::WebDriver::Error::StaleElementReferenceError]
+    )
+  end
+
+  # Opens an address, or a path against the BASE_URL variable or the page that is open.
+  def open(path)
+    base = ENV['BASE_URL'].to_s.empty? ? @driver.current_url : ENV['BASE_URL']
+    @driver.navigate.to(base.start_with?('http') ? URI.join(base, path).to_s : path)
+  end
+
+  def find(locator)
+    @wait.until do
+      element = @driver.find_element(*locator)
+      element if element.displayed?
+    end
+  end
+
+  def type(locator, text)
+    element = find(locator)
+    element.clear
+    element.send_keys(text)
+  end
+
+  def click(locator)
+    find(locator).click
+  end
+
+  def text_present?(locator, text)
+    @wait.until { @driver.find_element(*locator).text.include?(text) }
+  end
+
+${body.trimEnd()}
+end
+`;
+}
+
+export function ownRubyTestFiles(layout: import('./layout.ts').OwnRubyLayout, config: ProjectConfig, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const testCases = expandData(cases);
+  const rbConfig: ProjectConfig = { ...config, framework: 'selenium', language: 'ruby' };
+  return withLibrary(config.elements, config.methods, () => {
+    const out = ownWriter(existing);
+    const notes = skipNote(testCases);
+    out.ours(joinDir(layout.pagesDir, 'steps_page.rb'), ownRubyStepsPage());
+    for (const file of libraryFiles(rbConfig))
+      out.ours(joinDir(layout.pagesDir, file.path.slice(file.path.lastIndexOf('/') + 1)), `# Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.\n${file.content}`);
+    const rel = (name: string) => relativeModule(layout.specDir, joinDir(layout.pagesDir, name));
+    for (const testCase of testCases) {
+      const path = out.free(n => joinDir(layout.specDir, `${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`));
+      const use = libraryUse(testCase.steps);
+      const driver = layout.driver ?? 'driver';
+      const steps = writeSteps(testCase.steps, { lang: 'rb', condition: seCondition('rb'), step: (step, scope) => commented(step, seStep('rb', step, scope), '#') }, '    ');
+      out.files.push({ path, content: `# ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case.
+${layout.requires.map(r => `${r}\n`).join('')}${layout.driver ? '' : "require 'selenium-webdriver'\n"}require_relative '${rel('steps_page')}'
+${use.elements ? `require_relative '${rel('elements')}'\n` : ''}${use.methods ? `require_relative '${rel('methods')}'\n` : ''}
+RSpec.describe ${quoteFor('rb')(testCase.title)} do
+${layout.driver ? '' : '  let(:driver) { Selenium::WebDriver.for(:chrome) }\n  after { driver.quit }\n'}  let(:steps) { StepsPage.new(${driver}) }
+
+  it ${quoteFor('rb')(testCase.title)}${hasNotes(testCase) ? `, skip: ${quoteFor('rb')(needsCodeReason)}` : ''} do
+${steps}
+  end
+end
+` });
+    }
+    if (!layout.driver)
+      notes.push('No driver was found in spec_helper or the support files, so each spec opens Chrome itself. Change it to use your own driver, if you have one.');
+    return { files: out.files, notes };
+  });
+}
+
+// ---------- Playwright projects of their own ----------
+
+/** A library file that this tool wrote: with the marker, or as libraryFiles writes it. */
+const toolLibrary = (content: string) => content.includes(ownFileMarker) || /The named elements of the test cases|Steps with a name, that test cases call/.test(content);
+
+/**
+ * Writes the tests that this tool writes for its own Playwright projects, then moves them to the
+ * folders of a project of its own and changes them to fit it: `move` gives the new path of a file,
+ * and `change` its new content.
+ */
+function movedTests(config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null,
+  move: (path: string) => string, change: (content: string, path: string, library: boolean) => string, marker: string): GeneratedTests {
+  const generated = testCaseFiles({ ...config, pattern: 'pom' }, combo, cases, generatedPath => existing(move(generatedPath)));
+  const files = generated.files.map(file => {
+    const to = move(file.path);
+    const library = /(^|\/)(Elements|Methods|elements|methods)\.\w+$/.test(file.path);
+    const current = existing(to);
+    if (library && current !== null && !toolLibrary(current))
+      throw new Error(`${to} is already in the project and is not from qa-initializr. Rename it, then add the test cases again.`);
+    let content = change(file.content, to, library);
+    if (library && !content.includes(ownFileMarker))
+      content = `${marker} Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.\n${content}`;
+    return { path: to, content };
+  });
+  return { files, notes: generated.notes };
+}
+
+export function ownPlaywrightJavaFiles(layout: OwnJavaLayout, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  if (layout.runner === 'junit4')
+    throw new Error('This project runs its tests with JUnit 4. Playwright tests can be added to projects with JUnit 5 or TestNG.');
+  const root = 'src/test/java/com/example/';
+  const move = (file: string) => file.startsWith(`${root}tests/`) ? joinDir(layout.testsDir, file.slice(`${root}tests/`.length))
+    : file.startsWith(`${root}pages/`) ? joinDir(layout.pagesDir, file.slice(`${root}pages/`.length)) : file;
+  const packageLine = (pkg: string) => pkg ? `package ${pkg};` : '';
+  const testng = layout.runner === 'testng';
+  const result = movedTests(config, combo, cases, existing, move, (content, _path, library) => {
+    content = content
+      .replace(/^package com\.example\.pages;/m, packageLine(layout.pagesPackage))
+      .replace(/^package com\.example\.tests;/m, packageLine(layout.testsPackage))
+      .replace(/^import com\.example\.pages\.(\w+);\n/gm, (_, name) => layout.pagesPackage && layout.pagesPackage !== layout.testsPackage ? `import ${layout.pagesPackage}.${name};\n` : '')
+      .replace(/^import com\.example\.support\.\w+;\n/gm, '');
+    if (library)
+      return content;
+    // One browser, Chromium, and the address from BASE_URL: the project has no BrowserFactory or Settings of this tool.
+    content = content
+      .replace(/@ParameterizedTest\(name = "\{0\}"\)\n\s*@MethodSource\("com\.example\.support\.Settings#browsers"\)\n(\s*)void (\w+)\(String browserName\) \{/, '@Test\n$1void $2() {')
+      .replace('BrowserFactory.launch(playwright, browserName)', 'playwright.chromium().launch()')
+      .replace('Settings.baseUrl()', 'System.getenv("BASE_URL")')
+      .replace('import org.junit.jupiter.params.ParameterizedTest;\nimport org.junit.jupiter.params.provider.MethodSource;\n', 'import org.junit.jupiter.api.Test;\n');
+    if (testng) {
+      const title = /^@DisplayName\((".*")\)$/m.exec(content)?.[1] ?? '""';
+      content = content
+        .replace(/^import org\.junit\.jupiter\.api\.(AfterAll|AfterEach|BeforeAll|Disabled|DisplayName|Test);\n/gm, '')
+        .replace(/^@DisplayName\(.*\)\nclass /m, 'public class ')
+        .replace('private static Playwright playwright;', 'private Playwright playwright;')
+        .replace('@BeforeAll\n  static void', '@BeforeClass\n  public void')
+        .replace('@AfterAll\n  static void', '@AfterClass(alwaysRun = true)\n  public void')
+        .replace('@AfterEach\n  void', '@AfterMethod(alwaysRun = true)\n  public void')
+        .replace(/(?:@Disabled\(.*\)\n\s*)?@Test\n(\s*)void /, (m, indent) => `@Test(${m.startsWith('@Disabled') ? 'enabled = false, ' : ''}description = ${title})\n${indent}public void `);
+      const imports = ['org.testng.annotations.AfterClass', 'org.testng.annotations.AfterMethod', 'org.testng.annotations.BeforeClass', 'org.testng.annotations.Test'].map(i => `import ${i};\n`).join('');
+      const end = content.indexOf('\n', content.lastIndexOf('\nimport ') + 1) + 1;
+      content = `${content.slice(0, end)}${imports}${content.slice(end)}`;
+    }
+    return content;
+  }, '//');
+  return { files: result.files, notes: [...result.notes, 'Each test starts Playwright and Chromium itself, and opens the address in the BASE_URL variable for relative paths.'] };
+}
+
+export function ownPlaywrightCsharpFiles(layout: import('./layout.ts').OwnCsharpLayout, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  if (layout.runner !== 'nunit')
+    throw new Error(`This project runs its tests with ${layout.runner === 'xunit' ? 'xUnit' : 'MSTest'}. Playwright tests can be added to C# projects with NUnit.`);
+  const move = (file: string) => file.startsWith('Tests/') ? joinDir(layout.testsDir, file.slice('Tests/'.length))
+    : file.startsWith('Pages/') ? joinDir(layout.pagesDir, file.slice('Pages/'.length)) : file;
+  const namespaceLine = (ns: string) => ns ? `namespace ${ns};` : '';
+  const result = movedTests(config, combo, cases, existing, move, (content, _path, library) => {
+    content = content
+      .replace(/^namespace QaTests\.Pages;/m, namespaceLine(layout.pagesNamespace))
+      .replace(/^namespace QaTests\.Tests;/m, namespaceLine(layout.testsNamespace))
+      .replace(/^using QaTests\.Pages;\n/m, layout.pagesNamespace && layout.pagesNamespace !== layout.testsNamespace ? `using ${layout.pagesNamespace};\n` : '')
+      .replace(/^using QaTests\.Support;\n/m, '');
+    if (library)
+      return content;
+    return content
+      .replace(/^using Microsoft\.Playwright;\n/m, 'using System;\nusing System.Threading.Tasks;\nusing Microsoft.Playwright;\n')
+      .replace(/\[TestFixtureSource\(typeof\(Settings\), nameof\(Settings\.Browsers\)\)\]\npublic class (\w+)\(string browserName\)/, 'public class $1')
+      .replace('    private IBrowser _browser = null!;', '    private IPlaywright _playwright = null!;\n    private IBrowser _browser = null!;')
+      .replace('_browser = await BrowserFactory.LaunchAsync(PlaywrightSetup.Playwright, browserName);', '_playwright = await Microsoft.Playwright.Playwright.CreateAsync();\n        _browser = await _playwright.Chromium.LaunchAsync();')
+      .replace('BaseURL = Settings.BaseUrl', 'BaseURL = Environment.GetEnvironmentVariable("BASE_URL")')
+      .replace('        await _browser.CloseAsync();\n', '        await _browser.CloseAsync();\n        _playwright.Dispose();\n');
+  }, '//');
+  return { files: result.files, notes: [...result.notes, 'Each test starts Playwright and Chromium itself, and opens the address in the BASE_URL variable for relative paths.'] };
+}
+
+export function ownPlaywrightNodeFiles(layout: import('./layout.ts').OwnPlaywrightNodeLayout, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const typescript = config.language === 'typescript';
+  const ext = typescript ? 'ts' : 'js';
+  const move = (file: string) => file.startsWith('tests/') ? joinDir(layout.testsDir, file.slice('tests/'.length).replace(new RegExp(`\\.spec\\.${ext}$`), layout.suffix))
+    : file.startsWith('pages/') ? joinDir(layout.pagesDir, file.slice('pages/'.length)) : file;
+  const esmJs = !typescript && layout.esm;
+  const extension = typescript ? layout.jsExtension : layout.esm;
+  return movedTests(config, combo, cases, existing, move, (content, path, library) => {
+    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
+    // Imports of the pages, from where the file is now.
+    content = content.replace(/(['"])\.\.\/pages\/(\w+)\1/g, (_, q, name) => `${q}${relativeModule(dir, joinDir(layout.pagesDir, name))}${q}`);
+    if (!library && layout.fixture) {
+      const fixture = relativeModule(dir, layout.fixture.module) + (extension ? '.js' : '');
+      const names = layout.fixture.expect ? 'test, expect' : 'test';
+      content = content
+        .replace("import { test, expect } from '@playwright/test';", `import { ${names} } from '${fixture}';${layout.fixture.expect ? '' : "\nimport { expect } from '@playwright/test';"}`)
+        .replace("const { test, expect } = require('@playwright/test');", `const { ${names} } = require('${fixture}');${layout.fixture.expect ? '' : "\nconst { expect } = require('@playwright/test');"}`);
+    }
+    if (esmJs)
+      return asEsm(content, true);
+    return typescript && extension ? content.replace(/from '(\.{1,2}\/[^']+?)(?<!\.js)'/g, "from '$1.js'") : content;
+  }, '//');
+}
+
+export function ownPlaywrightPythonFiles(layout: import('./layout.ts').OwnPythonLayout, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+  const move = (file: string) => file.startsWith('tests/') ? joinDir(layout.testsDir, file.slice('tests/'.length))
+    : file.startsWith('pages/') ? joinDir(layout.pagesDir, file.slice('pages/'.length)) : file;
+  return movedTests(config, combo, cases, existing, move, content => content.replace(/^from pages import /gm, `from ${layout.pagesModule} import `), '#');
+}

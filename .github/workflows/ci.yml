@@ -216,6 +216,61 @@ jobs:
             ruby) bundle exec rspec ;;
           esac
 
+  # Adds test cases to a Selenium or Playwright project that the tool did not create, in each language, the
+  # way Project home does, then compiles the project or loads its tests.
+  own-project:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [java, python, csharp, javascript, javascript-esm, typescript, ruby, playwright-java, playwright-csharp, playwright-javascript, playwright-typescript, playwright-python]
+    runs-on: ubuntu-latest
+    name: own ${{ startsWith(matrix.language, 'playwright-') && matrix.language || format('selenium-{0}', matrix.language) }}
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        if: endsWith(matrix.language, 'python')
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        if: endsWith(matrix.language, 'java')
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v4
+        if: endsWith(matrix.language, 'csharp')
+        with:
+          dotnet-version: '8.0.x'
+      - uses: ruby/setup-ruby@v1
+        if: matrix.language == 'ruby'
+        with:
+          ruby-version: '3.4'
+      - run: npm ci
+      - name: Add test cases to a project of its own
+        run: node scripts/own-sample.ts ${{ matrix.language }} own
+      - name: Compile it, or load its tests
+        shell: bash
+        run: |
+          cd own
+          case "${{ matrix.language }}" in
+            java) mvn -q -B test-compile ;;
+            python) python -m pip install -q selenium pytest && python -m pytest -q --collect-only ;;
+            csharp) dotnet build ;;
+            javascript|javascript-esm) npm install --no-audit --no-fund && npx mocha --dry-run 'test/**/*.spec.js' ;;
+            typescript) npm install --no-audit --no-fund && npx tsc --noEmit -p . ;;
+            ruby) gem install rspec selenium-webdriver && rspec --dry-run ;;
+            playwright-java) mvn -q -B test-compile ;;
+            playwright-csharp) dotnet build ;;
+            playwright-javascript) npm install --no-audit --no-fund && npx playwright test --list ;;
+            playwright-typescript) npm install --no-audit --no-fund && npx tsc --noEmit -p . && npx playwright test --list ;;
+            playwright-python) python -m pip install -q pytest-playwright && python -m pytest -q --collect-only ;;
+          esac
+
   # Packs both tools as npm would publish them, installs the packages in an empty
   # folder and creates projects with them, on every supported Node version.
   npm-package:

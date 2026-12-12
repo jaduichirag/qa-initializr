@@ -38,7 +38,7 @@ Press Esc in that window to use the page as usual, such as to log in, and Esc ag
 
 ## 4. Record a test case
 
-With the page open in the picker window, click **Record steps** and use your app: type a user name, click Log in, and so on. Each action becomes a step, and each element gets a name. To check a text, click **Check a text**, then the element whose text the test should find. Click **Stop recording** and give the test case a title.
+With the page open in the picker window, click **Record steps** and use your app: type a user name, click Log in, and so on. Each action becomes a step, and each element gets a name. To check a text, click **Check a text**, then the element whose text the test should find. **Hover** records moving the mouse over an element the same way, and dragging or choosing a file is recorded too. Click **Stop recording** and give the test case a title.
 
 ![A test case recorded in the picker window](images/recording.png)
 
@@ -85,7 +85,7 @@ Pick again the ones that are not found, or fix their targets, and add the test c
 
 ## Projects you did not create with this tool
 
-**Add test cases** also works in your own Selenium Java and Selenium Python projects. The tool reads how they are laid out (your base test or driver fixture, your packages and folders), shows it in Project home, and writes new tests the same way. Files that are yours are never written over.
+**Add test cases** also works in test projects of your own, in every language of both tools. The tool reads how they are laid out (your base test or driver fixture, your packages and folders), shows it in Project home, and writes new tests the same way. Files that are yours are never written over.
 
 ## When something goes wrong
 

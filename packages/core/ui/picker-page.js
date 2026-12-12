@@ -396,8 +396,8 @@
   let picking = true;
   // Recording: the page works as usual, and each click, typed text and choice becomes a step.
   let recording = false;
-  // The next click adds a check of the element's text, instead of a click.
-  let checking = false;
+  // The next click adds a check of the element's text (expectText), or a hover over it (hover), instead of a click.
+  let nextClick = '';
   const fromTop = (name, fallback) => {
     try {
       return window.top[name] ?? fallback;
@@ -406,7 +406,7 @@
     }
   };
   const isRecording = () => top ? recording : fromTop('__qaRecording', false) === true;
-  const isChecking = () => top ? checking : fromTop('__qaChecking', false) === true;
+  const nextClickMode = () => top ? nextClick : String(fromTop('__qaNextClick', '') || '');
   const isPicking = () => {
     if (top)
       return picking && !recording;
@@ -427,7 +427,7 @@
     .bar button { font: inherit; border: 0; border-radius: 5px; padding: 3px 9px; cursor: pointer; background: #2563eb; color: #fff; }
     .bar button.off { background: #4b5563; }
     .bar .last { color: #a7f3d0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  </style><div class="box"></div><div class="tip"></div>${top ? '<div class="bar"><span class="state"></span><button type="button" class="toggle"></button><button type="button" class="scan">Scan page</button><button type="button" class="check" hidden>Check a text</button><button type="button" class="stop" hidden>Stop recording</button><span class="last"></span></div>' : ''}`;
+  </style><div class="box"></div><div class="tip"></div>${top ? '<div class="bar"><span class="state"></span><button type="button" class="toggle"></button><button type="button" class="scan">Scan page</button><button type="button" class="check" hidden>Check a text</button><button type="button" class="hover" hidden>Hover</button><button type="button" class="stop" hidden>Stop recording</button><span class="last"></span></div>' : ''}`;
   const box = shadow.querySelector('.box');
   const tip = shadow.querySelector('.tip');
   const bar = shadow.querySelector('.bar');
@@ -437,12 +437,14 @@
       return;
     window.__qaPicking = picking && !recording;
     window.__qaRecording = recording;
-    window.__qaChecking = checking;
-    for (const [selector, show] of [['.toggle', !recording], ['.scan', !recording], ['.check', recording], ['.stop', recording]])
+    window.__qaNextClick = nextClick;
+    for (const [selector, show] of [['.toggle', !recording], ['.scan', !recording], ['.check', recording], ['.hover', recording], ['.stop', recording]])
       bar.querySelector(selector).hidden = !show;
     if (recording) {
-      bar.querySelector('.state').textContent = checking ? 'Click the element whose text to check.' : 'Recording: use the page. Each step is added.';
-      bar.querySelector('.check').classList.toggle('off', checking);
+      bar.querySelector('.state').textContent = nextClick === 'expectText' ? 'Click the element whose text to check.'
+        : nextClick === 'hover' ? 'Click the element to move the mouse over, such as a menu.' : 'Recording: use the page. Each step is added.';
+      bar.querySelector('.check').classList.toggle('off', nextClick === 'expectText');
+      bar.querySelector('.hover').classList.toggle('off', nextClick === 'hover');
       hide();
       return;
     }
@@ -537,15 +539,23 @@
   const recorded = new WeakMap();
   /** The form that Enter was last pressed in, and when. */
   let lastEnter = null;
-  const record = (action, el, value) => {
-    const step = { kind: 'step', action, ...(el ? describe(el) : { target: '', name: '' }), value: value ?? '', ...where() };
+  const record = (action, el, value, drop) => {
+    const step = { kind: 'step', action, ...(el ? describe(el) : { target: '', name: '' }), value: value ?? '', ...(drop ? { drop: describe(drop) } : {}), ...where() };
+    if (drop)
+      step.value = step.drop.target;
     send(JSON.stringify(step));
     try {
       const last = window.top.__qaLast;
+      const label = { expectText: 'Check', dragTo: 'Drag', upload: 'Upload' }[action] ?? action[0].toUpperCase() + action.slice(1);
       if (typeof last === 'function')
-        last(`${action === 'expectText' ? 'Check' : action[0].toUpperCase() + action.slice(1)} ${step.name}`.trim());
+        last(`${label} ${step.name}${drop ? ` to ${step.drop.name}` : ''}`.trim());
     } catch {}
   };
+  /** A drag: where the mouse went down, and whether the page started a drag of its own (HTML drag and drop). */
+  let press = null;
+  let dragged = null;
+  /** The click that the browser sends at the end of a mouse drag, on an element around both ends. */
+  let dragEnd = null;
   const recordFill = el => {
     if (recorded.get(el) === el.value)
       return;
@@ -558,15 +568,24 @@
     const el = intended(event.target);
     if (!el || el === document.documentElement || el === document.body)
       return;
-    if (isChecking()) {
+    const mode = nextClickMode();
+    if (mode === 'expectText' || mode === 'hover') {
       event.preventDefault();
       event.stopImmediatePropagation();
-      record('expectText', el, (el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 200));
+      if (mode === 'hover')
+        record('hover', el);
+      else
+        record('expectText', el, (el.innerText || el.value || '').trim().replace(/\s+/g, ' ').slice(0, 200));
       try {
         window.top.__qaChecked?.();
       } catch {}
       return;
     }
+    // The click at the end of a mouse drag is part of the drag.
+    const end = dragEnd;
+    dragEnd = null;
+    if (end && Date.now() - end.time < 400 && event.target.contains(end.el))
+      return;
     // Enter in a field submits its form with a click on its submit button: Press Enter says it already.
     if (lastEnter && el.form === lastEnter.form && el.type === 'submit' && Date.now() - lastEnter.time < 1000)
       return;
@@ -587,6 +606,45 @@
       record(el.checked ? 'check' : 'uncheck', el);
     else if (el instanceof HTMLInputElement && el.type === 'radio')
       record('check', el);
+    else if (el instanceof HTMLInputElement && el.type === 'file' && el.files?.length)
+      // The page knows only the name of the file, not where it is: the step says the name, to change to a path.
+      record('upload', el, el.files[0].name);
+  }, true);
+  // Drag and drop: HTML drag and drop, or a mouse that goes down on one element and up on another.
+  addEventListener('dragstart', event => {
+    if (isRecording() && event.target instanceof Element && !ours(event))
+      dragged = intended(event.target) ?? event.target;
+  }, true);
+  addEventListener('drop', event => {
+    if (!isRecording() || !dragged || !(event.target instanceof Element) || ours(event))
+      return;
+    const drop = intended(event.target) ?? event.target;
+    if (drop !== dragged && !dragged.contains(drop))
+      record('dragTo', dragged, '', drop);
+    dragged = null;
+  }, true);
+  addEventListener('dragend', () => {
+    dragged = null;
+  }, true);
+  addEventListener('pointerdown', event => {
+    press = isRecording() && event.button === 0 && event.target instanceof Element && !ours(event) && !nextClickMode()
+      ? { el: intended(event.target) ?? event.target, x: event.clientX, y: event.clientY } : null;
+  }, true);
+  addEventListener('pointerup', event => {
+    const start = press;
+    press = null;
+    if (!start || !isRecording() || !(event.target instanceof Element) || ours(event) || Math.hypot(event.clientX - start.x, event.clientY - start.y) < 30)
+      return;
+    // A text that was selected with the mouse is not a drag.
+    if (String(getSelection?.() ?? '').trim() || ['input', 'select', 'textarea', 'option'].includes(start.el.localName) || start.el.isContentEditable)
+      return;
+    // The element under the mouse, below the one that moved with it.
+    const under = document.elementsFromPoint(event.clientX, event.clientY).find(node => node !== start.el && !start.el.contains(node) && !host.contains(node) && node !== document.documentElement && node !== document.body);
+    const drop = under ? intended(under) ?? under : null;
+    if (!drop || drop.contains(start.el))
+      return;
+    record('dragTo', start.el, '', drop);
+    dragEnd = { el: start.el, time: Date.now() };
   }, true);
   addEventListener('keydown', event => {
     if (!isRecording() || event.key !== 'Enter' || !textField(event.target) || event.target instanceof HTMLTextAreaElement)
@@ -604,29 +662,31 @@
     window[`${binding}Mode`] = (next, again = false) => {
       const start = next === 'record' && !recording && !again;
       recording = next === 'record';
-      checking = false;
+      nextClick = '';
       showBar();
       if (start)
         send(JSON.stringify({ kind: 'step', action: 'open', target: '', name: '', value: location.href.slice(0, 2000), ...where() }));
     };
-    window[`${binding}Check`] = () => {
+    /** The next click checks a text (expectText) or hovers (hover). */
+    window[`${binding}Check`] = (mode = 'expectText') => {
       if (!recording)
         return false;
-      checking = true;
+      nextClick = mode === 'hover' ? 'hover' : 'expectText';
       showBar();
       return true;
     };
     window.__qaChecked = () => {
-      checking = false;
+      nextClick = '';
       showBar();
     };
-    bar.querySelector('.check').addEventListener('click', () => {
-      checking = !checking;
-      showBar();
-    });
+    for (const [selector, mode] of [['.check', 'expectText'], ['.hover', 'hover']])
+      bar.querySelector(selector).addEventListener('click', () => {
+        nextClick = nextClick === mode ? '' : mode;
+        showBar();
+      });
     bar.querySelector('.stop').addEventListener('click', () => {
       recording = false;
-      checking = false;
+      nextClick = '';
       showBar();
       send(JSON.stringify({ kind: 'mode', mode: 'pick' }));
     });

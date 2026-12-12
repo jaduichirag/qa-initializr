@@ -699,7 +699,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       return;
     }
     if (pathname === '/api/picker/check') {
-      if (!picker?.running || !(await picker.checkNext()))
+      if (!picker?.running || !(await picker.checkNext(body.mode === 'hover' ? 'hover' : 'expectText')))
         throw new HttpError(400, 'Start recording first.');
       sendJson(res, 200, { ok: true });
       return;

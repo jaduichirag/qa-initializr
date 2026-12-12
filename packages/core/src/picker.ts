@@ -35,10 +35,12 @@ export interface PickedElement {
   /** A recorded step: its action, and the text typed, the option chosen or the address opened. */
   action?: string;
   value?: string;
+  /** dragTo: the element it was dropped on. */
+  drop?: { name: string, target: string };
 }
 
 /** The steps that the recorder writes. */
-export const recordedActions = ['open', 'click', 'fill', 'select', 'check', 'uncheck', 'press', 'expectText'];
+export const recordedActions = ['open', 'click', 'fill', 'select', 'check', 'uncheck', 'press', 'expectText', 'hover', 'dragTo', 'upload'];
 
 /** Where Chrome, Edge and Chromium are installed, for each system, in the order the picker tries them. */
 export function browserPaths(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
@@ -109,6 +111,11 @@ export function cleanPick(payload: string): Omit<PickedElement, 'id'> | null {
     const step = element(raw);
     if (!step)
       return null;
+    // A drag says where it was dropped, as an element of its own.
+    if (raw.action === 'dragTo') {
+      const drop = element(raw.drop);
+      return drop ? { kind: 'step', action: 'dragTo', value: drop.target, drop, ...step, frame: text(raw.frame, 300)?.trim() ?? '', ...page } : null;
+    }
     return { kind: 'step', action: raw.action, value, ...step, frame: text(raw.frame, 300)?.trim() ?? '', ...page };
   }
   if (raw.kind === 'scan') {
@@ -404,14 +411,14 @@ export class Picker {
     return any;
   }
 
-  /** While recording: the next click in the window adds a check of the element's text. */
-  async checkNext(): Promise<boolean> {
+  /** While recording: the next click in the window adds a check of the element's text, or a hover over it. */
+  async checkNext(mode: 'expectText' | 'hover' = 'expectText'): Promise<boolean> {
     if (!this.cdp)
       return false;
     const call = `window[${JSON.stringify(`${this.binding}Check`)}]`;
     for (const sessionId of [...this.sessions].reverse()) {
       try {
-        const { result } = await this.cdp.send('Runtime.evaluate', { expression: `typeof ${call} === 'function' && ${call}() === true`, returnByValue: true }, sessionId);
+        const { result } = await this.cdp.send('Runtime.evaluate', { expression: `typeof ${call} === 'function' && ${call}(${JSON.stringify(mode)}) === true`, returnByValue: true }, sessionId);
         if (result.value === true)
           return true;
       } catch {

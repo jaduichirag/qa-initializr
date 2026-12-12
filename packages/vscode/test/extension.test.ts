@@ -4,6 +4,7 @@ import { createRequire, Module } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { buildSync } from 'esbuild';
 
 /*
@@ -28,9 +29,42 @@ const posted: unknown[] = [];
 let panel: { webview: { html: string } } | null = null;
 const status = { text: '', tooltip: '', command: undefined as unknown, show() {}, dispose() {} };
 const uri = (fsPath: string) => ({ fsPath, toString: () => fsPath });
+// The Problems panel: the entries of each file, as the extension last set them.
+const problems = new Map<string, { range: { start: { line: number, character: number } }, message: string, severity: number, source?: string }[]>();
+let teamStandard = '';
+let onSave: (document: { uri: { fsPath: string } }) => void = () => {};
+class Range {
+  start: { line: number, character: number };
+  end: { line: number, character: number };
+  constructor(line: number, character: number, endLine: number, endCharacter: number) {
+    this.start = { line, character };
+    this.end = { line: endLine, character: endCharacter };
+  }
+}
+class Diagnostic {
+  source?: string;
+  range: Range;
+  message: string;
+  severity: number;
+  constructor(range: Range, message: string, severity: number) {
+    this.range = range;
+    this.message = message;
+    this.severity = severity;
+  }
+}
 
 const vscode = {
   StatusBarAlignment: { Left: 1 },
+  Range,
+  Diagnostic,
+  DiagnosticSeverity: { Error: 0, Warning: 1 },
+  languages: {
+    createDiagnosticCollection: () => ({
+      set: (target: { fsPath: string }, list: never[]) => problems.set(target.fsPath, list),
+      clear: () => problems.clear(),
+      dispose() {},
+    }),
+  },
   ViewColumn: { Active: -1, Beside: -2 },
   Uri: { file: uri, parse: (value: string) => uri(value) },
   window: {
@@ -50,6 +84,7 @@ const vscode = {
     },
     showInformationMessage: record('showInformationMessage'),
     showErrorMessage: record('showErrorMessage'),
+    showWarningMessage: record('showWarningMessage'),
     showTextDocument: record('showTextDocument'),
     showSaveDialog: record('showSaveDialog', uri(path.join(workspace, 'saved.json'))),
     showQuickPick: record('showQuickPick'),
@@ -66,6 +101,11 @@ const vscode = {
     workspaceFolders: [{ name: 'workspace', uri: uri(workspace) }],
     fs: { writeFile: (target: { fsPath: string }, bytes: Uint8Array) => fs.promises.writeFile(target.fsPath, bytes) },
     updateWorkspaceFolders: record('updateWorkspaceFolders'),
+    getConfiguration: () => ({ get: (key: string) => key === 'teamStandard' ? teamStandard : undefined }),
+    onDidSaveTextDocument: (listener: typeof onSave) => {
+      onSave = listener;
+      return { dispose() {} };
+    },
   },
   env: {
     asExternalUri: (value: unknown) => Promise.resolve(value),
@@ -133,6 +173,32 @@ describe('VS Code extension in a stand-in VS Code', () => {
     assert.equal(status.text, '$(error) 2 failed, 10 passed');
     assert.deepEqual((status.command as { arguments: unknown[] }).arguments, [path.join(workspace, 'shop')]);
     assert.equal(called('showErrorMessage').length, 0);
+  });
+
+  it('checks a project against the team standard, and shows what is wrong in the Problems panel', async () => {
+    const config = JSON.parse(execFileSync(process.execPath, [path.join(here, '../../playwright-initializr/src/cli.ts'), '--example', 'typescript'], { encoding: 'utf8' }));
+    config.standard = { name: 'Acme QA', locked: ['packages'], versionRanges: {} };
+    fs.writeFileSync(path.join(workspace, 'qa-standard.json'), JSON.stringify(config));
+    const shop = path.join(workspace, 'shop');
+    fs.mkdirSync(shop, { recursive: true });
+    const manifest = (playwright: string) => JSON.stringify({ name: 'shop', devDependencies: { ...config.packages, '@playwright/test': playwright } }, null, 2);
+    fs.writeFileSync(path.join(shop, 'package.json'), manifest('1.0.0'));
+    teamStandard = 'qa-standard.json';
+
+    await commands.get('qaInitializr.checkStandard')!(uri(shop));
+    const entries = problems.get(path.join(shop, 'package.json'))!;
+    assert.equal(entries.length, 1);
+    assert.match(entries[0].message, /^@playwright\/test is 1\.0\.0, but the standard locks it to /);
+    assert.equal(entries[0].severity, 0);
+    assert.equal(entries[0].source, 'QA Initializr');
+    assert.equal(fs.readFileSync(path.join(shop, 'package.json'), 'utf8').split('\n')[entries[0].range.start.line].trim().slice(1, 17), '@playwright/test');
+    assert.match(String(called('showErrorMessage').at(-1)!.args[0]), /^1 error\(s\) and 0 warning\(s\) against Acme QA\./);
+
+    // Saving the package file checks again.
+    fs.writeFileSync(path.join(shop, 'package.json'), manifest(config.packages['@playwright/test']));
+    onSave({ uri: uri(path.join(shop, 'package.json')) });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(problems.size, 0);
   });
 
   it('stops the server', async () => {

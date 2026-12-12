@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { installJavaTools, useInstalledTools } from './tools.ts';
 import { combosFor, findCombo } from './catalog.ts';
 import { checkProject, updateProject } from './check.ts';
+import { loadConfigSource } from './source.ts';
 import { checkAgainstStandard, defaultConfig, schemaUrl, validateConfig } from './config.ts';
 import { cloneRepo, detectProject, detectProjects, importedPlan, latestConfig, localProjectDir, looksLikeUrl, packageReport, parseGitUrl } from './import.ts';
 import { scanProject, type ProjectScan } from './scan.ts';
@@ -30,29 +31,7 @@ function openBrowser(url: string) {
   child.unref();
 }
 
-/** Reads a config from a file, or from an https address. */
-export async function loadConfigSource(source: string): Promise<unknown> {
-  let text: string;
-  if (/^https?:\/\//i.test(source)) {
-    const url = new URL(source);
-    const local = url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]';
-    if (url.protocol !== 'https:' && !local)
-      throw new Error('Use an https:// address, so nobody can change the standard on the way.');
-    const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: 'follow' });
-    if (!response.ok)
-      throw new Error(`${url.href} answered ${response.status}.`);
-    text = await response.text();
-  } else {
-    text = fs.readFileSync(source, 'utf8');
-  }
-  if (text.length > 1_000_000)
-    throw new Error('The config is larger than 1 MB.');
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error('The config is not valid JSON.');
-  }
-}
+export { loadConfigSource };
 
 function help(o: CliOptions): string {
   const languages = combosFor(o.framework).map(c => c.language).join(', ');

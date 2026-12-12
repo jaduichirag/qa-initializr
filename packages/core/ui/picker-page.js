@@ -130,8 +130,19 @@
     return only(holders, el) ? `text:${text}` : null;
   }
 
-  /** An id or class that a build made, such as css-1x2y3z or ember123, changes from one build to the next. */
-  const madeUp = name => /\d{3,}|^[a-z]{1,3}-[a-z0-9]{5,}$|[A-Z0-9]{6,}|__|^(ng|css|sc|jsx|svelte|emotion)-|:/.test(name) || name.length > 40;
+  /**
+   * A part of a name that a build made up, such as ti6dpd, APjFqb or gLFyf: a digit between letters,
+   * or almost no vowels. Words that people write, such as loginButton or nav, have vowels.
+   */
+  const randomPart = part => {
+    if (/[a-z]\d+[a-z]/i.test(part))
+      return true;
+    const letters = part.replace(/[^A-Za-z]/g, '');
+    return letters.length >= 4 && letters.replace(/[^aeiouAEIOU]/g, '').length / letters.length < 0.2;
+  };
+  /** An id or class that a build made, such as css-1x2y3z, ember123 or ti6dpd, changes from one build to the next. */
+  const madeUp = name => /\d{3,}|^[a-z]{1,3}-[a-z0-9]{5,}$|[A-Z0-9]{6,}|__|^(ng|css|sc|jsx|svelte|emotion)-|:/.test(name) || name.length > 40
+    || name.split(/[-_.\s]+/).some(randomPart);
   const stateClass = /^(is-|has-)|^(active|hover|focus|focused|selected|open|disabled|visible|hidden|show|ng-.*)$/;
 
   function byCss(el) {

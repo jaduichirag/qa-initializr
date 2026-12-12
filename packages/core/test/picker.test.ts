@@ -84,6 +84,8 @@ describe('element picker', () => {
       <p role="status" id="message">You are logged in.</p>
       <ul class="cart"><li>One</li><li>Two</li></ul>
       <div class="css-1x2y3z"><span>Total</span><span>Total</span></div>
+      <textarea id="APjFqb" name="q"></textarea>
+      <section id="ti6dpd" class="gLFyf"><i class="RNNXgb"></i></section>
       <iframe id="editor" srcdoc="<button>Bold</button>"></iframe>
     </body></html>`;
     const site = http.createServer((_, res) => {
@@ -117,6 +119,9 @@ describe('element picker', () => {
         ['.cart li:nth-child(2)', 'Two text', 'text:Two'],
         // Two of the same text, in a box with a made-up class: a path, never the class.
         ['.css-1x2y3z span:nth-child(2)', 'Total text', 'div > span:nth-of-type(2)'],
+        // Ids and classes that a build made up, as on Google's search page, are not used.
+        ['#APjFqb', 'Q field', 'textarea[name="q"]'],
+        ['#ti6dpd i', 'Text', 'section > i'],
       ];
       for (const [selector] of expected)
         await picker.evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);

@@ -1,0 +1,392 @@
+// The element picker, as it runs in the page that the picker opened in Chrome or Edge.
+// The tool adds it to every page and frame, and calls it with the name of the binding that sends
+// each picked element back to the tool. It never runs in the tool's own page.
+(function (binding) {
+  'use strict';
+  if (window.__qaPicker)
+    return;
+  window.__qaPicker = true;
+
+  const top = window === window.top;
+  const send = window[binding];
+  if (typeof send !== 'function')
+    return;
+
+  // ---------- What the element is called ----------
+
+  const norm = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+  const lower = text => norm(text).toLowerCase();
+  const visibleText = el => norm(el.innerText ?? el.textContent);
+
+  /** The role that the picker uses for a target, when Playwright and Selenium both find the element by it. */
+  function roleOf(el) {
+    const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0].toLowerCase();
+    if (explicit)
+      return explicit;
+    const tag = el.localName;
+    if (tag === 'button')
+      return 'button';
+    if (tag === 'input' && ['submit', 'button', 'reset'].includes(el.type))
+      return 'button';
+    if (tag === 'a' && el.hasAttribute('href'))
+      return 'link';
+    if (/^h[1-6]$/.test(tag))
+      return 'heading';
+    return '';
+  }
+
+  /** The name of a button, link or heading: its aria-label, its text or its value. */
+  function roleName(el) {
+    const label = norm(el.getAttribute('aria-label'));
+    if (label)
+      return label;
+    const labelledBy = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map(id => id && document.getElementById(id)).filter(Boolean);
+    if (labelledBy.length)
+      return norm(labelledBy.map(visibleText).join(' '));
+    if (el.localName === 'input')
+      return norm(el.value);
+    return visibleText(el);
+  }
+
+  const fieldTags = ['input', 'select', 'textarea'];
+  /** The text of each label of a field. */
+  function labelsOf(el) {
+    const texts = [];
+    if (el.labels)
+      for (const label of el.labels)
+        texts.push(visibleText(label));
+    const aria = norm(el.getAttribute('aria-label'));
+    if (aria)
+      texts.push(aria);
+    return texts.filter(Boolean);
+  }
+
+  // ---------- Targets that find only this element ----------
+
+  const all = selector => Array.from(document.querySelectorAll(selector));
+  const only = (list, el) => list.length === 1 && list[0] === el;
+  const cssString = text => `"${String(text).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+
+  // Playwright matches a name or label that contains the text, in any case; Selenium needs it
+  // all, in the same case. A target is used only when both find just this element.
+  function byTestId(el) {
+    const id = el.getAttribute('data-testid');
+    if (id && only(all(`[data-testid=${cssString(id)}]`), el))
+      return `testid:${id}`;
+    return null;
+  }
+
+  function byRole(el) {
+    // Roles that every language has (Java and C# have them as AriaRole values). Fields are found
+    // by their label instead, as Selenium has no role for them.
+    const role = roleOf(el);
+    if (!['button', 'link', 'heading', 'tab', 'menuitem', 'option'].includes(role))
+      return null;
+    const name = roleName(el);
+    if (!name || name.length > 80)
+      return null;
+    const same = all('button, input, a[href], h1, h2, h3, h4, h5, h6, [role]').filter(other => roleOf(other) === role && lower(roleName(other)).includes(lower(name)));
+    if (!only(same, el))
+      return null;
+    // Selenium compares the whole text, the aria-label or the value.
+    const exact = [visibleText(el), norm(el.getAttribute('aria-label')), el.localName === 'input' ? norm(el.value) : ''];
+    if (!exact.includes(name))
+      return null;
+    return `role:${role}:${name}`;
+  }
+
+  function byLabel(el) {
+    if (!fieldTags.includes(el.localName))
+      return null;
+    for (const label of labelsOf(el)) {
+      if (label.length > 80)
+        continue;
+      const same = all('input, select, textarea, [aria-label]').filter(other => labelsOf(other).some(text => text.toLowerCase().includes(label.toLowerCase())));
+      if (only(same, el))
+        return `label:${label}`;
+    }
+    return null;
+  }
+
+  function byPlaceholder(el) {
+    const text = norm(el.getAttribute('placeholder'));
+    if (!text || text !== el.getAttribute('placeholder'))
+      return null;
+    const same = all('[placeholder]').filter(other => lower(other.getAttribute('placeholder')).includes(text.toLowerCase()));
+    return only(same, el) ? `placeholder:${text}` : null;
+  }
+
+  /** Text, for elements that are only text, such as a message or a title. */
+  function byText(el) {
+    if (el.children.length || fieldTags.includes(el.localName))
+      return null;
+    const text = visibleText(el);
+    if (!text || text.length > 60)
+      return null;
+    // The smallest elements that contain the text, as both tools find them.
+    const holders = all('body *').filter(other => !['script', 'style', 'noscript', 'template'].includes(other.localName)
+      && lower(other.textContent).includes(text.toLowerCase())
+      && !Array.from(other.children).some(child => lower(child.textContent).includes(text.toLowerCase())));
+    return only(holders, el) ? `text:${text}` : null;
+  }
+
+  /** An id or class that a build made, such as css-1x2y3z or ember123, changes from one build to the next. */
+  const madeUp = name => /\d{3,}|^[a-z]{1,3}-[a-z0-9]{5,}$|[A-Z0-9]{6,}|__|^(ng|css|sc|jsx|svelte|emotion)-|:/.test(name) || name.length > 40;
+  const stateClass = /^(is-|has-)|^(active|hover|focus|focused|selected|open|disabled|visible|hidden|show|ng-.*)$/;
+
+  function byCss(el) {
+    if (el.id && !madeUp(el.id) && /^[A-Za-z][\w-]*$/.test(el.id) && only(all(`#${el.id}`), el))
+      return `#${el.id}`;
+    for (const attribute of ['name', 'href', 'title', 'alt', 'aria-label']) {
+      const value = el.getAttribute(attribute);
+      if (value && value.length <= 80 && !madeUp(value.replace(/[/.?=&#-]/g, ' ').replace(/\s+/g, '')) && only(all(`${el.localName}[${attribute}=${cssString(value)}]`), el))
+        return `${el.localName}[${attribute}=${cssString(value)}]`;
+    }
+    const parts = [];
+    let node = el;
+    for (let depth = 0; node && node.nodeType === 1 && node !== document.documentElement && depth < 6; depth++) {
+      let part = node.localName;
+      if (node.id && !madeUp(node.id) && /^[A-Za-z][\w-]*$/.test(node.id)) {
+        parts.unshift(`#${node.id}`);
+        const selector = parts.join(' > ');
+        if (only(all(selector), el))
+          return selector;
+        node = node.parentElement;
+        continue;
+      }
+      const classes = Array.from(node.classList).filter(c => /^[A-Za-z][\w-]*$/.test(c) && !madeUp(c) && !stateClass.test(c)).slice(0, 2);
+      part += classes.map(c => `.${c}`).join('');
+      const parent = node.parentElement;
+      if (parent) {
+        const siblings = Array.from(parent.children).filter(child => child.localName === node.localName);
+        if (siblings.length > 1 && !classes.length)
+          part += `:nth-of-type(${siblings.indexOf(node) + 1})`;
+      }
+      parts.unshift(part);
+      const selector = parts.join(' > ');
+      // Only a tag and a count, such as span:nth-of-type(2), breaks at the first change to the page.
+      if ((parts.length > 1 || /[#.[]/.test(selector)) && only(all(selector), el))
+        return selector;
+      node = parent;
+    }
+    return null;
+  }
+
+  function byXpath(el) {
+    const steps = [];
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      const same = node.parentElement ? Array.from(node.parentElement.children).filter(child => child.localName === node.localName) : [node];
+      steps.unshift(same.length > 1 ? `${node.localName}[${same.indexOf(node) + 1}]` : node.localName);
+    }
+    return `xpath://${steps.join('/')}`;
+  }
+
+  // ---------- A name such as "Log in button" ----------
+
+  function kindOf(el) {
+    const role = roleOf(el);
+    if (el.localName === 'select' || role === 'combobox' || role === 'listbox')
+      return 'dropdown';
+    if (el.localName === 'input' && el.type === 'checkbox' || role === 'checkbox' || role === 'switch')
+      return 'checkbox';
+    if (el.localName === 'input' && el.type === 'radio' || role === 'radio')
+      return 'option';
+    if (el.localName === 'input' && el.type === 'file')
+      return 'upload';
+    if (fieldTags.includes(el.localName) && !['submit', 'button', 'reset', 'image'].includes(el.type) || role === 'textbox' || el.isContentEditable)
+      return 'field';
+    if (role === 'button' || el.localName === 'input')
+      return 'button';
+    if (role === 'link')
+      return 'link';
+    if (role === 'heading')
+      return 'heading';
+    if (role === 'tab')
+      return 'tab';
+    if (el.localName === 'img' || role === 'img')
+      return 'image';
+    if (el.localName === 'iframe')
+      return 'frame';
+    if (['ul', 'ol', 'table', 'tbody'].includes(el.localName) || role === 'list' || role === 'table' || role === 'grid')
+      return 'list';
+    return 'text';
+  }
+
+  function nameFor(el) {
+    const kind = kindOf(el);
+    const base = (fieldTags.includes(el.localName) ? labelsOf(el)[0] || el.getAttribute('placeholder') || el.name : '')
+      || norm(el.getAttribute('aria-label')) || (el.localName === 'img' ? el.alt : '') || roleName(el) || el.getAttribute('data-testid') || el.title || el.id || '';
+    let words = norm(String(base).replace(/[^A-Za-z0-9 _-]+/g, ' ')).split(' ').filter(Boolean).slice(0, 5).join(' ');
+    words = words.replace(/^[^A-Za-z]+/, '');
+    if (words.length > 45)
+      words = words.slice(0, 45).trim();
+    if (!words)
+      return kind[0].toUpperCase() + kind.slice(1);
+    const name = new RegExp(`\\b${kind}$`, 'i').test(words) ? words : `${words} ${kind}`;
+    return name[0].toUpperCase() + name.slice(1);
+  }
+
+  /** The element that a click means: the button around an icon, or the field of a label. */
+  function intended(el) {
+    if (el.localName === 'label' && el.control)
+      return el.control;
+    return el.closest('button, a[href], input, select, textarea, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [data-testid]') || el;
+  }
+
+  function describe(el) {
+    const target = byTestId(el) || byRole(el) || byLabel(el) || byPlaceholder(el) || byText(el) || byCss(el) || byXpath(el);
+    return { target, name: nameFor(el) };
+  }
+
+  /** The iframe that this page is in, as a target, when its parent page can be read. */
+  function frameTarget() {
+    if (top)
+      return '';
+    try {
+      const frame = window.frameElement;
+      if (!frame)
+        return 'iframe';
+      const id = frame.id && !madeUp(frame.id) ? `#${frame.id}` : '';
+      if (id)
+        return `css:iframe${id}`;
+      const name = frame.getAttribute('name');
+      if (name)
+        return `css:iframe[name=${cssString(name)}]`;
+      const title = frame.getAttribute('title');
+      return title ? `css:iframe[title=${cssString(title)}]` : 'iframe';
+    } catch {
+      return 'iframe';
+    }
+  }
+
+  // ---------- The highlight and the bar on the page ----------
+
+  let picking = true;
+  const isPicking = () => {
+    if (top)
+      return picking;
+    try {
+      return window.top.__qaPicking !== false;
+    } catch {
+      return true;
+    }
+  };
+
+  const host = document.createElement('qa-initializr-picker');
+  const shadow = host.attachShadow({ mode: 'closed' });
+  shadow.innerHTML = `<style>
+    .box { position: fixed; z-index: 2147483646; pointer-events: none; border: 2px solid #2563eb; background: rgba(37, 99, 235, .12); border-radius: 3px; display: none; }
+    .tip { position: fixed; z-index: 2147483647; pointer-events: none; font: 12px/1.4 system-ui, sans-serif; background: #111827; color: #fff; padding: 4px 8px; border-radius: 4px; max-width: 420px; display: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tip b { font-weight: 600; }
+    .bar { position: fixed; z-index: 2147483647; right: 12px; bottom: 12px; font: 13px/1.4 system-ui, sans-serif; background: #111827; color: #fff; padding: 8px 10px; border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.3); display: flex; gap: 8px; align-items: center; max-width: 520px; }
+    .bar button { font: inherit; border: 0; border-radius: 5px; padding: 3px 9px; cursor: pointer; background: #2563eb; color: #fff; }
+    .bar button.off { background: #4b5563; }
+    .bar .last { color: #a7f3d0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  </style><div class="box"></div><div class="tip"></div>${top ? '<div class="bar"><span class="state"></span><button type="button"></button><span class="last"></span></div>' : ''}`;
+  const box = shadow.querySelector('.box');
+  const tip = shadow.querySelector('.tip');
+  const bar = shadow.querySelector('.bar');
+
+  function showBar() {
+    if (!bar)
+      return;
+    window.__qaPicking = picking;
+    bar.querySelector('.state').textContent = picking ? 'Click an element to pick it.' : 'Paused: use the page as usual.';
+    const button = bar.querySelector('button');
+    button.textContent = picking ? 'Pause (Esc)' : 'Pick (Esc)';
+    button.className = picking ? '' : 'off';
+    if (!picking)
+      hide();
+  }
+
+  function mount() {
+    if (!host.isConnected && document.documentElement)
+      document.documentElement.appendChild(host);
+  }
+  mount();
+  document.addEventListener('DOMContentLoaded', mount);
+  // A page that replaces its whole body takes the picker out: put it back.
+  setInterval(mount, 1000);
+
+  const ours = event => event.composedPath().includes(host);
+  let hovered = null;
+
+  function hide() {
+    box.style.display = 'none';
+    tip.style.display = 'none';
+    hovered = null;
+  }
+
+  function highlight(el) {
+    const rect = el.getBoundingClientRect();
+    Object.assign(box.style, { display: 'block', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+    if (hovered !== el) {
+      hovered = el;
+      const { target, name } = describe(el);
+      tip.innerHTML = '';
+      const b = document.createElement('b');
+      b.textContent = name;
+      tip.append(b, ` · ${target}`);
+    }
+    tip.style.display = 'block';
+    const below = rect.bottom + 6 + 24 < window.innerHeight;
+    Object.assign(tip.style, { left: `${Math.max(4, Math.min(rect.left, window.innerWidth - 430))}px`, top: `${below ? rect.bottom + 6 : Math.max(4, rect.top - 30)}px` });
+  }
+
+  addEventListener('mousemove', event => {
+    if (!isPicking() || ours(event)) {
+      if (hovered)
+        hide();
+      return;
+    }
+    const el = event.target instanceof Element ? intended(event.target) : null;
+    if (el && el !== document.documentElement && el !== document.body)
+      highlight(el);
+  }, true);
+  addEventListener('scroll', () => hovered && highlight(hovered), true);
+
+  // While picking, the page does not see the clicks.
+  for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'contextmenu', 'auxclick']) {
+    addEventListener(type, event => {
+      if (isPicking() && !ours(event)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    }, true);
+  }
+  addEventListener('click', event => {
+    if (!isPicking() || ours(event))
+      return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const el = event.target instanceof Element ? intended(event.target) : null;
+    if (!el || el === document.documentElement || el === document.body)
+      return;
+    const picked = describe(el);
+    send(JSON.stringify({ ...picked, frame: frameTarget(), url: location.href.slice(0, 500) }));
+    box.style.borderColor = '#16a34a';
+    setTimeout(() => { box.style.borderColor = ''; }, 400);
+    try {
+      const last = window.top.__qaLast;
+      if (typeof last === 'function')
+        last(picked.name);
+    } catch {}
+  }, true);
+
+  if (top) {
+    window.__qaLast = name => {
+      bar.querySelector('.last').textContent = `Added: ${name}`;
+    };
+    bar.querySelector('button').addEventListener('click', () => {
+      picking = !picking;
+      showBar();
+    });
+    addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        picking = !picking;
+        showBar();
+      }
+    }, true);
+    showBar();
+  }
+})

@@ -601,6 +601,11 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 .lib-section > summary .count { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 4px; }
 .lib-section[open] > summary { margin-bottom: 8px; }
 .lib-editor { display: grid; gap: 8px; justify-items: start; }
+.picker-bar { display: grid; gap: 4px; width: 100%; }
+.picker-row { display: flex; gap: 5px; align-items: center; }
+.picker-row input { flex: 1; min-width: 0; font-size: 13px; }
+.picker-row button { white-space: nowrap; }
+.picker-status { margin: 0; color: var(--muted); }
 .lib-rows { display: grid; gap: 5px; width: 100%; }
 .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 5px; align-items: center; }
 .lib-row input { width: 100%; min-width: 0; font-size: 13px; }

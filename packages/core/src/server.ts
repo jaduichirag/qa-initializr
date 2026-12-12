@@ -18,6 +18,7 @@ import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addTestCases, listProjectFiles, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
 import { installJavaTools, missingJavaTools, useInstalledTools } from './tools.ts';
+import { browserName, Picker } from './picker.ts';
 
 export interface ServerOptions {
   framework: Framework;
@@ -156,6 +157,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     results?: TestResults | null;
   }
   const jobs = new Map<string, Job>();
+  /** The element picker's browser window, while one is open. */
+  let picker: Picker | null = null;
   const streamHeaders = { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
 
   async function streamJob(res: http.ServerResponse, dir: string, title: string, work: (write: (text: string) => void) => Promise<boolean>, runner?: TestResults['runner']) {
@@ -283,6 +286,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     }
     if (url.pathname.startsWith('/api/testcases/') || url.pathname.startsWith('/api/project/')) {
       await handleProject(url.pathname, body, res);
+      return;
+    }
+    if (url.pathname.startsWith('/api/picker/')) {
+      await handlePicker(url.pathname, body, res);
       return;
     }
     if (url.pathname === '/api/validate') {
@@ -628,6 +635,39 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     throw new HttpError(404, 'Not found.');
   }
 
+  async function handlePicker(pathname: string, body: any, res: http.ServerResponse) {
+    if (pathname === '/api/picker/open') {
+      const address = typeof body.url === 'string' ? body.url.trim() : '';
+      let parsed: URL | null = null;
+      try {
+        parsed = address.length <= 2000 ? new URL(address) : null;
+      } catch {}
+      if (!parsed || !['http:', 'https:'].includes(parsed.protocol))
+        throw new HttpError(400, 'Give the full address of the page, starting with http:// or https://.');
+      if (!picker?.running)
+        picker = new Picker({ script: fs.readFileSync(path.join(options.uiDir, 'picker-page.js'), 'utf8') });
+      try {
+        await picker.open(parsed.href);
+      } catch (error) {
+        throw new HttpError(400, (error as Error).message);
+      }
+      sendJson(res, 200, { running: true, browser: browserName(picker.browser), last: picker.picks.at(-1)?.id ?? 0 });
+      return;
+    }
+    if (pathname === '/api/picker/picks') {
+      const after = Number.isInteger(body.after) ? body.after : 0;
+      const picks = picker ? await picker.picksAfter(after) : [];
+      sendJson(res, 200, { running: picker?.running ?? false, picks });
+      return;
+    }
+    if (pathname === '/api/picker/close') {
+      picker?.stop();
+      sendJson(res, 200, { running: false });
+      return;
+    }
+    throw new HttpError(404, 'Not found.');
+  }
+
   function serveStatic(res: http.ServerResponse, pathname: string) {
     const name = pathname === '/' ? 'index.html' : pathname.slice(1);
     if (!/^[a-z0-9-]+\.(html|js|css|svg)$/.test(name))
@@ -675,7 +715,10 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       port = (server.address() as { port: number }).port;
       resolve({
         url: `http://127.0.0.1:${port}/?token=${token}`,
-        close: () => new Promise<void>(done => server.close(() => done())),
+        close: () => new Promise<void>(done => {
+          picker?.stop();
+          server.close(() => done());
+        }),
       });
     });
   });

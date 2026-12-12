@@ -1861,8 +1861,6 @@ function libraryNameProblem(name, others) {
     return 'Give it a name, such as Login button.';
   if (!libraryName.test(name))
     return 'Use letters, digits, spaces, _ or -, starting with a letter.';
-  if (/^(label|text|role|placeholder|testid|css|xpath):/i.test(name))
-    return 'This looks like a target. Choose a name such as Login button.';
   if (others.some(o => libraryKey(o) === libraryKey(name)))
     return 'Another element or method has this name.';
   return '';
@@ -1935,10 +1933,121 @@ function updateLibraryLists() {
 }
 
 /** The editor of the named elements: a name and a target on each row. */
+// ---------- Element picker ----------
+
+/** The picker's browser window. It outlives a re-render of the editor, so it is kept here. */
+const picker = { running: false, opening: false, after: 0, status: '', browser: '', polling: false, url: '' };
+let pickerChanged = () => {};
+
+/** A page address to start from: the last one used, or the first full address in an Open page step. */
+function pickerStartUrl() {
+  if (picker.url)
+    return picker.url;
+  const steps = [...state.config.testCases, ...state.config.methods].flatMap(tc => tc.steps);
+  return steps.find(s => s.action === 'open' && /^https?:\/\//i.test(s.value ?? ''))?.value ?? 'https://';
+}
+
+/** Adds a picked element to the list, with a name no other element or method has. */
+function addPicked(pick) {
+  const list = state.config.elements;
+  const same = list.find(e => e.target.trim() === pick.target);
+  if (same) {
+    picker.status = `${same.name.trim() || pick.target} is in the list already.`;
+    return;
+  }
+  const taken = new Set([...list, ...state.config.methods].map(x => libraryKey(x.name)));
+  let name = pick.name;
+  for (let n = 2; taken.has(libraryKey(name)); n++)
+    name = `${pick.name.slice(0, 55)} ${n}`;
+  list.push({ name, target: pick.target });
+  picker.status = pick.frame
+    ? `Added ${name}. It is inside a frame: before a step uses it, add a Switch to frame step with ${pick.frame}.`
+    : `Added ${name}.`;
+}
+
+async function pollPicker() {
+  if (picker.polling)
+    return;
+  picker.polling = true;
+  try {
+    while (picker.running) {
+      let answer;
+      try {
+        answer = await (await api('/api/picker/picks', { after: picker.after })).json();
+      } catch (error) {
+        picker.running = false;
+        picker.status = error.message;
+        break;
+      }
+      for (const pick of answer.picks) {
+        picker.after = Math.max(picker.after, pick.id);
+        addPicked(pick);
+      }
+      if (!answer.running) {
+        picker.running = false;
+        picker.status = `The ${picker.browser || 'browser'} window was closed.`;
+      }
+      if (answer.picks.length || !answer.running)
+        pickerChanged(answer.picks.length > 0);
+    }
+  } finally {
+    picker.polling = false;
+  }
+}
+
+async function openPicker(address) {
+  picker.url = address.trim();
+  picker.opening = true;
+  picker.status = '';
+  pickerChanged(false);
+  try {
+    const answer = await (await api('/api/picker/open', { url: picker.url })).json();
+    picker.running = true;
+    picker.browser = answer.browser;
+    picker.after = Math.max(picker.after, answer.last);
+    picker.status = `Opened in ${answer.browser}. Click the elements you want there: each one is added here with a name. Press Esc there to pause and use the page, such as to log in first.`;
+    void pollPicker();
+  } catch (error) {
+    picker.status = error.message;
+  } finally {
+    picker.opening = false;
+    pickerChanged(false);
+  }
+}
+
+function pickerBar() {
+  const address = el('input', { type: 'url', value: pickerStartUrl(), spellcheck: 'false', placeholder: 'https://your-app.example.com/login', 'aria-label': 'Address of the page to pick elements from',
+    oninput: event => { picker.url = event.target.value; },
+    onkeydown: event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void openPicker(address.value);
+      }
+    } });
+  return el('div', { class: 'picker-bar' },
+      el('div', { class: 'picker-row' },
+          address,
+          el('button', { type: 'button', class: 'small-button', disabled: picker.opening, title: 'Opens the page in Chrome or Edge. Click an element there to add it here.', onclick: () => openPicker(address.value) },
+              picker.opening ? 'Opening...' : picker.running ? 'Open in a new tab' : 'Pick from page'),
+          picker.running ? el('button', { type: 'button', class: 'ghost small-button', onclick: async () => {
+            picker.running = false;
+            picker.status = 'Closed the browser window.';
+            pickerChanged(false);
+            await api('/api/picker/close', {}).catch(() => {});
+          } }, 'Close browser') : null),
+      picker.status ? el('p', { class: 'picker-status small-text', role: 'status' }, picker.status) : null);
+}
+
 function elementsEditor(list, onChange) {
   const root = el('div', { class: 'lib-editor' });
+  pickerChanged = added => {
+    render();
+    if (added)
+      onChange();
+  };
   function render() {
     setChildren(root,
+        pickerBar(),
         list.length ? el('div', { class: 'lib-rows' }, list.map((element, index) => {
           const problem = el('div', { class: 'problem', role: 'status' });
           const mark = () => {

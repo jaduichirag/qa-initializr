@@ -1866,15 +1866,41 @@ function libraryNameProblem(name, others) {
   return '';
 }
 
+/** How steps refer to an element: Login page > Log in button, or the name alone without a page. */
+const elementRefOf = element => (element.page ?? '').trim() ? `${element.page.trim()} > ${element.name.trim()}` : element.name.trim();
+/** The names of the pages, as typed. */
+const pageNames = () => [...new Set((state.config.elements ?? []).map(e => (e.page ?? '').trim()).filter(Boolean))];
+/** The names that a method, a page or an element without a page cannot have: they are one name in code. */
+const topNames = (skip = null) => [...(state.config.elements ?? []).filter(e => e !== skip && !(e.page ?? '').trim()).map(e => e.name), ...(state.config.methods ?? []).filter(m => m !== skip).map(m => m.name)];
+
+/** What is wrong with the name of a page, or ''. */
+function pageProblem(page) {
+  page = (page ?? '').trim();
+  if (!page)
+    return 'Give the page a name, such as Login page.';
+  const problem = libraryNameProblem(page, topNames());
+  if (problem)
+    return problem.replace('Another element or method has this name.', 'An element without a page, or a method, has this name.');
+  const twin = pageNames().find(p => p !== page && libraryKey(p) === libraryKey(page));
+  return twin ? `This is the page "${twin}" written another way. Write it the same way.` : '';
+}
+
 function elementProblem(element, index) {
-  const names = [...(state.config.elements ?? []).filter((_, i) => i !== index).map(e => e.name), ...(state.config.methods ?? []).map(m => m.name)];
+  const page = (element.page ?? '').trim();
+  const names = page
+    ? (state.config.elements ?? []).filter((e, i) => i !== index && (e.page ?? '').trim() === page).map(e => e.name)
+    : [...topNames(element), ...pageNames()];
   const problem = libraryNameProblem(element.name, names);
   if (problem)
-    return problem;
+    return page ? problem.replace('Another element or method has this name.', `Another element of ${page} has this name.`) : problem;
+  if (page && libraryKey(element.name) === libraryKey(page))
+    return 'An element cannot have the name of its page. Choose a name such as Login title.';
+  if (page && pageProblem(page))
+    return `The page: ${pageProblem(page)}`;
   const target = element.target.trim();
   if (!target)
     return 'Say which element, for example role:button:Log in.';
-  if ((state.config.elements ?? []).some(e => e !== element && e.name.trim() === target))
+  if ((state.config.elements ?? []).some(e => e !== element && elementRefOf(e) === target.replace(/\s*>\s*/g, ' > ')))
     return 'Give the target itself, not the name of another element.';
   const role = /^role:([^:]*)/i.exec(target);
   if (role && !/^[a-z]+$/i.test(role[1].trim()))
@@ -1888,7 +1914,7 @@ function elementProblem(element, index) {
 const paramsOf = text => (text ?? '').split(/[,;\s]+/).map(p => p.trim()).filter(Boolean);
 
 function methodProblem(method, index) {
-  const names = [...(state.config.elements ?? []).map(e => e.name), ...(state.config.methods ?? []).filter((_, i) => i !== index).map(m => m.name)];
+  const names = [...topNames(state.config.methods?.[index]), ...pageNames()];
   const problem = libraryNameProblem(method.name, names);
   if (problem)
     return problem;
@@ -1907,7 +1933,7 @@ function methodProblem(method, index) {
 
 /** The named elements that are finished. */
 function readyElements() {
-  return (state.config.elements ?? []).filter((e, i) => !elementProblem(e, i)).map(e => ({ name: e.name.trim(), target: e.target.trim() }));
+  return (state.config.elements ?? []).filter((e, i) => !elementProblem(e, i)).map(e => ({ ...((e.page ?? '').trim() ? { page: e.page.trim() } : {}), name: e.name.trim(), target: e.target.trim() }));
 }
 
 /** The methods that are finished: a name, inputs, and steps that can become code. */
@@ -1926,18 +1952,21 @@ function updateLibraryLists() {
   let elementList = $('element-names');
   if (!elementList) {
     elementList = el('datalist', { id: 'element-names' });
-    document.body.append(elementList, el('datalist', { id: 'method-names' }));
+    document.body.append(elementList, el('datalist', { id: 'method-names' }), el('datalist', { id: 'page-names' }));
   }
-  elementList.replaceChildren(...(state.config.elements ?? []).filter(e => e.name.trim()).map(e => el('option', { value: e.name.trim() }, e.target)));
+  // Login page > Log in button: typing "login" finds the elements of the page and the ones with the word.
+  elementList.replaceChildren(...(state.config.elements ?? []).filter(e => e.name.trim()).map(e => el('option', { value: elementRefOf(e) }, e.target)));
+  $('page-names').replaceChildren(...pageNames().map(p => el('option', { value: p })));
   $('method-names').replaceChildren(...(state.config.methods ?? []).filter(m => m.name.trim()).map(m => el('option', { value: m.name.trim() })));
 }
 
-/** The editor of the named elements: a name and a target on each row. */
 // ---------- Element picker ----------
 
 /** The picker's browser window. It outlives a re-render of the editor, so it is kept here. */
-const picker = { running: false, opening: false, after: 0, status: '', browser: '', polling: false, url: '' };
+const picker = { running: false, opening: false, scanning: false, after: 0, status: '', browser: '', polling: false, url: '', page: '', scan: null };
 let pickerChanged = () => {};
+/** What the Find field of the named elements holds. */
+let elementFilter = '';
 
 /** A page address to start from: the last one used, or the first full address in an Open page step. */
 function pickerStartUrl() {
@@ -1947,22 +1976,78 @@ function pickerStartUrl() {
   return steps.find(s => s.action === 'open' && /^https?:\/\//i.test(s.value ?? ''))?.value ?? 'https://';
 }
 
-/** Adds a picked element to the list, with a name no other element or method has. */
+/** A page name from the title of a page, or its address: "Sign in - Shop" becomes Sign in page. */
+function pageNameFrom(title, url) {
+  let words = (title ?? '').split(/\s[-|–—:·]\s/)[0];
+  if (!/[A-Za-z]/.test(words)) {
+    try {
+      words = new URL(url).pathname.split('/').filter(Boolean).pop()?.replace(/\.\w+$/, '') ?? '';
+    } catch {
+      words = '';
+    }
+  }
+  words = words.replace(/[^A-Za-z0-9 _-]+/g, ' ').replace(/[_-]+/g, ' ').trim().replace(/^[^A-Za-z]+/, '').split(/\s+/).filter(Boolean).slice(0, 4).join(' ');
+  if (!words)
+    return 'Home page';
+  const name = /\bpage$/i.test(words) ? words : `${words} page`;
+  return (name[0].toUpperCase() + name.slice(1)).slice(0, 60);
+}
+
+/** The page that picks go to: the one typed in the picker, or one from the page's title. */
+const pickPage = pick => picker.page.trim() || pageNameFrom(pick.title, pick.url);
+
+/** A name for an element of `page` that is not taken there, such as Delete button 2. */
+function freeElementName(name, page) {
+  const taken = new Set(state.config.elements.filter(e => (e.page ?? '').trim() === page).map(e => libraryKey(e.name)));
+  taken.add(libraryKey(page));
+  let free = name;
+  for (let n = 2; taken.has(libraryKey(free)); n++)
+    free = `${name.slice(0, 55)} ${n}`;
+  return free;
+}
+
+/** Adds a picked element to its page, with a name no other element of the page has. */
 function addPicked(pick) {
   const list = state.config.elements;
-  const same = list.find(e => e.target.trim() === pick.target);
+  const page = pickPage(pick);
+  const same = list.find(e => (e.page ?? '').trim() === page && e.target.trim() === pick.target);
   if (same) {
-    picker.status = `${same.name.trim() || pick.target} is in the list already.`;
+    picker.status = `${elementRefOf(same)} is in the list already.`;
     return;
   }
-  const taken = new Set([...list, ...state.config.methods].map(x => libraryKey(x.name)));
-  let name = pick.name;
-  for (let n = 2; taken.has(libraryKey(name)); n++)
-    name = `${pick.name.slice(0, 55)} ${n}`;
-  list.push({ name, target: pick.target });
+  const name = freeElementName(pick.name, page);
+  list.push({ page, name, target: pick.target });
   picker.status = pick.frame
-    ? `Added ${name}. It is inside a frame: before a step uses it, add a Switch to frame step with ${pick.frame}.`
-    : `Added ${name}.`;
+    ? `Added ${name} to ${page}. It is inside a frame: before a step uses it, add a Switch to frame step with ${pick.frame}.`
+    : `Added ${name} to ${page}.`;
+}
+
+/** The elements of a scan, to choose from. Ones the page has already are not ticked. */
+function showScan(scan) {
+  const page = pickPage(scan);
+  const have = new Set(state.config.elements.filter(e => (e.page ?? '').trim() === page).map(e => e.target.trim()));
+  picker.scan = {
+    page,
+    elements: scan.elements.map(e => ({ ...e, have: have.has(e.target), add: !have.has(e.target) })),
+  };
+  picker.status = '';
+}
+
+function addScanned() {
+  const scan = picker.scan;
+  const page = scan.page.trim();
+  const problem = libraryName.test(page) ? '' : 'Give the page a name with letters, digits, spaces, _ or -, such as Login page.';
+  if (problem) {
+    picker.status = problem;
+    return;
+  }
+  let added = 0;
+  for (const e of scan.elements.filter(e => e.add && !e.have)) {
+    state.config.elements.push({ page, name: freeElementName(e.name.trim() || 'Element', page), target: e.target });
+    added++;
+  }
+  picker.scan = null;
+  picker.status = `Added ${added} element${added === 1 ? '' : 's'} to ${page}.`;
 }
 
 async function pollPicker() {
@@ -1981,14 +2066,17 @@ async function pollPicker() {
       }
       for (const pick of answer.picks) {
         picker.after = Math.max(picker.after, pick.id);
-        addPicked(pick);
+        if (pick.kind === 'scan')
+          showScan(pick);
+        else
+          addPicked(pick);
       }
       if (!answer.running) {
         picker.running = false;
         picker.status = `The ${picker.browser || 'browser'} window was closed.`;
       }
       if (answer.picks.length || !answer.running)
-        pickerChanged(answer.picks.length > 0);
+        pickerChanged(answer.picks.some(p => p.kind !== 'scan'));
     }
   } finally {
     picker.polling = false;
@@ -2005,12 +2093,26 @@ async function openPicker(address) {
     picker.running = true;
     picker.browser = answer.browser;
     picker.after = Math.max(picker.after, answer.last);
-    picker.status = `Opened in ${answer.browser}. Click the elements you want there: each one is added here with a name. Press Esc there to pause and use the page, such as to log in first.`;
+    picker.status = `Opened in ${answer.browser}. Click the elements you want there, or click Scan page to list them all. Press Esc there to pause and use the page, such as to log in first.`;
     void pollPicker();
   } catch (error) {
     picker.status = error.message;
   } finally {
     picker.opening = false;
+    pickerChanged(false);
+  }
+}
+
+async function scanPicker() {
+  picker.scanning = true;
+  picker.status = '';
+  pickerChanged(false);
+  try {
+    await api('/api/picker/scan', {});
+  } catch (error) {
+    picker.status = error.message;
+  } finally {
+    picker.scanning = false;
     pickerChanged(false);
   }
 }
@@ -2024,20 +2126,71 @@ function pickerBar() {
         void openPicker(address.value);
       }
     } });
+  const page = el('input', { type: 'text', value: picker.page, maxlength: '60', list: 'page-names', class: 'picker-page', placeholder: 'Page: from its title', 'aria-label': 'Page that picked elements are added to. Empty: a name from the title of the page.',
+    title: 'The page that picked elements go to, such as Login page. Leave it empty to name each page from its title.',
+    oninput: event => { picker.page = event.target.value; } });
   return el('div', { class: 'picker-bar' },
       el('div', { class: 'picker-row' },
           address,
+          page,
           el('button', { type: 'button', class: 'small-button', disabled: picker.opening, title: 'Opens the page in Chrome or Edge. Click an element there to add it here.', onclick: () => openPicker(address.value) },
               picker.opening ? 'Opening...' : picker.running ? 'Open in a new tab' : 'Pick from page'),
+          picker.running ? el('button', { type: 'button', class: 'small-button', disabled: picker.scanning, title: 'Lists the elements of the page that is open in the picker window, to choose which to add.', onclick: scanPicker }, 'Scan page') : null,
           picker.running ? el('button', { type: 'button', class: 'ghost small-button', onclick: async () => {
             picker.running = false;
             picker.status = 'Closed the browser window.';
             pickerChanged(false);
             await api('/api/picker/close', {}).catch(() => {});
           } }, 'Close browser') : null),
-      picker.status ? el('p', { class: 'picker-status small-text', role: 'status' }, picker.status) : null);
+      picker.status ? el('p', { class: 'picker-status small-text', role: 'status' }, picker.status) : null,
+      picker.scan ? scanList() : null);
 }
 
+/** The elements a scan found, to tick and name before they are added. */
+function scanList() {
+  const scan = picker.scan;
+  const count = el('span');
+  const addButton = el('button', { type: 'button', class: 'small-button' });
+  const update = () => {
+    const n = scan.elements.filter(e => e.add && !e.have).length;
+    count.textContent = `Found ${scan.elements.length} elements. ${n} ticked.`;
+    addButton.textContent = `Add ${n} to the page`;
+    addButton.disabled = n === 0;
+  };
+  addButton.onclick = () => {
+    addScanned();
+    pickerChanged(true);
+  };
+  const rows = scan.elements.map(e => {
+    const box = el('input', { type: 'checkbox', checked: e.add && !e.have, disabled: e.have, 'aria-label': `Add ${e.name}`, onchange: event => {
+      e.add = event.target.checked;
+      update();
+    } });
+    return el('label', { class: `scan-row${e.have ? ' have' : ''}` },
+        box,
+        el('input', { type: 'text', value: e.name, maxlength: '60', disabled: e.have, 'aria-label': 'Name of the element', oninput: event => { e.name = event.target.value; } }),
+        el('code', { title: e.target }, e.have ? `${e.target} (added already)` : e.target));
+  });
+  const all = on => {
+    for (const e of scan.elements)
+      e.add = on;
+    pickerChanged(false);
+  };
+  update();
+  return el('div', { class: 'scan-list' },
+      el('div', { class: 'scan-head' },
+          el('label', {}, 'Page ', el('input', { type: 'text', value: scan.page, maxlength: '60', list: 'page-names', 'aria-label': 'Page the elements are added to', oninput: event => { scan.page = event.target.value; } })),
+          count,
+          el('button', { type: 'button', class: 'ghost small-button', onclick: () => all(true) }, 'Tick all'),
+          el('button', { type: 'button', class: 'ghost small-button', onclick: () => all(false) }, 'Untick all')),
+      el('div', { class: 'scan-rows' }, rows),
+      el('div', { class: 'scan-foot' }, addButton, el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+        picker.scan = null;
+        pickerChanged(false);
+      } }, 'Cancel')));
+}
+
+/** The editor of the named elements: a group for each page, with a name and a target on each row. */
 function elementsEditor(list, onChange) {
   const root = el('div', { class: 'lib-editor' });
   pickerChanged = added => {
@@ -2045,43 +2198,110 @@ function elementsEditor(list, onChange) {
     if (added)
       onChange();
   };
-  function render() {
-    setChildren(root,
-        pickerBar(),
-        list.length ? el('div', { class: 'lib-rows' }, list.map((element, index) => {
-          const problem = el('div', { class: 'problem', role: 'status' });
-          const mark = () => {
-            const message = elementProblem(element, index);
-            const show = message && (element.name || element.target);
-            problem.textContent = show ? message : '';
-            problem.hidden = !show;
-          };
-          const row = el('div', { class: 'lib-row' },
-              el('input', { type: 'text', value: element.name, maxlength: '60', placeholder: 'Name, such as Login button', 'aria-label': `Name of element ${index + 1}`, oninput: event => {
-                element.name = event.target.value;
-                mark();
-                onChange();
-              } }),
-              el('input', { type: 'text', value: element.target, spellcheck: 'false', placeholder: 'role:button:Log in, label:Username, #id...', 'aria-label': `Target of element ${index + 1}`, oninput: event => {
-                element.target = event.target.value;
-                mark();
-                onChange();
-              } }),
-              el('button', { type: 'button', class: 'ghost', title: 'Delete element', 'aria-label': `Delete element ${index + 1}`, onclick: () => {
-                list.splice(index, 1);
-                render();
-                onChange();
-              } }, '✕'),
-              problem);
+  const filterInput = el('input', { type: 'search', value: elementFilter, class: 'element-find', placeholder: 'Find an element or a page, such as login button', 'aria-label': 'Find an element by its name or its page',
+    oninput: event => {
+      elementFilter = event.target.value;
+      renderGroups();
+    } });
+  const groupsBox = el('div', { class: 'page-groups' });
+
+  /** A row: the name and the target of an element. */
+  function elementRow(element) {
+    const index = list.indexOf(element);
+    const problem = el('div', { class: 'problem', role: 'status' });
+    const mark = () => {
+      const message = elementProblem(element, list.indexOf(element));
+      const show = message && (element.name || element.target);
+      problem.textContent = show ? message : '';
+      problem.hidden = !show;
+    };
+    const row = el('div', { class: 'lib-row' },
+        el('input', { type: 'text', value: element.name, maxlength: '60', placeholder: 'Name, such as Login button', 'aria-label': `Name of element ${index + 1}`, oninput: event => {
+          element.name = event.target.value;
           mark();
-          return row;
-        })) : el('p', { class: 'muted small-text' }, 'No named elements yet. Give an element a name once, such as Login button for role:button:Log in, and pick the name in any step. The code gets one locator for it, so a change is made in one place.'),
-        el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
-          list.push({ name: '', target: '' });
+          onChange();
+        } }),
+        el('input', { type: 'text', value: element.target, spellcheck: 'false', placeholder: 'role:button:Log in, label:Username, #id...', 'aria-label': `Target of element ${index + 1}`, oninput: event => {
+          element.target = event.target.value;
+          mark();
+          onChange();
+        } }),
+        el('button', { type: 'button', class: 'ghost', title: 'Delete element', 'aria-label': `Delete element ${index + 1}`, onclick: () => {
+          list.splice(list.indexOf(element), 1);
           render();
           onChange();
-          root.querySelector('.lib-row:last-child input')?.focus();
-        } }, '+ Element'));
+        } }, '✕'),
+        problem);
+    row.mark = mark;
+    mark();
+    return row;
+  }
+
+  /** The elements of each page, in the order the pages first come; elements without a page first. */
+  function groups() {
+    const map = new Map([['', []]]);
+    for (const element of list) {
+      const page = (element.page ?? '').trim();
+      if (!map.has(page))
+        map.set(page, []);
+      map.get(page).push(element);
+    }
+    // Elements without a page get a group while there are some, or while there are no pages yet.
+    return [...map].filter(([page, elements]) => page || elements.length || map.size === 1);
+  }
+
+  function renderGroups() {
+    const find = elementFilter.trim().toLowerCase();
+    const matches = element => !find || `${element.page ?? ''} > ${element.name} ${element.target}`.toLowerCase().includes(find);
+    const shown = groups().map(([page, elements]) => {
+      const pageMatches = find && page.toLowerCase().includes(find);
+      const visible = pageMatches ? elements : elements.filter(matches);
+      if (find && !visible.length)
+        return null;
+      const rows = el('div', { class: 'lib-rows' }, visible.map(elementRow));
+      const addHere = el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+        list.push({ page: elements[0]?.page ?? page, name: '', target: '' });
+        render();
+        onChange();
+        root.querySelector(`.page-group[data-page="${CSS.escape(page)}"] .lib-row:last-child input`)?.focus();
+      } }, page ? `+ Element on ${page}` : '+ Element');
+      const head = page
+        ? el('div', { class: 'page-head' },
+            el('input', { type: 'text', value: elements[0]?.page ?? page, maxlength: '60', class: 'page-name', list: 'page-names', 'aria-label': `Name of the page ${page}`, title: 'The name of the page. A change renames it for all its elements.',
+              oninput: event => {
+                for (const element of elements)
+                  element.page = event.target.value;
+                pageProblemLine.textContent = pageProblem(event.target.value);
+                for (const row of rows.children)
+                  row.mark?.();
+                onChange();
+              } }),
+            el('span', { class: 'count' }, String(elements.length)))
+        : el('div', { class: 'page-head' }, el('span', { class: 'muted small-text' }, list.some(e => (e.page ?? '').trim()) ? 'Without a page' : ''));
+      const pageProblemLine = el('div', { class: 'problem', role: 'status' }, page ? pageProblem(page) : '');
+      return el('div', { class: 'page-group', 'data-page': page }, head, pageProblemLine, rows, addHere);
+    }).filter(Boolean);
+    setChildren(groupsBox, shown.length ? shown : el('p', { class: 'muted small-text' }, find ? `No element or page matches "${elementFilter.trim()}".` : ''));
+  }
+
+  function render() {
+    renderGroups();
+    setChildren(root,
+        pickerBar(),
+        list.length ? filterInput : el('p', { class: 'muted small-text' }, 'No named elements yet. Pick them from a page of your app, scan a page for all of them, or add them by hand. Each one has a name, such as Login button, on a page, such as Login page. Steps use them as Login page > Login button, and the code gets one locator for each, grouped by page.'),
+        groupsBox,
+        el('div', { class: 'lib-foot' },
+            el('button', { type: 'button', class: 'ghost small-button', onclick: () => {
+              const taken = new Set(list.map(e => libraryKey(e.page ?? '')));
+              let page = 'New page';
+              for (let n = 2; taken.has(libraryKey(page)); n++)
+                page = `New page ${n}`;
+              list.push({ page, name: '', target: '' });
+              elementFilter = '';
+              render();
+              onChange();
+              root.querySelector(`.page-group[data-page="${CSS.escape(page)}"] .page-name`)?.select();
+            } }, '+ Page')));
   }
   render();
   return root;
@@ -2115,7 +2335,7 @@ function checkTestCases(list) {
   const brokenElements = elements.filter((e, i) => (e.name || e.target) && elementProblem(e, i));
   const brokenMethods = methods.filter((m, i) => methodProblem(m, i) || m.steps.some(step => stepProblem(step, true)) || blockLayout(m.steps).problem);
   if (brokenElements.length || brokenMethods.length) {
-    showBanner(`Not finished: ${[...brokenElements.map(e => `the element "${e.name.trim() || 'no name'}"`), ...brokenMethods.map(m => `the method "${m.name.trim() || 'no name'}"`)].join(', ')}. Finish what is marked in red, or delete it.`);
+    showBanner(`Not finished: ${[...brokenElements.map(e => `the element "${elementRefOf(e) || 'no name'}"`), ...brokenMethods.map(m => `the method "${m.name.trim() || 'no name'}"`)].join(', ')}. Finish what is marked in red, or delete it.`);
     return false;
   }
   const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem) || blockLayout(tc.steps).problem);
@@ -2156,7 +2376,14 @@ function testCaseEditor(list, onChange, options = {}) {
       spellcheck: 'false',
       list: call ? 'method-names' : 'element-names',
       'aria-label': `Step ${index + 1} ${call ? 'method' : 'element'}`,
-      placeholder: call ? 'Method, such as Log in' : info.target === 'optional' ? 'element (optional)' : 'Login button, label:Username, role:button:Log in, #id...',
+      placeholder: call ? 'Method, such as Log in' : info.target === 'optional' ? 'element (optional)'
+        : (state.config.elements ?? []).some(e => e.name.trim()) ? 'Pick a named element (Login page > Login button), or type your own: label:Username, #id...'
+        : 'Login button, label:Username, role:button:Log in, #id...',
+      // Says what the step points at: a named element and its target, or the target typed here.
+      title: call ? null : (() => {
+        const named = (state.config.elements ?? []).find(e => e.name.trim() && elementRefOf(e) === (step.target ?? '').trim().replace(/\s*>\s*/g, ' > '));
+        return named ? `Named element: ${elementRefOf(named)} = ${named.target.trim()}` : (step.target ?? '').trim() ? 'Your own target, used as it is' : 'Pick a named element from the list, or type a target';
+      })(),
       class: info.target === 'none' ? 'hidden-field' : '',
       tabindex: info.target === 'none' ? '-1' : null,
       oninput: event => {

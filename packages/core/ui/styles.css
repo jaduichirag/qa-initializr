@@ -602,10 +602,28 @@ body.no-token .layout, body.no-token .actionbar, body.no-token .topbar-actions {
 .lib-section[open] > summary { margin-bottom: 8px; }
 .lib-editor { display: grid; gap: 8px; justify-items: start; }
 .picker-bar { display: grid; gap: 4px; width: 100%; }
-.picker-row { display: flex; gap: 5px; align-items: center; }
-.picker-row input { flex: 1; min-width: 0; font-size: 13px; }
+.picker-row { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.picker-row input { flex: 1 1 220px; min-width: 0; font-size: 13px; }
 .picker-row button { white-space: nowrap; }
 .picker-status { margin: 0; color: var(--muted); }
+.picker-row .picker-page { flex: 0 1 160px; }
+.element-find { width: 100%; box-sizing: border-box; font-size: 13px; }
+.page-groups { display: grid; gap: 10px; width: 100%; }
+.page-group { display: grid; gap: 5px; justify-items: start; border-left: 3px solid var(--border, #d4d4d4); padding-left: 8px; width: 100%; box-sizing: border-box; }
+.page-group .lib-rows { width: 100%; }
+.page-head { display: flex; gap: 6px; align-items: center; width: 100%; }
+.page-head .page-name { font-weight: 600; font-size: 13px; flex: 0 1 260px; }
+.page-group > .problem { color: var(--danger); font-size: 12px; }
+.page-group > .problem:empty { display: none; }
+.lib-foot { display: flex; gap: 6px; }
+.scan-list { display: grid; gap: 6px; border: 1px solid var(--border, #d4d4d4); border-radius: 6px; padding: 8px; width: 100%; }
+.scan-head, .scan-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.scan-head input { font-size: 13px; }
+.scan-rows { display: grid; gap: 3px; max-height: 320px; overflow: auto; }
+.scan-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr); gap: 6px; align-items: center; font-size: 13px; }
+.scan-row input[type=text] { min-width: 0; font-size: 13px; }
+.scan-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.scan-row.have { opacity: .6; }
 .lib-rows { display: grid; gap: 5px; width: 100%; }
 .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 5px; align-items: center; }
 .lib-row input { width: 100%; min-width: 0; font-size: 13px; }

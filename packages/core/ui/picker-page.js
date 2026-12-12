@@ -259,6 +259,55 @@
     }
   }
 
+  /** The title of the page, also from inside a frame. */
+  function pageTitle() {
+    try {
+      return norm(window.top.document.title).slice(0, 200);
+    } catch {
+      return norm(document.title).slice(0, 200);
+    }
+  }
+
+  // ---------- Scan: every element that a test may use ----------
+
+  const scanned = 'a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link], [role=tab], [role=checkbox], [role=switch], [role=menuitem], [role=option], [role=radio], [role=textbox], [role=combobox], [contenteditable=true], [data-testid], h1, h2, h3, [role=heading], [role=status], [role=alert], label:not(:has(input, select, textarea)), img[alt]';
+
+  function shown(el) {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1)
+      return false;
+    const style = getComputedStyle(el);
+    return style.visibility !== 'hidden' && style.display !== 'none' && style.opacity !== '0';
+  }
+
+  /** The elements of this page, each with a target and a name. Names are made different, such as Delete button 2. */
+  function scan() {
+    const found = [];
+    const targets = new Set();
+    const names = new Map();
+    for (const el of all(scanned)) {
+      if (found.length >= 200)
+        break;
+      if (host.contains(el) || !shown(el))
+        continue;
+      // A label of a field is found as the field.
+      if (el.localName === 'label' && el.control)
+        continue;
+      const { target, name } = describe(el);
+      if (targets.has(target))
+        continue;
+      targets.add(target);
+      const key = name.toLowerCase();
+      const count = (names.get(key) ?? 0) + 1;
+      names.set(key, count);
+      found.push({ target, name: count > 1 ? `${name.slice(0, 55)} ${count}` : name });
+    }
+    send(JSON.stringify({ kind: 'scan', elements: found, url: location.href.slice(0, 500), title: pageTitle() }));
+    return found.length;
+  }
+  if (top)
+    window[`${binding}Scan`] = scan;
+
   // ---------- The highlight and the bar on the page ----------
 
   let picking = true;
@@ -282,7 +331,7 @@
     .bar button { font: inherit; border: 0; border-radius: 5px; padding: 3px 9px; cursor: pointer; background: #2563eb; color: #fff; }
     .bar button.off { background: #4b5563; }
     .bar .last { color: #a7f3d0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  </style><div class="box"></div><div class="tip"></div>${top ? '<div class="bar"><span class="state"></span><button type="button"></button><span class="last"></span></div>' : ''}`;
+  </style><div class="box"></div><div class="tip"></div>${top ? '<div class="bar"><span class="state"></span><button type="button" class="toggle"></button><button type="button" class="scan">Scan page</button><span class="last"></span></div>' : ''}`;
   const box = shadow.querySelector('.box');
   const tip = shadow.querySelector('.tip');
   const bar = shadow.querySelector('.bar');
@@ -292,9 +341,9 @@
       return;
     window.__qaPicking = picking;
     bar.querySelector('.state').textContent = picking ? 'Click an element to pick it.' : 'Paused: use the page as usual.';
-    const button = bar.querySelector('button');
+    const button = bar.querySelector('.toggle');
     button.textContent = picking ? 'Pause (Esc)' : 'Pick (Esc)';
-    button.className = picking ? '' : 'off';
+    button.classList.toggle('off', !picking);
     if (!picking)
       hide();
   }
@@ -363,7 +412,7 @@
     if (!el || el === document.documentElement || el === document.body)
       return;
     const picked = describe(el);
-    send(JSON.stringify({ ...picked, frame: frameTarget(), url: location.href.slice(0, 500) }));
+    send(JSON.stringify({ kind: 'pick', ...picked, frame: frameTarget(), url: location.href.slice(0, 500), title: pageTitle() }));
     box.style.borderColor = '#16a34a';
     setTimeout(() => { box.style.borderColor = ''; }, 400);
     try {
@@ -377,9 +426,13 @@
     window.__qaLast = name => {
       bar.querySelector('.last').textContent = `Added: ${name}`;
     };
-    bar.querySelector('button').addEventListener('click', () => {
+    bar.querySelector('.toggle').addEventListener('click', () => {
       picking = !picking;
       showBar();
+    });
+    bar.querySelector('.scan').addEventListener('click', () => {
+      const count = scan();
+      bar.querySelector('.last').textContent = `Found ${count} elements: choose them in the tool.`;
     });
     addEventListener('keydown', event => {
       if (event.key === 'Escape') {

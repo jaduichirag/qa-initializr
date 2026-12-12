@@ -46,13 +46,14 @@ export function buildSchema() {
       elements: {
         type: 'array',
         maxItems: 300,
-        description: 'Elements with a name, such as "Login button" for role:button:Log in. Steps use the name as their target, and the code gets one locator for each.',
+        description: 'Elements with a name, such as "Login button" for role:button:Log in, and the page they are on. Steps use "Page > Element", such as "Login page > Log in button", or the name alone for an element without a page. The code gets one locator for each, grouped by page.',
         items: {
           type: 'object',
           required: ['name', 'target'],
           properties: {
             name: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9 _-]{0,59}$' },
             target: { type: 'string', minLength: 1, maxLength: 2000 },
+            page: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9 _-]{0,59}$', description: 'The page the element is on, such as Login page.' },
           },
           additionalProperties: false,
         },

@@ -660,6 +660,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       sendJson(res, 200, { running: picker?.running ?? false, picks });
       return;
     }
+    if (pathname === '/api/picker/scan') {
+      if (!picker?.running)
+        throw new HttpError(400, 'Open a page with Pick from page first.');
+      if (!(await picker.scan()))
+        throw new HttpError(400, 'The page is still loading, or the picker cannot run on it. Wait a moment and try again.');
+      sendJson(res, 200, { ok: true });
+      return;
+    }
     if (pathname === '/api/picker/close') {
       picker?.stop();
       sendJson(res, 200, { running: false });

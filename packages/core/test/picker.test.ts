@@ -29,8 +29,13 @@ describe('element picker', () => {
   });
 
   it('keeps only plain values from the page', () => {
-    assert.deepEqual(cleanPick('{"target":"role:button:Log in","name":"Log in button","frame":"","url":"https://a.test/"}'),
-      { target: 'role:button:Log in', name: 'Log in button', frame: '', url: 'https://a.test/' });
+    assert.deepEqual(cleanPick('{"kind":"pick","target":"role:button:Log in","name":"Log in button","frame":"","url":"https://a.test/","title":"Sign in"}'),
+      { kind: 'pick', target: 'role:button:Log in', name: 'Log in button', frame: '', url: 'https://a.test/', title: 'Sign in' });
+    // A scan: the elements of a page.
+    assert.deepEqual(cleanPick(JSON.stringify({ kind: 'scan', url: 'https://a.test/', title: 'Shop', elements: [{ name: 'Buy button', target: '#buy' }, { name: 'x', target: '' }, 'nope', { name: '<b>', target: '#b' }] })),
+      { kind: 'scan', name: '', target: '', frame: '', url: 'https://a.test/', title: 'Shop', elements: [{ name: 'Buy button', target: '#buy' }, { name: 'Element', target: '#b' }] });
+    assert.equal(cleanPick(JSON.stringify({ kind: 'scan', elements: 'x' })), null);
+    assert.equal(cleanPick(JSON.stringify({ kind: 'scan', elements: Array.from({ length: 400 }, (_, i) => ({ name: 'A', target: `#a${i}` })) }))!.elements!.length, 300);
     assert.equal(cleanPick('not json'), null);
     assert.equal(cleanPick('{"target":""}'), null);
     assert.equal(cleanPick(JSON.stringify({ target: 'x'.repeat(501) })), null);
@@ -50,6 +55,9 @@ describe('element picker', () => {
         assert.match((await response.json()).error, /http:\/\/ or https:\/\//);
       }
       assert.deepEqual(await (await post('/api/picker/picks', { after: 0 })).json(), { running: false, picks: [] });
+      const scan = await post('/api/picker/scan', {});
+      assert.equal(scan.status, 400);
+      assert.match((await scan.json()).error, /Open a page with Pick from page first/);
       assert.equal((await post('/api/picker/close', {})).status, 200);
       const noToken = await fetch(`${url.origin}/api/picker/open`, { method: 'POST', body: '{"url":"https://a.test"}' });
       assert.equal(noToken.status, 403);
@@ -132,10 +140,28 @@ describe('element picker', () => {
         assert.equal(await picker.evaluate(`(list => list.length === 1 && list[0] === ${clicked})(Array.from(${found}))`), true, `${target} finds only ${selector}`);
       }
 
+      // A scan lists the elements of the page, each with a target and a name.
+      assert.equal(await picker.scan(), true);
+      let scans = await picker.picksAfter(picks.at(-1)!.id, 5000);
+      for (let tries = 0; !scans.length && tries < 50; tries++) {
+        await new Promise(done => setTimeout(done, 100));
+        scans = await picker.picksAfter(picks.at(-1)!.id, 0);
+      }
+      assert.equal(scans.length, 1);
+      assert.equal(scans[0].kind, 'scan');
+      assert.equal(scans[0].title, 'Demo');
+      const found = scans[0].elements!.map(e => `${e.name} = ${e.target}`);
+      for (const expect of ['Demo login heading = role:heading:Demo login', 'Username field = label:Username', 'Remember me checkbox = label:Remember me',
+        'Log in button = role:button:* Log in', 'Cancel button = testid:cancel-btn', 'Help link = a[href="/help"]', 'Country dropdown = label:Country', 'You are logged in text = text:You are logged in.'])
+        assert.ok(found.includes(expect), `${expect} in ${found.join(', ')}`);
+      // A label of a field is the field; names are not repeated.
+      assert.ok(!found.some(f => /^Username text/.test(f)));
+      assert.equal(new Set(scans[0].elements!.map(e => e.name)).size, scans[0].elements!.length);
+
       // Paused with Esc, clicks reach the page again.
       await picker.evaluate(`dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
       await picker.evaluate(`document.querySelector('h1').click()`);
-      assert.deepEqual(await picker.picksAfter(picks.at(-1)!.id, 500), []);
+      assert.deepEqual(await picker.picksAfter(scans[0].id, 500), []);
     } finally {
       picker.stop();
       site.close();

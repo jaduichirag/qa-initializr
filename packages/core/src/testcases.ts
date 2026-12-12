@@ -25,11 +25,24 @@ export interface TestCase {
   steps: TestStep[];
 }
 
-/** An element with a name, such as "Login button" for role:button:Log in. Steps use the name as their target. */
+/**
+ * An element with a name, such as "Login button" for role:button:Log in, on a page such as
+ * "Login page". Steps use "Login page > Login button" as their target, or the name alone for an
+ * element without a page.
+ */
 export interface NamedElement {
   name: string;
   target: string;
+  page?: string;
 }
+
+/** How steps refer to a named element: "Login page > Log in button", or "Log in button" without a page. */
+export function elementRef(element: { name: string, page?: string }): string {
+  return element.page ? `${element.page.trim()} > ${element.name.trim()}` : element.name.trim();
+}
+
+/** A reference as people type it, with any spaces around ">". */
+const refOf = (text: string) => text.trim().replace(/\s*>\s*/g, ' > ');
 
 /** Steps with a name, that test cases run with a "Call method" step. `params` are its inputs, used as ${name}. */
 export interface TestMethod {
@@ -147,7 +160,8 @@ export function checkBlocks(steps: TestStep[]): string[] {
 
 /** The named elements and methods that the code being written can use. Set while files are written. */
 interface Library {
-  elements: Map<string, string>;
+  /** By reference: "Login page > Log in button". */
+  elements: Map<string, NamedElement>;
   methods: Map<string, TestMethod>;
 }
 let library: Library = { elements: new Map(), methods: new Map() };
@@ -155,7 +169,7 @@ let library: Library = { elements: new Map(), methods: new Map() };
 /** Runs `work` with these named elements and methods. */
 export function withLibrary<T>(elements: NamedElement[] | undefined, methods: TestMethod[] | undefined, work: () => T): T {
   const before = library;
-  library = { elements: new Map((elements ?? []).map(e => [e.name, e.target])), methods: new Map((methods ?? []).map(m => [m.name, m])) };
+  library = { elements: new Map((elements ?? []).map(e => [elementRef(e), e])), methods: new Map((methods ?? []).map(m => [m.name, m])) };
   try {
     return work();
   } finally {
@@ -163,7 +177,25 @@ export function withLibrary<T>(elements: NamedElement[] | undefined, methods: Te
   }
 }
 
-const isElement = (text: string | undefined) => !!text && library.elements.has(text.trim());
+const elementOf = (text: string | undefined) => text ? library.elements.get(refOf(text)) : undefined;
+const isElement = (text: string | undefined) => !!elementOf(text);
+
+/** A named element in code, in the form of each language: elements.loginPage.logInButton, Elements::LoginPage::LOG_IN_BUTTON. */
+function elementCode(kind: 'pw-js' | 'pw-py' | 'pw-java' | 'pw-cs' | 'se-java' | 'se-py' | 'se-cs' | 'se-js' | 'se-rb', element: NamedElement): string {
+  const { name, page } = element;
+  const constant = snakeOf(name).toUpperCase();
+  switch (kind) {
+    case 'pw-js': return `elements.${page ? `${camelOf(page)}.` : ''}${camelOf(name)}`;
+    case 'pw-py': return `elements.${page ? `${pascalOf(page)}.` : ''}${snakeOf(name)}`;
+    case 'pw-java': return `Elements.${page ? `${pascalOf(page)}.` : ''}${camelOf(name)}`;
+    case 'pw-cs': return `Elements.${page ? `${pascalOf(page)}.` : ''}${pascalOf(name)}`;
+    case 'se-java': return `Elements.${page ? `${pascalOf(page)}.` : ''}${constant}`;
+    case 'se-py': return `elements.${page ? `${pascalOf(page)}.` : ''}${constant}`;
+    case 'se-cs': return `Elements.${page ? `${pascalOf(page)}.` : ''}${pascalOf(name)}`;
+    case 'se-js': return `elements.${page ? `${camelOf(page)}.` : ''}${camelOf(name)}`;
+    case 'se-rb': return `Elements::${page ? `${pascalOf(page)}::` : ''}${constant}`;
+  }
+}
 
 /** The name of a method in code: logIn, log_in, LogIn. */
 function methodId(lang: Lang, name: string): string {
@@ -190,9 +222,9 @@ export interface Target {
  */
 export function parseTarget(text: string): Target {
   // A named element stands for its target.
-  const named = library.elements.get(text.trim());
-  if (named !== undefined)
-    text = named;
+  const named = elementOf(text);
+  if (named)
+    text = named.target;
   const match = /^(label|text|role|placeholder|testid|css|xpath):([\s\S]*)$/i.exec(text.trim());
   if (!match)
     return { by: 'css', value: text.trim() };
@@ -358,23 +390,63 @@ export function validateLibrary(rawElements: unknown, rawMethods: unknown): { el
   const errors: string[] = [];
   const elements: NamedElement[] = [];
   const methods: TestMethod[] = [];
+  /** The names in code of the elements without a page, the methods and the pages. */
   const ids = new Set<string>();
+  /** Each page, by its name in code: its name and the names of its elements. */
+  const pages = new Map<string, { name: string, ids: Set<string> }>();
+  const wordProblem = (name: string, where: string, what = 'name') => {
+    if (!namePattern.test(name)) {
+      errors.push(`${where}: the ${what} "${name}" needs letters, digits, spaces, _ or -, starting with a letter, at most 60.`);
+      return true;
+    }
+    if ([snakeOf(name), camelOf(name).toLowerCase(), pascalOf(name).toLowerCase()].some(n => reservedNames.has(n) || codeWords.has(n))) {
+      errors.push(`${where}: "${name}" is a word of a programming language or a name the generated code uses. Choose a longer name, such as ${name} ${what === 'page' ? 'page' : 'button'}.`);
+      return true;
+    }
+    return false;
+  };
   /** A name that is valid and not taken yet, in the form each language uses for it. */
   const checkName = (name: string, where: string) => {
-    if (!namePattern.test(name)) {
-      errors.push(`${where}: the name "${name}" needs letters, digits, spaces, _ or -, starting with a letter, at most 60.`);
+    if (wordProblem(name, where))
       return false;
-    }
     const id = snakeOf(name);
-    if ([id, camelOf(name).toLowerCase(), pascalOf(name).toLowerCase()].some(n => reservedNames.has(n) || codeWords.has(n))) {
-      errors.push(`${where}: "${name}" is a word of a programming language or a name the generated code uses. Choose a longer name, such as ${name} button.`);
-      return false;
-    }
     if (ids.has(id)) {
-      errors.push(`${where}: "${name}" has the same name in code as another element or method. Choose another name.`);
+      errors.push(`${where}: "${name}" has the same name in code as another element, method or page. Choose another name.`);
       return false;
     }
     ids.add(id);
+    return true;
+  };
+  /** The elements of a page: the page is added the first time, and an element name is taken once per page. */
+  const checkInPage = (name: string, pageName: string, where: string) => {
+    const pageId = snakeOf(pageName);
+    let page = pages.get(pageId);
+    if (!page) {
+      if (wordProblem(pageName, where, 'page'))
+        return false;
+      if (ids.has(pageId)) {
+        errors.push(`${where}: the page "${pageName}" has the same name in code as an element without a page or a method. Choose another name.`);
+        return false;
+      }
+      ids.add(pageId);
+      page = { name: pageName, ids: new Set() };
+      pages.set(pageId, page);
+    } else if (page.name !== pageName) {
+      errors.push(`${where}: the page "${pageName}" has the same name in code as the page "${page.name}". Write it the same way.`);
+      return false;
+    }
+    if (wordProblem(name, where))
+      return false;
+    const id = snakeOf(name);
+    if (id === pageId) {
+      errors.push(`${where}: an element cannot have the name of its page. Choose a name such as ${name} title.`);
+      return false;
+    }
+    if (page.ids.has(id)) {
+      errors.push(`${where}: "${name}" has the same name in code as another element of ${pageName}. Choose another name.`);
+      return false;
+    }
+    page.ids.add(id);
     return true;
   };
   if (rawElements !== undefined && rawElements !== null) {
@@ -386,8 +458,11 @@ export function validateLibrary(rawElements: unknown, rawMethods: unknown): { el
       rawElements.slice(0, maxElements).forEach((raw: any, i: number) => {
         const name = typeof raw?.name === 'string' ? raw.name.trim() : '';
         const target = typeof raw?.target === 'string' ? raw.target.trim() : '';
-        const where = `Element ${i + 1}${name ? ` (${name})` : ''}`;
-        if (!checkName(name, where))
+        const page = typeof raw?.page === 'string' ? raw.page.trim() : '';
+        const where = `Element ${i + 1}${name ? ` (${elementRef({ name, page })})` : ''}`;
+        if (raw?.page !== undefined && raw?.page !== null && typeof raw.page !== 'string')
+          errors.push(`${where}: page must be text, such as Login page.`);
+        if (!(page ? checkInPage(name, page, where) : checkName(name, where)))
           return;
         if (!target) {
           errors.push(`${where} needs a target, such as role:button:Log in.`);
@@ -395,7 +470,7 @@ export function validateLibrary(rawElements: unknown, rawMethods: unknown): { el
         }
         if (target.length > maxText)
           errors.push(`${where}: the target can have at most ${maxText} characters.`);
-        if (rawElements.some((other: any) => typeof other?.name === 'string' && other.name.trim() === target)) {
+        if (rawElements.some((other: any) => typeof other?.name === 'string' && elementRef({ name: other.name, page: typeof other.page === 'string' ? other.page : '' }) === refOf(target))) {
           errors.push(`${where}: the target is the name of another element. Give the target itself, such as role:button:Log in.`);
           return;
         }
@@ -404,7 +479,7 @@ export function validateLibrary(rawElements: unknown, rawMethods: unknown): { el
           errors.push(`${where}: the target "${target}" is empty after "${parsed.by}:".`);
         if (parsed.by === 'role' && !/^[a-z]+$/.test(parsed.role ?? ''))
           errors.push(`${where}: "${target}" needs a role, such as role:button:Log in.`);
-        elements.push({ name, target });
+        elements.push({ name, target, ...(page ? { page } : {}) });
       });
     }
   }
@@ -568,8 +643,9 @@ export function describeStep(step: TestStep): string {
 }
 
 function targetLabel(text: string): string {
-  if (isElement(text))
-    return text.trim();
+  const named = elementOf(text);
+  if (named)
+    return named.page ? `${named.name} on ${named.page}` : named.name;
   const t = parseTarget(text);
   switch (t.by) {
     case 'role': return t.value ? `the "${t.value}" ${t.role}` : `the ${t.role}`;
@@ -787,10 +863,9 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string, param
 
 function pwLocator(lang: 'js' | 'py' | 'java' | 'cs', page: string, text: string): string {
   // A named element is a function of the page. In a frame, its locator is written out.
-  if (isElement(text) && (page === 'page' || page === '_page')) {
-    const name = text.trim();
-    return ({ js: `elements.${camelOf(name)}(${page})`, py: `elements.${snakeOf(name)}(${page})`, java: `Elements.${camelOf(name)}(${page})`, cs: `Elements.${pascalOf(name)}(${page})` })[lang];
-  }
+  const named = elementOf(text);
+  if (named && (page === 'page' || page === '_page'))
+    return `${elementCode(`pw-${lang}`, named)}(${page})`;
   const t = parseTarget(text);
   const q = lang === 'js' ? js : dq;
   const call = (js: string, py: string, java: string, cs: string) => ({ js, py, java, cs })[lang];
@@ -1209,10 +1284,9 @@ function seleniumKey(key: string): string {
 type SeLang = 'java' | 'py' | 'cs' | 'js' | 'rb';
 
 function seBy(lang: SeLang, text: string): string {
-  if (isElement(text)) {
-    const name = text.trim();
-    return ({ java: `Elements.${snakeOf(name).toUpperCase()}`, py: `elements.${snakeOf(name).toUpperCase()}`, cs: `Elements.${pascalOf(name)}`, js: `elements.${camelOf(name)}`, rb: `Elements::${snakeOf(name).toUpperCase()}` })[lang];
-  }
+  const named = elementOf(text);
+  if (named)
+    return elementCode(`se-${lang}`, named);
   const { kind, value } = seleniumLocator(text);
   switch (lang) {
     case 'java': return kind === 'css' ? `By.cssSelector(${dq(value)})` : `By.xpath(${dq(value)})`;
@@ -3351,9 +3425,9 @@ function libraryUse(steps: TestStep[]): { elements: boolean, methods: boolean } 
 function resolvedStep(step: TestStep): TestStep {
   const copy = { ...step };
   if (isElement(step.target))
-    copy.target = library.elements.get(step.target!.trim());
+    copy.target = elementOf(step.target)!.target;
   if (step.action === 'dragTo' && isElement(step.value))
-    copy.value = library.elements.get(step.value!.trim());
+    copy.value = elementOf(step.value)!.target;
   return copy;
 }
 
@@ -3371,11 +3445,32 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
   const ext = ts ? 'ts' : 'js';
   if (config.framework === 'playwright' && node && (config.pattern === 'bdd' || config.pattern === 'keyword-driven'))
     return [];
-  const elements = [...library.elements];
+  const elements = [...library.elements.values()];
   const methods = [...library.methods.values()];
   const files: PlannedFile[] = [];
   const add = (path: string, lines: string[]) => files.push({ path, content: lines.join('\n') + '\n' });
-  const about = (name: string, target: string) => comment(`${name}: ${target}`);
+  const about = (e: NamedElement) => comment(`${e.name}: ${e.target}`);
+  /** The elements without a page, then a block for each page with its elements, one step further in. */
+  const pageWise = (entry: (e: NamedElement, indent: string) => string, block: (page: string, inner: string[], indent: string) => string, indent: string, step: string) => {
+    const pages = new Map<string, NamedElement[]>();
+    for (const e of elements) {
+      if (e.page)
+        pages.set(e.page, [...(pages.get(e.page) ?? []), e]);
+    }
+    return [...elements.filter(e => !e.page).map(e => entry(e, indent)), ...[...pages].map(([page, list]) => block(page, list.map(e => entry(e, indent + step)), indent))];
+  };
+  /** A JavaScript object: name: locator, and a nested object for each page. */
+  const jsObject = (value: (e: NamedElement) => string) => pageWise(
+    (e, i) => `${i}/** ${about(e)} */\n${i}${camelOf(e.name)}: ${value(e)},`,
+    (page, inner, i) => `${i}/** ${comment(page)} */\n${i}${camelOf(page)}: {\n${inner.join('\n')}\n${i}},`, '  ', '  ');
+  /** A Java class: a nested class for each page. */
+  const javaClasses = (member: (e: NamedElement, indent: string) => string) => pageWise(
+    (e, i) => `\n${i}/** ${about(e)} */\n${member(e, i)}`,
+    (page, inner, i) => `\n${i}/** ${comment(page)} */\n${i}public static final class ${pascalOf(page)} {\n${i}  private ${pascalOf(page)}() {\n${i}  }\n${inner.join('\n')}\n${i}}`, '  ', '  ');
+  /** A C# class: a nested class for each page. */
+  const csClasses = (member: (e: NamedElement) => string) => pageWise(
+    (e, i) => `${i}// ${about(e)}\n${i}${member(e)}`,
+    (page, inner, i) => `${i}// ${comment(page)}\n${i}public static class ${pascalOf(page)}\n${i}{\n${inner.join('\n\n')}\n${i}}`, '    ', '    ').join('\n\n');
   /** The steps of a method, indented, with "pass" for Python when they are only comments. */
   const body = (method: TestMethod, writer: StepWriter, indent: string) => {
     const code = writeSteps(method.steps, writer, indent, method.params ?? []);
@@ -3401,7 +3496,7 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
     };
     if (node) {
       if (elements.length) {
-        const entries = elements.map(([name, target]) => `  /** ${about(name, target)} */\n  ${camelOf(name)}: ${ts ? '(page: Page)' : 'page'} => ${pwLocator('js', 'page', target)},`);
+        const entries = jsObject(e => `${ts ? '(page: Page)' : 'page'} => ${pwLocator('js', 'page', e.target)}`);
         add(`pages/Elements.${ext}`, ts
           ? [`import type { Page } from '@playwright/test';`, '', `/** ${elementsNote} */`, 'export const elements = {', ...entries, '};']
           : [`/** ${elementsNote} */`, 'const elements = {', ...entries, '};', '', 'module.exports = { elements };']);
@@ -3415,7 +3510,9 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
     } else if (config.language === 'python') {
       if (elements.length)
         add('pages/elements.py', [`"""${elementsNote}"""`, 'from playwright.sync_api import Locator, Page',
-          ...elements.map(([name, target]) => `\n\n# ${about(name, target)}\ndef ${snakeOf(name)}(page: Page) -> Locator:\n    return ${pwLocator('py', 'page', target)}`)]);
+          ...pageWise(
+            (e, i) => `${i ? '' : '\n'}\n${i}# ${about(e)}\n${i ? `${i}@staticmethod\n` : ''}${i}def ${snakeOf(e.name)}(page: Page) -> Locator:\n${i}    return ${pwLocator('py', 'page', e.target)}`,
+            (page, inner) => `\n\nclass ${pascalOf(page)}:\n    \"\"\"${comment(page)}\"\"\"\n${inner.join('\n')}`, '', '    ')]);
       if (methods.length)
         add('pages/methods.py', [`"""${methodsNote}"""`, 'import re  # noqa: F401', '', 'from playwright.sync_api import Page, expect  # noqa: F401',
           ...(elements.length ? ['', 'from pages import elements  # noqa: F401'] : []),
@@ -3424,7 +3521,7 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
       if (elements.length)
         add('src/test/java/com/example/pages/Elements.java', ['package com.example.pages;', '', 'import com.microsoft.playwright.Locator;', 'import com.microsoft.playwright.Page;', 'import com.microsoft.playwright.options.AriaRole;', '',
           `/** ${elementsNote} */`, 'public final class Elements {', '  private Elements() {', '  }',
-          ...elements.map(([name, target]) => `\n  /** ${about(name, target)} */\n  public static Locator ${camelOf(name)}(Page page) {\n    return ${pwLocator('java', 'page', target)};\n  }`), '}']);
+          ...javaClasses((e, i) => `${i}public static Locator ${camelOf(e.name)}(Page page) {\n${i}  return ${pwLocator('java', 'page', e.target)};\n${i}}`), '}']);
       if (methods.length)
         add('src/test/java/com/example/pages/Methods.java', ['package com.example.pages;', '', 'import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;', '',
           'import com.microsoft.playwright.*;', 'import com.microsoft.playwright.options.*;', 'import java.util.regex.Pattern;', '',
@@ -3433,7 +3530,7 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
     } else {
       if (elements.length)
         add('Pages/Elements.cs', ['using Microsoft.Playwright;', '', 'namespace QaTests.Pages;', '', `// ${elementsNote}`, 'public static class Elements', '{',
-          elements.map(([name, target]) => `    // ${about(name, target)}\n    public static ILocator ${pascalOf(name)}(IPage page) => ${pwLocator('cs', 'page', target)};`).join('\n\n'), '}']);
+          csClasses(e => `public static ILocator ${pascalOf(e.name)}(IPage page) => ${pwLocator('cs', 'page', e.target)};`), '}']);
       if (methods.length)
         add('Pages/Methods.cs', ['using System.Text.RegularExpressions;', 'using Microsoft.Playwright;', 'using static Microsoft.Playwright.Assertions;', '', 'namespace QaTests.Pages;', '',
           `// ${methodsNote}`, 'public static class Methods', '{',
@@ -3448,14 +3545,16 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
   if (config.language === 'java') {
     if (elements.length)
       add('src/test/java/com/example/pages/Elements.java', ['package com.example.pages;', '', 'import org.openqa.selenium.By;', '', `/** ${elementsNote} */`, 'public final class Elements {', '  private Elements() {', '  }',
-        ...elements.map(([name, target]) => `\n  /** ${about(name, target)} */\n  public static final By ${snakeOf(name).toUpperCase()} = ${seBy('java', target)};`), '}']);
+        ...javaClasses((e, i) => `${i}public static final By ${snakeOf(e.name).toUpperCase()} = ${seBy('java', e.target)};`), '}']);
     if (methods.length)
       add('src/test/java/com/example/pages/Methods.java', ['package com.example.pages;', '', 'import static org.junit.jupiter.api.Assertions.assertTrue;', '', 'import org.openqa.selenium.By;', '',
         `/** ${methodsNote} */`, 'public final class Methods {', '  private Methods() {', '  }',
         ...methods.map(m => `\n  /** ${comment(m.name)} */\n  public static void ${camelOf(m.name)}(${params('java', 'StepsPage steps', m)}) {\n${se('java', m, '    ')}\n  }`), '}']);
   } else if (config.language === 'python') {
     if (elements.length)
-      add('pages/elements.py', [`"""${elementsNote}"""`, 'from selenium.webdriver.common.by import By', ...elements.map(([name, target]) => `\n# ${about(name, target)}\n${snakeOf(name).toUpperCase()} = ${seBy('py', target)}`)]);
+      add('pages/elements.py', [`"""${elementsNote}"""`, 'from selenium.webdriver.common.by import By', ...pageWise(
+        (e, i) => `\n${i}# ${about(e)}\n${i}${snakeOf(e.name).toUpperCase()} = ${seBy('py', e.target)}`,
+        (page, inner) => `\n\nclass ${pascalOf(page)}:\n    \"\"\"${comment(page)}\"\"\"\n${inner.join('\n')}`, '', '    ')]);
     if (methods.length)
       add('pages/methods.py', [`"""${methodsNote}"""`, 'from selenium.webdriver.common.by import By  # noqa: F401', '',
         ...(elements.length ? ['from pages import elements  # noqa: F401'] : []), 'from pages.steps_page import StepsPage',
@@ -3463,13 +3562,13 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
   } else if (config.language === 'csharp') {
     if (elements.length)
       add('Pages/Elements.cs', ['using OpenQA.Selenium;', '', 'namespace QaTests.Pages;', '', `// ${elementsNote}`, 'public static class Elements', '{',
-        elements.map(([name, target]) => `    // ${about(name, target)}\n    public static readonly By ${pascalOf(name)} = ${seBy('cs', target)};`).join('\n\n'), '}']);
+        csClasses(e => `public static readonly By ${pascalOf(e.name)} = ${seBy('cs', e.target)};`), '}']);
     if (methods.length)
       add('Pages/Methods.cs', ['using NUnit.Framework;', 'using OpenQA.Selenium;', '', 'namespace QaTests.Pages;', '', `// ${methodsNote}`, 'public static class Methods', '{',
         methods.map(m => `    // ${comment(m.name)}\n    public static void ${pascalOf(m.name)}(${params('cs', 'StepsPage steps', m)})\n    {\n${se('cs', m, '        ')}\n    }`).join('\n\n'), '}']);
   } else if (node) {
     if (elements.length) {
-      const entries = elements.map(([name, target]) => `  /** ${about(name, target)} */\n  ${camelOf(name)}: ${seBy('js', target)},`);
+      const entries = jsObject(e => seBy('js', e.target));
       add(`pages/Elements.${ext}`, ts
         ? [`import { By } from 'selenium-webdriver';`, '', `/** ${elementsNote} */`, 'export const elements = {', ...entries, '};']
         : [`const { By } = require('selenium-webdriver');`, '', `/** ${elementsNote} */`, 'const elements = {', ...entries, '};', '', 'module.exports = { elements };']);
@@ -3482,7 +3581,9 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
     }
   } else {
     if (elements.length)
-      add('pages/elements.rb', [`# ${elementsNote}`, 'module Elements', ...elements.map(([name, target]) => `  # ${about(name, target)}\n  ${snakeOf(name).toUpperCase()} = ${seBy('rb', target)}.freeze`), 'end']);
+      add('pages/elements.rb', [`# ${elementsNote}`, 'module Elements', ...pageWise(
+        (e, i) => `${i}# ${about(e)}\n${i}${snakeOf(e.name).toUpperCase()} = ${seBy('rb', e.target)}.freeze`,
+        (page, inner, i) => `${i}# ${comment(page)}\n${i}module ${pascalOf(page)}\n${inner.join('\n')}\n${i}end`, '  ', '  '), 'end']);
     if (methods.length)
       add('pages/methods.rb', [`require 'rspec/expectations'`, ...(elements.length ? [`require_relative 'elements'`] : []), '', `# ${methodsNote}`, 'module Methods', '  extend RSpec::Matchers',
         ...methods.map(m => `\n  # ${comment(m.name)}\n  def self.${snakeOf(m.name)}(${params('rb', 'steps', m)})\n${se('rb', m, '    ')}\n  end`), 'end']);
@@ -3561,7 +3662,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
           if (!name) {
             // A named element keeps its name, shared by all test cases.
             if (isElement(target)) {
-              name = `elements.${camelOf(target.trim())}`;
+              name = elementCode('pw-js', elementOf(target)!);
               names.set(target, name);
               added[name] = elementDef(target);
               return name;

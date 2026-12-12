@@ -8,14 +8,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+/**
+ * An element the user clicked (kind pick), or the elements of a whole page (kind scan, in
+ * `elements`), with the address and title of the page.
+ */
 export interface PickedElement {
   /** A number that counts up, so the page asks only for newer picks. */
   id: number;
+  kind: 'pick' | 'scan';
   name: string;
   target: string;
   /** The iframe the element is in, as a target, or '' on the page itself. */
   frame: string;
   url: string;
+  title: string;
+  elements?: { name: string, target: string }[];
 }
 
 /** Where Chrome, Edge and Chromium are installed, for each system, in the order the picker tries them. */
@@ -66,16 +73,24 @@ export function cleanPick(payload: string): Omit<PickedElement, 'id'> | null {
   if (!raw || typeof raw !== 'object')
     return null;
   const text = (value: unknown, max: number) => typeof value === 'string' && value.length <= max && !/[\u0000-\u001f]/.test(value) ? value : null;
-  const target = text(raw.target, 500)?.trim();
-  if (!target)
-    return null;
-  const name = text(raw.name, 60)?.trim() ?? '';
-  return {
-    target,
-    name: namePattern.test(name) ? name : 'Element',
-    frame: text(raw.frame, 300)?.trim() ?? '',
-    url: text(raw.url, 500) ?? '',
+  const element = (value: any) => {
+    const target = text(value?.target, 500)?.trim();
+    if (!target)
+      return null;
+    const name = text(value.name, 60)?.trim() ?? '';
+    return { name: namePattern.test(name) ? name : 'Element', target };
   };
+  const page = { url: text(raw.url, 500) ?? '', title: text(raw.title, 200)?.trim() ?? '' };
+  if (raw.kind === 'scan') {
+    if (!Array.isArray(raw.elements))
+      return null;
+    const elements = raw.elements.slice(0, 300).map(element).filter((e: unknown) => e !== null);
+    return { kind: 'scan', name: '', target: '', frame: '', ...page, elements };
+  }
+  const picked = element(raw);
+  if (!picked)
+    return null;
+  return { kind: 'pick', ...picked, frame: text(raw.frame, 300)?.trim() ?? '', ...page };
 }
 
 /** A WebSocket to the browser, with a request for each CDP command and its answer. */
@@ -316,6 +331,26 @@ export class Picker {
       }
     };
     setTimeout(() => remove(10), 300).unref();
+  }
+
+  /** Scans the tab that is in front: its elements come as a pick of kind scan. False when no tab can be scanned. */
+  async scan(): Promise<boolean> {
+    if (!this.cdp)
+      return false;
+    const call = `window[${JSON.stringify(`${this.binding}Scan`)}]`;
+    // The tab in front is visible; the others are not.
+    for (const sessionId of [...this.sessions].reverse()) {
+      try {
+        const { result } = await this.cdp.send('Runtime.evaluate', {
+          expression: `document.visibilityState === 'visible' && typeof ${call} === 'function' ? (${call}(), true) : false`, returnByValue: true,
+        }, sessionId);
+        if (result.value === true)
+          return true;
+      } catch {
+        // A closed tab.
+      }
+    }
+    return false;
   }
 
   /** For tests: runs JavaScript in the first tab and returns its value. */

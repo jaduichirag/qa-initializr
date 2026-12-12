@@ -1,8 +1,8 @@
 {
   "elements": [
-    { "name": "Username", "target": "label:Username" },
-    { "name": "Password", "target": "label:Password" },
-    { "name": "Log in button", "target": "role:button:Log in" },
+    { "page": "Login page", "name": "Username", "target": "label:Username" },
+    { "page": "Login page", "name": "Password", "target": "label:Password" },
+    { "page": "Login page", "name": "Log in button", "target": "role:button:Log in" },
     { "name": "Message", "target": "role:status" }
   ],
   "methods": [
@@ -10,9 +10,9 @@
       "name": "Log in",
       "params": ["user", "secret"],
       "steps": [
-        { "action": "fill", "target": "Username", "value": "${user}" },
-        { "action": "fill", "target": "Password", "value": "${secret}" },
-        { "action": "click", "target": "Log in button" },
+        { "action": "fill", "target": "Login page > Username", "value": "${user}" },
+        { "action": "fill", "target": "Login page > Password", "value": "${secret}" },
+        { "action": "click", "target": "Login page > Log in button" },
         { "action": "waitGone", "target": "css:.loading-spinner" }
       ]
     },

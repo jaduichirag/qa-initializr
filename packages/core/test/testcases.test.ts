@@ -8,7 +8,7 @@ import { defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan } from '../src/plan.ts';
 import {
   missingSupport, parseCsv, parseStepText, parseTarget, readTestCaseFile, rowsToTestCases, seleniumLocator,
-  dialogsFirst, expandCalls, methodArgs, slugOf, tableSteps, testCaseFiles, validateLibrary, validateTestCases, withLibrary,
+  dialogsFirst, elementRef, expandCalls, methodArgs, slugOf, tableSteps, testCaseFiles, validateLibrary, validateTestCases, withLibrary,
   type NamedElement, type TestCase, type TestMethod,
 } from '../src/testcases.ts';
 import { createZip } from '../src/zip.ts';
@@ -402,17 +402,39 @@ describe('test cases', () => {
     assert.deepEqual(named, [{ action: 'repeat', value: '2', name: 'Twice' }, { action: 'reload' }, { action: 'end' }]);
   });
 
+  it('keeps elements page by page', () => {
+    const errors = (elements: unknown, methods: unknown = []) => validateLibrary(elements, methods).errors.join('\n');
+    // The same name on two pages is two elements.
+    assert.equal(errors([{ page: 'Login page', name: 'Submit', target: '#a' }, { page: 'Cart page', name: 'Submit', target: '#b' }, { name: 'Submit', target: '#c' }]), '');
+    assert.match(errors([{ page: 'Login page', name: 'Submit', target: '#a' }, { page: 'Login page', name: 'submit', target: '#b' }]), /another element of Login page/);
+    assert.match(errors([{ page: 'Login page', name: 'Login page', target: '#a' }]), /cannot have the name of its page/);
+    assert.match(errors([{ name: 'Login page', target: '#a' }, { page: 'Login page', name: 'Submit', target: '#b' }]), /page "Login page" has the same name in code as an element without a page or a method/);
+    assert.match(errors([], [{ name: 'Login page', steps: [{ action: 'reload' }] }]).concat(errors([{ page: 'Login page', name: 'A', target: '#a' }], [{ name: 'Login page', steps: [{ action: 'reload' }] }])), /same name in code as another element, method or page/);
+    assert.match(errors([{ page: 'Login page', name: 'A', target: '#a' }, { page: 'login-page', name: 'B', target: '#b' }]), /same name in code as the page "Login page"\. Write it the same way/);
+    assert.match(errors([{ page: 'class', name: 'A', target: '#a' }]), /word of a programming language.*class page/);
+    assert.match(errors([{ page: '1st', name: 'A', target: '#a' }]), /the page "1st" needs letters/);
+    assert.match(errors([{ page: 'Login page', name: 'A', target: '#a' }, { name: 'B', target: 'Login page > A' }]), /the target is the name of another element/);
+    assert.deepEqual(validateLibrary([{ page: ' Login page ', name: 'A', target: '#a' }, { name: 'B', target: '#b' }], []).elements, [{ page: 'Login page', name: 'A', target: '#a' }, { name: 'B', target: '#b' }]);
+    assert.equal(elementRef({ page: 'Login page', name: 'Submit' }), 'Login page > Submit');
+    assert.equal(elementRef({ name: 'Submit' }), 'Submit');
+    // A step may write the reference with or without spaces around >.
+    const spec = file(planWith('playwright-typescript', 'pom', [{ title: 'Pages', steps: [{ action: 'open', value: 'login.html' }, { action: 'fill', target: 'Login page>Username', value: 'a' }, { action: 'click', target: '  Login page  >  Log in button ' }] }]), 'tests/pages.spec.ts')!;
+    assert.match(spec, /await elements\.loginPage\.username\(page\)\.fill\('a'\);/);
+    assert.match(spec, /test\.step\('Click Log in button on Login page'/);
+    assert.match(spec, /await elements\.loginPage\.logInButton\(page\)\.click\(\);/);
+  });
+
   it('writes named elements and methods once, and calls them from the tests, in every language', () => {
     const named = demo[5];
     const expected: Record<string, { files: Record<string, RegExp[]>, test: RegExp[] }> = {
       'playwright-typescript': {
         files: {
           'pages/Elements.ts': [/logInButton: \(page: Page\) => page\.getByRole\('button', \{ name: 'Log in' \}\),/, /message: \(page: Page\) => page\.getByRole\('status'\),/],
-          'pages/Methods.ts': [/export async function logIn\(page: Page, user: string, secret: string\): Promise<void> \{\n  \/\/ Fill Username with "\$\{user\}"\n  await elements\.username\(page\)\.fill\(user\);/,
+          'pages/Methods.ts': [/export async function logIn\(page: Page, user: string, secret: string\): Promise<void> \{\n  \/\/ Fill Username on Login page with "\$\{user\}"\n  await elements\.loginPage\.username\(page\)\.fill\(user\);/,
             /export async function expectAnError\(page: Page\): Promise<void> \{\n[\s\S]*await expect\(elements\.message\(page\)\)\.toContainText\('Wrong username or password\.'\);/],
         },
         test: [/import \{ elements \} from '\.\.\/pages\/Elements';\nimport \* as methods from '\.\.\/pages\/Methods';/, /await methods\.logIn\(page, 'demo', 'demo123'\);/,
-          /\/\/ If the form is still there\n  if \(await elements\.logInButton\(page\)\.first\(\)\.isVisible\(\)\)/, /\/\/ For each wrong password\n  for \(const item of \['wrong', 'also wrong'\]\)/,
+          /\/\/ If the form is still there\n  if \(await elements\.loginPage\.logInButton\(page\)\.first\(\)\.isVisible\(\)\)/, /\/\/ For each wrong password\n  for \(const item of \['wrong', 'also wrong'\]\)/,
           /await methods\.logIn\(page, 'demo', item\);/, /await test\.step\('Log in \(demo, ' \+ item \+ '\)'/],
       },
       'playwright-javascript': {
@@ -420,37 +442,37 @@ describe('test cases', () => {
         test: [/const methods = require\('\.\.\/pages\/Methods'\);/],
       },
       'playwright-python': {
-        files: { 'pages/elements.py': [/def log_in_button\(page: Page\) -> Locator:\n    return page\.get_by_role\("button", name="Log in"\)/], 'pages/methods.py': [/def log_in\(page: Page, user: str, secret: str\) -> None:\n    # Fill Username/, /from pages import elements/] },
+        files: { 'pages/elements.py': [/class LoginPage:\n    """Login page"""\n[\s\S]*    @staticmethod\n    def log_in_button\(page: Page\) -> Locator:\n        return page\.get_by_role\("button", name="Log in"\)/], 'pages/methods.py': [/def log_in\(page: Page, user: str, secret: str\) -> None:\n    # Fill Username/, /from pages import elements/] },
         test: [/from pages import elements, methods/, /methods\.log_in\(page, "demo", item\)/, /methods\.expect_an_error\(page\)/],
       },
       'playwright-java': {
-        files: { 'src/test/java/com/example/pages/Elements.java': [/public static Locator logInButton\(Page page\) \{\n    return page\.getByRole\(AriaRole\.BUTTON, new Page\.GetByRoleOptions\(\)\.setName\("Log in"\)\);/],
+        files: { 'src/test/java/com/example/pages/Elements.java': [/public static final class LoginPage \{\n    private LoginPage\(\) \{\n    \}\n[\s\S]*    public static Locator logInButton\(Page page\) \{\n      return page\.getByRole\(AriaRole\.BUTTON, new Page\.GetByRoleOptions\(\)\.setName\("Log in"\)\);/],
           'src/test/java/com/example/pages/Methods.java': [/public static void logIn\(Page page, String user, String secret\) \{/] },
         test: [/import com\.example\.pages\.Elements;\nimport com\.example\.pages\.Methods;/, /Methods\.logIn\(page, "demo", item\);/],
       },
       'playwright-csharp': {
-        files: { 'Pages/Elements.cs': [/public static ILocator LogInButton\(IPage page\) => page\.GetByRole\(AriaRole\.Button, new\(\) \{ Name = "Log in" \}\);/],
-          'Pages/Methods.cs': [/public static async Task LogInAsync\(IPage _page, string user, string secret\)\n    \{\n        \/\/ Fill Username[^\n]*\n        await Elements\.Username\(_page\)\.FillAsync\(user\);/] },
+        files: { 'Pages/Elements.cs': [/public static class LoginPage\n    \{\n[\s\S]*        public static ILocator LogInButton\(IPage page\) => page\.GetByRole\(AriaRole\.Button, new\(\) \{ Name = "Log in" \}\);/],
+          'Pages/Methods.cs': [/public static async Task LogInAsync\(IPage _page, string user, string secret\)\n    \{\n        \/\/ Fill Username[^\n]*\n        await Elements\.LoginPage\.Username\(_page\)\.FillAsync\(user\);/] },
         test: [/using QaTests\.Pages;/, /await Methods\.LogInAsync\(_page, "demo", item\);/, /await Methods\.ExpectAnErrorAsync\(_page\);/],
       },
       'selenium-java': {
-        files: { 'src/test/java/com/example/pages/Elements.java': [/public static final By LOG_IN_BUTTON = By\.xpath\(/], 'src/test/java/com/example/pages/Methods.java': [/public static void logIn\(StepsPage steps, String user, String secret\) \{\n    \/\/ Fill Username[^\n]*\n    steps\.fill\(Elements\.USERNAME, user\);/] },
-        test: [/Methods\.logIn\(steps, "demo", "demo123"\);/, /if \(steps\.isShown\(Elements\.LOG_IN_BUTTON\)\)/],
+        files: { 'src/test/java/com/example/pages/Elements.java': [/public static final class LoginPage \{[\s\S]*    public static final By LOG_IN_BUTTON = By\.xpath\(/], 'src/test/java/com/example/pages/Methods.java': [/public static void logIn\(StepsPage steps, String user, String secret\) \{\n    \/\/ Fill Username[^\n]*\n    steps\.fill\(Elements\.LoginPage\.USERNAME, user\);/] },
+        test: [/Methods\.logIn\(steps, "demo", "demo123"\);/, /if \(steps\.isShown\(Elements\.LoginPage\.LOG_IN_BUTTON\)\)/],
       },
       'selenium-python': {
-        files: { 'pages/elements.py': [/LOG_IN_BUTTON = \(By\.XPATH, /], 'pages/methods.py': [/def log_in\(steps: StepsPage, user: str, secret: str\) -> None:\n    # Fill Username[^\n]*\n    steps\.type\(elements\.USERNAME, user\)/] },
+        files: { 'pages/elements.py': [/class LoginPage:\n    """Login page"""\n[\s\S]*\n    LOG_IN_BUTTON = \(By\.XPATH, /], 'pages/methods.py': [/def log_in\(steps: StepsPage, user: str, secret: str\) -> None:\n    # Fill Username[^\n]*\n    steps\.type\(elements\.LoginPage\.USERNAME, user\)/] },
         test: [/from pages import elements, methods\nfrom pages\.steps_page import StepsPage/, /methods\.log_in\(steps, "demo", item\)/],
       },
       'selenium-csharp': {
-        files: { 'Pages/Elements.cs': [/public static readonly By LogInButton = By\.XPath\(/], 'Pages/Methods.cs': [/public static void LogIn\(StepsPage steps, string user, string secret\)/] },
+        files: { 'Pages/Elements.cs': [/public static class LoginPage\n    \{[\s\S]*        public static readonly By LogInButton = By\.XPath\(/], 'Pages/Methods.cs': [/public static void LogIn\(StepsPage steps, string user, string secret\)/] },
         test: [/Methods\.LogIn\(steps, "demo", item\);/],
       },
       'selenium-typescript': {
-        files: { 'pages/Elements.ts': [/logInButton: By\.xpath\(/], 'pages/Methods.ts': [/export async function logIn\(steps: StepsPage, user: string, secret: string\): Promise<void> \{\n  \/\/ Fill Username[^\n]*\n  await steps\.fill\(elements\.username, user\);/] },
+        files: { 'pages/Elements.ts': [/  loginPage: \{\n[\s\S]*    logInButton: By\.xpath\(/], 'pages/Methods.ts': [/export async function logIn\(steps: StepsPage, user: string, secret: string\): Promise<void> \{\n  \/\/ Fill Username[^\n]*\n  await steps\.fill\(elements\.loginPage\.username, user\);/] },
         test: [/import \{ elements \} from '\.\.\/pages\/Elements';/, /await methods\.logIn\(steps, 'demo', item\);/],
       },
       'selenium-ruby': {
-        files: { 'pages/elements.rb': [/module Elements\n[\s\S]*LOG_IN_BUTTON = \[:xpath, [^\n]*\]\.freeze/], 'pages/methods.rb': [/module Methods\n  extend RSpec::Matchers\n/, /def self\.log_in\(steps, user, secret\)\n    # Fill Username[^\n]*\n    steps\.type\(Elements::USERNAME, user\)/] },
+        files: { 'pages/elements.rb': [/module Elements\n[\s\S]*  module LoginPage\n[\s\S]*    LOG_IN_BUTTON = \[:xpath, [^\n]*\]\.freeze\n  end\nend/], 'pages/methods.rb': [/module Methods\n  extend RSpec::Matchers\n/, /def self\.log_in\(steps, user, secret\)\n    # Fill Username[^\n]*\n    steps\.type\(Elements::LoginPage::USERNAME, user\)/] },
         test: [/require_relative '\.\.\/pages\/elements'\nrequire_relative '\.\.\/pages\/methods'/, /Methods\.log_in\(steps, 'demo', item\)/],
       },
     };
@@ -472,11 +494,11 @@ describe('test cases', () => {
 
   it('writes methods out step by step in tables, with the names of the elements', () => {
     const rows = file(planWith('playwright-typescript', 'keyword-driven', [demo[5]]), 'test-cases/named-elements-and-methods.csv')!;
-    assert.match(rows, /^type,elements\.username,demo,/m);
-    assert.match(rows, /^type,elements\.password,also wrong,/m);
+    assert.match(rows, /^type,elements\.loginPage\.username,demo,/m);
+    assert.match(rows, /^type,elements\.loginPage\.password,also wrong,/m);
     assert.match(rows, /^verifyContains,elements\.message,Wrong username or password\.,/m);
     const repository = JSON.parse(file(planWith('playwright-typescript', 'keyword-driven', [demo[5]]), 'object-repository/locators.json')!);
-    assert.deepEqual(repository['elements.logInButton'], { role: 'button', name: 'Log in' });
+    assert.deepEqual(repository['elements.loginPage.logInButton'], { role: 'button', name: 'Log in' });
     const feature = file(planWith('playwright-typescript', 'bdd', [demo[5]]), 'features/named-elements-and-methods.feature')!;
     assert.match(feature, /I fill "label:Username" with "demo"\n\s*And I fill "label:Password" with "demo123"\n\s*And I click "role:button:Log in"/);
     assert.match(feature, /# TODO: If the form is still there: tables have no If/);

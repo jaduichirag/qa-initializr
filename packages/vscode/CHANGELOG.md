@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **Check Against the Team Standard**: what does not follow the team standard shows in the Problems panel, on the line of each package, and is checked again when a package file is saved.
 - **Update to the Team Standard**: sets the versions of the standard and offers to install them.

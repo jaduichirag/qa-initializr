@@ -2,7 +2,7 @@
   "name": "qa-initializr",
   "displayName": "QA Initializr",
   "description": "Create Playwright and Selenium test projects, run their tests and see the results, add test cases, check projects against a team standard and update packages, without leaving VS Code",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "jaduichirag",
   "license": "MIT",
   "author": "Chirag Panchal",

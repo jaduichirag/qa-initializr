@@ -4,7 +4,7 @@ Set up a Playwright or Selenium test project in your language, from a visual scr
 
 [![ci](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml/badge.svg)](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml)
 
-> **Status:** v0.4 is ready to publish. Nothing is on npm yet; until then, run it from source (see below). What changed in each version is in the [changelog](CHANGELOG.md).
+> **Status:** v0.5. Run it with `npx playwright-initializr` or `npx selenium-initializr` (Node.js 20 or newer). What changed in each version is in the [changelog](CHANGELOG.md).
 
 ![A new Playwright project with its files, then the project home: a test run with the step a failed test stopped at, and a test case with a data table](docs/images/demo.gif)
 
@@ -301,7 +301,7 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 | v0.2 | All other languages; company presets from a URL, locked choices, version ranges |
 | v0.3 | Check mode for CI, update to a new standard, Project home, VS Code extension |
 | v0.4 | Named elements and methods, element picker, page scan, recorder, element check, test data tables, results by step, projects of your own (Selenium Java and Python) |
-| v0.5 (next) | Projects of your own in every language, Playwright too; recording hover, drag and upload; the team standard check in the VS Code Problems panel |
+| v0.5 | Design patterns in every language; projects of your own in every language, Playwright too; recording hover, drag and upload; the team standard check in the VS Code Problems panel |
 
 ## Development
 

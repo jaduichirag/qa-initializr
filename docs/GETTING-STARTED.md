@@ -4,17 +4,11 @@ This guide takes you from nothing to a test project with your own test cases, ru
 
 ## 1. Start the tool
 
-Until it is on npm, run it from source:
-
 ```
-git clone https://github.com/jaduichirag/qa-initializr.git
-cd qa-initializr
-npm install
-npm run build
-node packages/playwright-initializr/dist/cli.js
+npx playwright-initializr
 ```
 
-Use `packages/selenium-initializr/dist/cli.js` for Selenium. The tool prints an address such as `http://127.0.0.1:4317/?token=...` and opens it in your browser. Keep the terminal open while you use it.
+Use `npx selenium-initializr` for Selenium. The tool prints an address such as `http://127.0.0.1:4317/?token=...` and opens it in your browser. Keep the terminal open while you use it.
 
 ## 2. Create a project
 

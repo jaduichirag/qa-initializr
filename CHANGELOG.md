@@ -2,7 +2,7 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
-## Unreleased
+## 0.5.0
 
 ### Design patterns in every language
 

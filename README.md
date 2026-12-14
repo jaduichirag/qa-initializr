@@ -317,7 +317,18 @@ CI creates every project with the built tool on Linux, Windows and macOS and run
 
 ## Publishing to npm
 
-Both tools are published as separate packages; `packages/core` is bundled into each one and is not published. Each package's README is its npm page.
+Both tools are published as separate packages; `packages/core` is bundled into each one and is not published. Each package's README is its npm page, and it changes on npm only with a new version.
+
+A tag publishes both. Raise `version` in both `packages/*-initializr/package.json` files, add the version to `CHANGELOG.md`, commit, then push a tag with the same version:
+
+```
+git tag v0.5.1
+git push origin v0.5.1
+```
+
+The `release` workflow checks that the tag matches both versions, runs the typecheck, build and tests, and publishes both packages with npm trusted publishing, so no npm token is stored in the repository. It needs a one-time setting on npmjs.com for each package: **Settings > Trusted publishing > GitHub Actions**, with the owner `jaduichirag`, the repository `qa-initializr`, the workflow `release.yml` and the environment `npm`.
+
+To publish by hand instead:
 
 ```
 npm login
@@ -325,7 +336,7 @@ npm publish --workspace packages/playwright-initializr
 npm publish --workspace packages/selenium-initializr
 ```
 
-Before each publish, npm builds both tools and runs the tests. To see exactly what would be uploaded, add `--dry-run`. For a new release, raise `version` in both `packages/*-initializr/package.json` files first.
+Before each publish by hand, npm builds both tools and runs the tests. To see exactly what would be uploaded, add `--dry-run`.
 
 ## Publishing the VS Code extension
 

@@ -1,0 +1,49 @@
+name: release
+
+# Publishes playwright-initializr and selenium-initializr to npm when a version tag
+# such as v0.5.1 is pushed. Raise the version in both package.json files first.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      # npm trusted publishing: the workflow proves who it is to npm, so no token is stored.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - run: npm install --global npm@latest
+      - run: npm ci
+
+      - name: Check the tag matches both versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME#v}"
+          for p in playwright-initializr selenium-initializr; do
+            v=$(node -p "require('./packages/$p/package.json').version")
+            if [ "$v" != "$tag" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match $p version $v. Raise the version in packages/$p/package.json."
+              exit 1
+            fi
+          done
+
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+
+      # Build and tests ran above, so the prepublishOnly script is skipped.
+      - run: npm publish --workspace playwright-initializr --ignore-scripts
+      - run: npm publish --workspace selenium-initializr --ignore-scripts

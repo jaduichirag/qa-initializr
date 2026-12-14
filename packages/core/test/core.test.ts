@@ -1108,6 +1108,8 @@ describe('failure hints', () => {
   it('explain the common reasons a step fails', () => {
     const cases: [string, string, string, RegExp][] = [
       ['npx', 'Error: browserType.launch: spawn UNKNOWN\nCall log:', 'win32', /Smart App Control/],
+      ['npx', 'Error: browserType.launch: Host system is missing dependencies!\n  brotlidec.dll', 'win32', /install --force webkit/],
+      ['npx', 'Error: browserType.launch: Host system is missing dependencies!', 'linux', /install-deps/],
       ['npm', 'Error: Unable to obtain browser driver.', 'linux', /browser could not start/],
       ['npx', "Error: browserType.launch: Executable doesn't exist at C:\\Users\\me\\AppData\\Local\\ms-playwright\\chromium-1/chrome.exe", 'win32', /npx playwright install/],
       ['mvn', "'mvn' is not recognized as an internal or external command,", 'win32', /Maven .*Install Java and Maven/],
@@ -1119,6 +1121,14 @@ describe('failure hints', () => {
     ];
     for (const [command, output, platform, expected] of cases)
       assert.match(failureHint(cmd(command), output, platform) ?? '', expected, output);
+  });
+  it('name every reason when browsers fail for different reasons, and say when others passed', () => {
+    const output = 'Error: browserType.launch: spawn UNKNOWN\nError: browserType.launch: Host system is missing dependencies!\n  2 failed\n  1 passed (4.4s)';
+    const hint = failureHint(cmd('npx'), output, 'win32') ?? '';
+    assert.match(hint, /Smart App Control/);
+    assert.match(hint, /install --force webkit/);
+    assert.match(hint, /passed in the other browsers/);
+    assert.doesNotMatch(failureHint(cmd('npx'), 'Error: browserType.launch: spawn UNKNOWN\n  1 failed', 'win32') ?? '', /other browsers/);
   });
   it('say nothing when the cause is not clear', () => {
     assert.equal(failureHint(cmd('npm'), '  1 failed\n    expect(received).toBe(expected)', 'win32'), undefined);

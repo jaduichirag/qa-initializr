@@ -956,6 +956,18 @@ function exportConfig() {
   setStatus('Saved qa-standard.json. Share it so your team starts from the same setup.', 'ok');
 }
 
+/**
+ * True, with a banner, while a command is still running. Run buttons that are added later,
+ * such as Install and run tests under the test cases, stay clickable, so each run checks this
+ * first: a second click would reset the checklist of the run that is still going.
+ */
+function stillRunning() {
+  if (!state.busy)
+    return false;
+  showBanner('A command is still running. Wait for it to finish, then try again.');
+  return true;
+}
+
 function setBusy(busy) {
   state.busy = busy;
   for (const id of ['zip-button', 'create-button', 'install-button', 'import-button', 'git-button', 'editor-run'])
@@ -999,7 +1011,7 @@ async function downloadZip() {
 }
 
 async function createProject(install) {
-  if (!checkName())
+  if (stillRunning() || !checkName())
     return;
   setBusy(true);
   const output = $('output');
@@ -1278,6 +1290,8 @@ function toolsNotice(missingTools) {
 
 /** Installs Java and Maven, then looks at the project again. */
 async function installJava() {
+  if (stillRunning())
+    return;
   setBusy(true);
   selectTab('output');
   $('output').textContent = '';
@@ -1338,6 +1352,8 @@ function scanSummary(project) {
 
 /** Runs only the test command of a project whose packages are installed. */
 async function runTestsOnly(dir, label, testCommand) {
+  if (stillRunning())
+    return;
   setBusy(true);
   selectTab('output');
   $('output').textContent = '';
@@ -1360,6 +1376,8 @@ async function runTestsOnly(dir, label, testCommand) {
 }
 
 async function updateImported(project, card) {
+  if (stillRunning())
+    return;
   setBusy(true);
   try {
     const result = await (await api('/api/import/update', { projectDir: project.dir })).json();
@@ -1375,6 +1393,8 @@ async function updateImported(project, card) {
 }
 
 async function runImported(project) {
+  if (stillRunning())
+    return;
   setBusy(true);
   selectTab('output');
   $('output').textContent = '';
@@ -1515,6 +1535,8 @@ async function saveBaseUrl(input, button) {
 
 /** Runs the tests from the home, with the browser and "show the browser" choices. */
 async function runFromHome(install) {
+  if (stillRunning())
+    return;
   const { project } = state.home;
   const browser = $('home-browser')?.value || '';
   const headed = !!$('home-headed')?.checked;

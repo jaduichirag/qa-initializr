@@ -61,6 +61,11 @@ const toolNames: Record<string, string> = {
   npm: 'Node.js', npx: 'Node.js', node: 'Node.js',
 };
 
+/** Whether some tests passed, as Playwright and Mocha report it, such as "3 passed" or "3 passing". */
+function passedSome(output: string): boolean {
+  return /^\s*[1-9]\d* (passed|passing)\b/m.test(output);
+}
+
 /**
  * Explains the most common reasons a setup or test command fails, in one line,
  * from the command's output. Returns undefined when the cause is not clear.
@@ -80,10 +85,22 @@ export function failureHint(command: PlannedCommand, output: string, platform: s
     return 'The Playwright browsers are not downloaded. Run "npx playwright install" (or "playwright install" for Python, Java and C#) and try again.';
   if (/was blocked by your organization's Device Guard policy|blocked by (Smart App Control|App Control)|This app has been blocked/i.test(output))
     return 'Windows blocked a program that this step needs (Smart App Control or a Device Guard policy). In Windows Security, check App & browser control and Protection history, or ask your IT team, then try again.';
-  if (/browserType\.launch: spawn (UNKNOWN|EPERM|EACCES)|Unable to obtain browser driver|selenium-manager[^\n]*(UNKNOWN|EPERM|EACCES|Access is denied)|SessionNotCreated/i.test(output))
-    return platform === 'win32'
-      ? 'The project is set up, but the browser could not start: Windows or security software stopped it. In Windows Security, check App & browser control (Smart App Control) and Protection history, then run the tests again.'
-      : 'The project is set up, but the browser could not start. Check that the browser is installed and that security software allows it, then run the tests again.';
+  const blocked = /browserType\.launch: spawn (UNKNOWN|EPERM|EACCES)|Unable to obtain browser driver|selenium-manager[^\n]*(UNKNOWN|EPERM|EACCES|Access is denied)|SessionNotCreated/i.test(output);
+  // Playwright checks the libraries a browser needs before it starts it.
+  const missingLibraries = /browserType\.launch: Host system is missing dependencies/i.test(output);
+  if (blocked || missingLibraries) {
+    const hints = ['The project is set up, but a browser could not start.'];
+    if (blocked)
+      hints.push(platform === 'win32'
+        ? 'Windows or security software stopped it: in Windows Security, check App & browser control (Smart App Control) and Protection history.'
+        : 'Check that the browser is installed and that security software allows it.');
+    if (missingLibraries)
+      hints.push(platform === 'win32'
+        ? 'Some files of a Playwright browser are missing (often WebKit): run "npx playwright install --force webkit" (or "playwright install --force webkit"), and check that security software did not remove them.'
+        : 'The system is missing libraries that a Playwright browser needs: run "sudo npx playwright install-deps" (or "playwright install-deps").');
+    hints.push(passedSome(output) ? 'The tests passed in the other browsers. Then run the tests again.' : 'Then run the tests again.');
+    return hints.join(' ');
+  }
   if (/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|getaddrinfo|Could not resolve host|Could not transfer artifact|Unable to load the service index|Connection timed out|network is unreachable/i.test(output))
     return 'A download failed because the network could not be reached. Check the internet connection or the proxy settings (HTTPS_PROXY), and try again.';
   return undefined;

@@ -2,6 +2,17 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
+## 0.5.1
+
+### Fixed
+
+- **Run buttons** that the page adds later, such as **Install and run tests** under the test cases, no longer start a second run while one is going. A second click used to reset the checklist and mark its first step as failed while the first run went on.
+- When browsers cannot start, the hint now names every reason (blocked by security software, missing WebKit files or system libraries) and says when the tests passed in the other browsers.
+
+### Releases
+
+- Releases are staged on npm from a version tag by a GitHub Actions workflow with trusted publishing, and go live once approved with 2FA.
+
 ## 0.5.0
 
 ### Design patterns in every language

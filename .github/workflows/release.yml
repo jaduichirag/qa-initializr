@@ -1,7 +1,8 @@
 name: release
 
-# Publishes playwright-initializr and selenium-initializr to npm when a version tag
+# Stages playwright-initializr and selenium-initializr on npm when a version tag
 # such as v0.5.1 is pushed. Raise the version in both package.json files first.
+# A staged version goes live only after it is approved on npmjs.com with 2FA.
 on:
   push:
     tags: ['v*']
@@ -23,7 +24,7 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      # Trusted publishing needs npm 11.5.1 or newer.
+      # Trusted publishing and npm stage need a recent npm.
       - run: npm install --global npm@latest
       - run: npm ci
 
@@ -45,5 +46,5 @@ jobs:
       - run: npm test
 
       # Build and tests ran above, so the prepublishOnly script is skipped.
-      - run: npm publish --workspace playwright-initializr --ignore-scripts
-      - run: npm publish --workspace selenium-initializr --ignore-scripts
+      - run: npm stage publish --workspace playwright-initializr --ignore-scripts
+      - run: npm stage publish --workspace selenium-initializr --ignore-scripts

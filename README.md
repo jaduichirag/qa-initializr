@@ -60,12 +60,22 @@ Pick how the tests are organized. Each pattern creates its own folders and files
 | Pattern | What you get |
 |---|---|
 | Page Object Model | `pages/` with one class per page, `tests/` that use them |
-| Data-driven | `test-data/` with JSON and CSV rows, `utils/dataReader`, one test per row |
+| Data-driven | `test-data/` with JSON and CSV rows, a data reader, one test per row |
 | Keyword-driven | `test-cases/` as CSV keyword tables (open, type, click, verifyText), `object-repository/locators.json`, `keywords/` |
 | Hybrid | page objects + business keywords + test data + CSV test cases |
-| BDD (Gherkin) | `features/*.feature`, `steps/`, page objects, run with playwright-bdd |
+| BDD (Gherkin) | `features/*.feature`, step definitions, page objects |
 
-All five are available for Playwright TypeScript and JavaScript. The other languages have Page Object Model today; their other patterns are coming next. In `qa-standard.json` the choice is the `pattern` field, and a team standard can lock it.
+All five are available in every language, for Playwright and Selenium. Each language uses its usual tools:
+
+| Language | Test data | BDD runner |
+|---|---|---|
+| TypeScript, JavaScript | csv-parse | playwright-bdd (Playwright), Cucumber (Selenium) |
+| Python | the standard library | pytest-bdd |
+| Java | Jackson | Cucumber, started from JUnit, so `mvn test` runs it |
+| C# | System.Text.Json | Reqnroll with NUnit |
+| Ruby | the csv gem | Cucumber (`bundle exec cucumber`) |
+
+Keyword-driven tables and BDD steps share one list of keywords in every language, so the same CSV table or feature file runs anywhere. Test cases that you write in the page are added in the project's pattern too: a data file with a test that reads it, a keyword table, or a scenario. In `qa-standard.json` the choice is the `pattern` field, and a team standard can lock it.
 
 ## Empty framework or samples
 
@@ -281,7 +291,6 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 
 ## Planned features
 
-- **VS Code:** the check against a team standard as a command, with its findings in the Problems panel.
 - **JetBrains IDEs and Visual Studio:** plugins, if people ask for them.
 
 ## Release plan

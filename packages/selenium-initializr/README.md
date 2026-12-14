@@ -18,7 +18,7 @@ Needs Node.js 20 or newer.
 | JavaScript, TypeScript | Mocha |
 | Ruby | RSpec |
 
-Every project uses the Page Object Model: a `pages/` folder with a base page, a driver setup for Chrome, Firefox and Edge, and tests that use the pages. More design patterns are coming.
+Every project has a `pages/` folder with a base page and a driver setup for Chrome, Firefox and Edge. Pick a design pattern for the tests: Page Object Model, Data-driven (JSON and CSV rows), Keyword-driven (CSV keyword tables and an object repository), Hybrid, or BDD with Gherkin feature files (Cucumber, pytest-bdd or Reqnroll).
 
 ## What else it does
 

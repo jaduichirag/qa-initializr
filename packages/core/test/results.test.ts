@@ -120,6 +120,32 @@ rspec ./spec/login_spec.rb:12 # Login logs in
     assert.deepEqual(r.failures, [{ name: 'Login logs in (./spec/login_spec.rb:12)', message: "expect(page.status).to eq('Welcome')" }]);
   });
 
+  it('reads cucumber in BDD projects, from cucumber-js and Ruby', () => {
+    const js = `Failures:
+
+1) Scenario: Wrong password is rejected # features/login.feature:9
+   ✔ Before # steps/world.ts:15
+   ✖ Then I see the message "Wrong" # steps/loginSteps.ts:16
+
+5 scenarios (1 failed, 1 undefined, 3 passed)
+34 steps (1 failed, 1 undefined, 2 skipped, 30 passed)
+0m12.345s (executing steps: 0m12.001s)
+`;
+    const r = parseResults(js, 'mocha')!;
+    assert.deepEqual([r.passed, r.failed, r.skipped, r.duration], [3, 2, 0, '0m12.345s']);
+    assert.deepEqual(r.failures.map(f => f.name), ['Wrong password is rejected (features/login.feature:9)']);
+    const rb = `Failing Scenarios:
+cucumber features/login.feature:9 # Scenario: Wrong password is rejected
+
+5 scenarios (1 failed, 4 passed)
+34 steps (1 failed, 33 passed)
+0m4.210s
+`;
+    const r2 = parseResults(rb, 'rspec')!;
+    assert.deepEqual([r2.passed, r2.failed, r2.duration], [4, 1, '0m4.210s']);
+    assert.deepEqual(r2.failures.map(f => f.name), ['Wrong password is rejected (features/login.feature:9)']);
+  });
+
   it('says nothing when there is no summary', () => {
     assert.equal(parseResults('npm ERR! missing script: test', 'playwright'), null);
     assert.equal(parseResults('', 'maven'), null);

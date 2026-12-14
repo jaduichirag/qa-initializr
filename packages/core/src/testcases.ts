@@ -2794,7 +2794,7 @@ const helperExtras = {
 `,
 };
 
-const helpers = {
+export const helpers = {
   seleniumJava: `package com.example.pages;
 
 import org.openqa.selenium.By;
@@ -3526,7 +3526,7 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
   const node = config.language === 'typescript' || config.language === 'javascript';
   const ts = config.language === 'typescript';
   const ext = ts ? 'ts' : 'js';
-  if (config.framework === 'playwright' && node && (config.pattern === 'bdd' || config.pattern === 'keyword-driven'))
+  if (config.pattern === 'bdd' || config.pattern === 'keyword-driven')
     return [];
   const elements = [...library.elements.values()];
   const methods = [...library.methods.values()];
@@ -3717,7 +3717,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
   };
   const node = config.language === 'typescript' || config.language === 'javascript';
   // Tables (keyword-driven rows, BDD feature files) turn If and Save text into notes too.
-  const table = config.framework === 'playwright' && node && (config.pattern === 'bdd' || config.pattern === 'keyword-driven');
+  const table = config.pattern === 'bdd' || config.pattern === 'keyword-driven';
   const skipped = testCases.filter(c => table ? tableSteps(c.steps).some(s => s.action === 'note') : hasNotes(c)).length;
   if (skipped)
     notes.push(`${skipped === 1 ? 'One test case has' : `${skipped} test cases have`} notes that still need code, so ${skipped === 1 ? 'it is' : 'they are'} marked to skip until you replace the notes with steps.`);
@@ -3725,158 +3725,105 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
   const ts = config.language === 'typescript';
   const ext = ts ? 'ts' : 'js';
 
-  if (config.framework === 'playwright' && node) {
-    if (config.pattern === 'keyword-driven') {
-      const repoPath = 'object-repository/locators.json';
-      let repository: Record<string, unknown> = {};
-      try {
-        repository = JSON.parse(existing(repoPath) ?? '{}');
-      } catch {
-        notes.push(`${repoPath} is not valid JSON, so the new locators are in a new file instead. Copy them into it.`);
-      }
-      const added: Record<string, unknown> = {};
-      for (const testCase of testCases) {
-        const slug = slugOf(testCase.title);
-        const names = new Map<string, string>();
-        const rows = ['keyword,target,value,description'];
-        /** The name of an element in the object repository, added the first time it is used. */
-        const nameOf = (target: string) => {
-          let name = names.get(target) ?? '';
-          if (!name) {
-            // A named element keeps its name, shared by all test cases.
-            if (isElement(target)) {
-              name = elementCode('pw-js', elementOf(target)!);
-              names.set(target, name);
-              added[name] = elementDef(target);
-              return name;
-            }
-            const base = `${slug}.${camelOf(parseTarget(target).value || parseTarget(target).role || 'element')}`;
-            name = base;
-            for (let n = 2; name in repository || name in added; n++)
-              name = `${base}${n}`;
+  if (config.pattern === 'keyword-driven') {
+    const repoPath = 'object-repository/locators.json';
+    let repository: Record<string, unknown> = {};
+    try {
+      repository = JSON.parse(existing(repoPath) ?? '{}');
+    } catch {
+      notes.push(`${repoPath} is not valid JSON, so the new locators are in a new file instead. Copy them into it.`);
+    }
+    const added: Record<string, unknown> = {};
+    for (const testCase of testCases) {
+      const slug = slugOf(testCase.title);
+      const names = new Map<string, string>();
+      const rows = ['keyword,target,value,description'];
+      /** The name of an element in the object repository, added the first time it is used. */
+      const nameOf = (target: string) => {
+        let name = names.get(target) ?? '';
+        if (!name) {
+          // A named element keeps its name, shared by all test cases.
+          if (isElement(target)) {
+            name = elementCode('pw-js', elementOf(target)!);
             names.set(target, name);
             added[name] = elementDef(target);
+            return name;
           }
-          return name;
-        };
-        tableSteps(testCase.steps).forEach(step => {
-          let targetName = step.target ? nameOf(step.target) : '';
-          if (step.action === 'note') {
-            rows.push(['note', '', '', `TODO: ${step.value}`].map(csvCell).join(','));
-            return;
-          }
-          const keyword = step.action === 'expectText' && !step.target ? 'verifyContains' : keywordOf[step.action]!;
-          if (step.action === 'dragTo') {
-            rows.push([keyword, targetName, nameOf(step.value ?? ''), describeStep(step)].map(csvCell).join(','));
-            return;
-          }
-          if ((step.action === 'expectText' || step.action === 'waitText') && !step.target) {
-            const bodyName = `${slug}.page`;
-            added[bodyName] = { css: 'body' };
-            targetName = bodyName;
-          }
-          rows.push([keyword, targetName, step.value ?? '', describeStep(step)].map(csvCell).join(','));
-        });
-        add(free(n => `test-cases/${slug}${n ? `-${n}` : ''}.csv`), rows.join('\n') + '\n');
-      }
-      add(repoPath, JSON.stringify({ ...repository, ...added }, null, 2) + '\n');
-      const actions = existing(`keywords/actions.${ext}`);
-      if (actions !== null) {
-        const used = new Set(testCases.flatMap(c => tableSteps(c.steps).map(s => s.action === 'expectText' ? 'verifyContains' : keywordOf[s.action])).filter(Boolean) as string[]);
-        const missing = [...used].filter(k => !new RegExp(`\\b${k}\\s*:`).test(actions));
-        if (missing.length)
-          notes.push(`keywords/actions.${ext} does not have these keywords yet: ${missing.join(', ')}. Add them there, or the rows that use them fail.`);
-      }
-      if (testCases.some(c => tableSteps(c.steps).some(s => s.action === 'note')))
-        notes.push('Rows with the keyword "note" are steps that still need a keyword. Replace them before you run the tests.');
-      return { files, notes };
-    }
-
-    if (config.pattern === 'bdd') {
-      helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I take a screenshot \{string\}/, snippet: bddExtraSteps(ts), at: 'file-end' });
-      for (const testCase of testCases) {
-        const steps = tableSteps(testCase.steps).map(resolvedStep);
-        const lines = [`Feature: ${comment(testCase.title)}`, '', ...(steps.some(s => s.action === 'note') ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
-        let first = true;
-        let previous = '';
-        for (const step of steps) {
-          let line = gherkinStep(step, first);
-          // Given ... When ... And ... Then ... And ...
-          const keyword = /^(Given|When|Then|And)\b/.exec(line)?.[1] ?? '';
-          if (keyword && keyword === previous)
-            line = line.replace(keyword, 'And');
-          else if (keyword && keyword !== 'And')
-            previous = keyword;
-          lines.push(`    ${line}`);
-          if (step.action !== 'note')
-            first = false;
+          const base = `${slug}.${camelOf(parseTarget(target).value || parseTarget(target).role || 'element')}`;
+          name = base;
+          for (let n = 2; name in repository || name in added; n++)
+            name = `${base}${n}`;
+          names.set(target, name);
+          added[name] = elementDef(target);
         }
-        add(free(n => `features/${slugOf(testCase.title)}${n ? `-${n}` : ''}.feature`), lines.join('\n') + '\n');
-      }
-      return { files, notes };
+        return name;
+      };
+      tableSteps(testCase.steps).forEach(step => {
+        let targetName = step.target ? nameOf(step.target) : '';
+        if (step.action === 'note') {
+          rows.push(['note', '', '', `TODO: ${step.value}`].map(csvCell).join(','));
+          return;
+        }
+        const keyword = step.action === 'expectText' && !step.target ? 'verifyContains' : keywordOf[step.action]!;
+        if (step.action === 'dragTo') {
+          rows.push([keyword, targetName, nameOf(step.value ?? ''), describeStep(step)].map(csvCell).join(','));
+          return;
+        }
+        if ((step.action === 'expectText' || step.action === 'waitText') && !step.target) {
+          const bodyName = `${slug}.page`;
+          added[bodyName] = { css: 'body' };
+          targetName = bodyName;
+        }
+        rows.push([keyword, targetName, step.value ?? '', describeStep(step)].map(csvCell).join(','));
+      });
+      add(free(n => `test-cases/${slug}${n ? `-${n}` : ''}.csv`), rows.join('\n') + '\n');
     }
-
-    if (config.pattern === 'data-driven') {
-      for (const testCase of testCases) {
-        const slug = slugOf(testCase.title);
-        const row: Record<string, string> = {};
-        const fieldOf = new Map<TestStep, string>();
-        const scopes = variablesOf(testCase.steps);
-        testCase.steps.forEach((step, i) => {
-          if (!['fill', 'select', 'expectText', 'expectValue'].includes(step.action))
-            return;
-          // A value with ${item} or a saved text changes as the test runs, so it is not data.
-          if ([...(step.value ?? '').matchAll(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g)].some(m => scopes[i].scope.has(m[1])))
-            return;
-          const target = step.target ? parseTarget(step.target) : null;
-          const base = camelOf(target ? (target.value || target.role || `value ${i + 1}`) : `text ${i + 1}`);
-          let field = base;
-          for (let n = 2; field in row; n++)
-            field = `${base}${n}`;
-          row[field] = step.value ?? '';
-          fieldOf.set(step, field);
-        });
-        const dataFile = free(n => `test-data/${slug}${n ? `-${n}` : ''}.json`);
-        add(dataFile, JSON.stringify([row], null, 2) + '\n');
-        const fileName = dataFile.slice('test-data/'.length);
-        const steps = dialogsFirst(testCase.steps);
-        const roots = pwRoots(steps, 'js', 'page');
-        const body = writeSteps(steps, {
-          lang: 'js',
-          condition: pwCondition('js', 'page', roots),
-          step: (step, scope, k) => {
-            const field = fieldOf.get(step);
-            const copy = { ...step, value: '\u0000' };
-            if (dialogIds.has(step))
-              dialogIds.set(copy, dialogIds.get(step)!);
-            const code = field ? pwJsStep(copy, undefined, 'page', roots[k]).replace(js('\u0000'), `row.${field}`) : pwJsStep(step, scope, 'page', roots[k]);
-            // The step name shows the value of this row, not the value the test case was written with.
-            const name = field
-              ? '`' + describeStep({ ...step, value: '\u0000' }).replace(/[`\\]|\$\{/g, m => `\\${m}`).replace('\u0000', `\${row.${field}}`) + '`'
-              : textExpr('js', describeStep(step), scope);
-            return step.action === 'note' || dialogIds.has(step) ? code : inTestStep(name, code) + dialogWait('js', step);
-          },
-        }, '    ');
-        const type = ts ? `\n\ninterface Row {\n${Object.keys(row).map(k => `  ${k}: string;`).join('\n')}\n}` : '';
-        let imports = ts
-          ? `import { test, expect } from '@playwright/test';\nimport { readJson } from '../utils/dataReader';`
-          : `const { test, expect } = require('@playwright/test');\nconst { readJson } = require('../utils/dataReader');`;
-        imports += nodeLibraryImports(ts, testCase.steps);
-        add(free(n => `tests/${slug}${n ? `-${n}` : ''}.data.spec.${ext}`), `${imports}${type}
-
-// The test runs once for each row in test-data/${fileName}. Add rows there to test more data.
-const rows = readJson${ts ? '<Row[]>' : ''}(${js(fileName)});
-
-for (const [index, row] of rows.entries()) {
-  test(${js(testCase.title)} + (rows.length > 1 ? \` (row \${index + 1})\` : ''), async ({ page }) => {${hasNotes(testCase) ? `\n    test.fixme(true, ${js(needsCodeReason)});` : ''}
-${body}
-  });
-}
-`);
-      }
-      return { files, notes };
+    add(repoPath, JSON.stringify({ ...repository, ...added }, null, 2) + '\n');
+    const actionsPath = keywordsFile(config);
+    const actions = existing(actionsPath);
+    if (actions !== null) {
+      const used = new Set(testCases.flatMap(c => tableSteps(c.steps).map(s => s.action === 'expectText' ? 'verifyContains' : keywordOf[s.action])).filter(Boolean) as string[]);
+      // A keyword is a key (open:), a quoted name ("open") or a case of a switch.
+      const missing = [...used].filter(k => !new RegExp(`\\b${k}\\s*:|(["'])${k}\\1`).test(actions));
+      if (missing.length)
+        notes.push(`${actionsPath} does not have these keywords yet: ${missing.join(', ')}. Add them there, or the rows that use them fail.`);
     }
+    if (testCases.some(c => tableSteps(c.steps).some(s => s.action === 'note')))
+      notes.push('Rows with the keyword "note" are steps that still need a keyword. Replace them before you run the tests.');
+    return { files, notes };
+  }
 
+  if (config.pattern === 'bdd') {
+    // Playwright Test in TypeScript and JavaScript gets its common steps with the first test case;
+  // the other languages have them from the start.
+  if (config.framework === 'playwright' && node)
+    helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I take a screenshot \{string\}/, snippet: bddExtraSteps(ts), at: 'file-end' });
+    for (const testCase of testCases) {
+      const steps = tableSteps(testCase.steps).map(resolvedStep);
+      const lines = [`Feature: ${comment(testCase.title)}`, '', ...(steps.some(s => s.action === 'note') ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
+      let first = true;
+      let previous = '';
+      for (const step of steps) {
+        let line = gherkinStep(step, first);
+        // Given ... When ... And ... Then ... And ...
+        const keyword = /^(Given|When|Then|And)\b/.exec(line)?.[1] ?? '';
+        if (keyword && keyword === previous)
+          line = line.replace(keyword, 'And');
+        else if (keyword && keyword !== 'And')
+          previous = keyword;
+        lines.push(`    ${line}`);
+        if (step.action !== 'note')
+          first = false;
+      }
+      add(free(n => `features/${slugOf(testCase.title)}${n ? `-${n}` : ''}.feature`), lines.join('\n') + '\n');
+    }
+    return { files, notes };
+  }
+
+  if (config.pattern === 'data-driven')
+    return dataDrivenFiles(config, combo, testCases, existing, free, add, { files, notes });
+
+  if (config.framework === 'playwright' && node) {
     // Page objects, hybrid: one spec file per test case, with a test.step for each step.
     for (const testCase of testCases) {
       const steps = dialogsFirst(testCase.steps);
@@ -4194,12 +4141,208 @@ end
 }
 
 /**
+ * The values of a test case that become test data: what it fills in, selects and expects, each
+ * in a field named after its element. Values with ${item} or a saved text change as the test
+ * runs, so they stay in the code.
+ */
+function dataRowOf(testCase: TestCase): { row: Record<string, string>, fieldOf: Map<TestStep, string> } {
+  const row: Record<string, string> = {};
+  const fieldOf = new Map<TestStep, string>();
+  const scopes = variablesOf(testCase.steps);
+  testCase.steps.forEach((step, i) => {
+    if (!['fill', 'select', 'expectText', 'expectValue'].includes(step.action))
+      return;
+    if ([...(step.value ?? '').matchAll(/\$\{([A-Za-z][A-Za-z0-9_]*)\}/g)].some(m => scopes[i].scope.has(m[1])))
+      return;
+    const target = step.target ? parseTarget(step.target) : null;
+    const base = camelOf(target ? (target.value || target.role || `value ${i + 1}`) : `text ${i + 1}`);
+    let field = base;
+    for (let n = 2; field in row; n++)
+      field = `${base}${n}`;
+    row[field] = step.value ?? '';
+    fieldOf.set(step, field);
+  });
+  return { row, fieldOf };
+}
+
+/** The language of the step code of a project. */
+function langOf(config: ProjectConfig): Lang {
+  return ({ typescript: 'js', javascript: 'js', python: 'py', java: 'java', csharp: 'cs', ruby: 'rb' } as Record<string, Lang>)[config.language];
+}
+
+/**
+ * Data-driven tests: each test case gets a JSON file in test-data/ with its values, and a test
+ * that runs once for each row of it. Playwright Test in TypeScript and JavaScript writes its own
+ * tests; the other languages take the page object test and read the values from the row.
+ */
+function dataDrivenFiles(config: ProjectConfig, combo: Combo, testCases: TestCase[], existing: (path: string) => string | null,
+    free: (make: (suffix: string) => string) => string, add: (path: string, content: string) => void, result: GeneratedTests): GeneratedTests {
+  const { files, notes } = result;
+  const ts = config.language === 'typescript';
+  const ext = ts ? 'ts' : 'js';
+  if (config.framework === 'playwright' && (config.language === 'typescript' || config.language === 'javascript')) {
+    for (const testCase of testCases) {
+      const slug = slugOf(testCase.title);
+      const { row, fieldOf } = dataRowOf(testCase);
+      const dataFile = free(n => `test-data/${slug}${n ? `-${n}` : ''}.json`);
+      add(dataFile, JSON.stringify([row], null, 2) + '\n');
+      const fileName = dataFile.slice('test-data/'.length);
+      const steps = dialogsFirst(testCase.steps);
+      const roots = pwRoots(steps, 'js', 'page');
+      const body = writeSteps(steps, {
+        lang: 'js',
+        condition: pwCondition('js', 'page', roots),
+        step: (step, scope, k) => {
+          const field = fieldOf.get(step);
+          const copy = { ...step, value: '\u0000' };
+          if (dialogIds.has(step))
+            dialogIds.set(copy, dialogIds.get(step)!);
+          const code = field ? pwJsStep(copy, undefined, 'page', roots[k]).replace(js('\u0000'), `row.${field}`) : pwJsStep(step, scope, 'page', roots[k]);
+          // The step name shows the value of this row, not the value the test case was written with.
+          const name = field
+            ? '`' + describeStep({ ...step, value: '\u0000' }).replace(/[`\\]|\$\{/g, m => `\\${m}`).replace('\u0000', `\${row.${field}}`) + '`'
+            : textExpr('js', describeStep(step), scope);
+          return step.action === 'note' || dialogIds.has(step) ? code : inTestStep(name, code) + dialogWait('js', step);
+        },
+      }, '    ');
+      const type = ts ? `\n\ninterface Row {\n${Object.keys(row).map(k => `  ${k}: string;`).join('\n')}\n}` : '';
+      let imports = ts
+        ? `import { test, expect } from '@playwright/test';\nimport { readJson } from '../utils/dataReader';`
+        : `const { test, expect } = require('@playwright/test');\nconst { readJson } = require('../utils/dataReader');`;
+      imports += nodeLibraryImports(ts, testCase.steps);
+      add(free(n => `tests/${slug}${n ? `-${n}` : ''}.data.spec.${ext}`), `${imports}${type}
+
+// The test runs once for each row in test-data/${fileName}. Add rows there to test more data.
+const rows = readJson${ts ? '<Row[]>' : ''}(${js(fileName)});
+
+for (const [index, row] of rows.entries()) {
+  test(${js(testCase.title)} + (rows.length > 1 ? \` (row \${index + 1})\` : ''), async ({ page }) => {${hasNotes(testCase) ? `\n    test.fixme(true, ${js(needsCodeReason)});` : ''}
+${body}
+  });
+}
+`);
+    }
+    return result;
+  }
+  const lang = langOf(config);
+  const sentinel = (field: string) => `\u0000${field}\u0000`;
+  for (const testCase of testCases) {
+    const { row, fieldOf } = dataRowOf(testCase);
+    const dataFile = free(n => `test-data/${slugOf(testCase.title)}${n ? `-${n}` : ''}.json`);
+    add(dataFile, JSON.stringify([row], null, 2) + '\n');
+    const fileName = dataFile.slice('test-data/'.length);
+    // The page object test, with a marker for each value from the row.
+    const marked: TestCase = { title: testCase.title, steps: testCase.steps.map(step => fieldOf.has(step) ? { ...step, value: sentinel(fieldOf.get(step)!) } : step) };
+    const seen = (path: string) => files.find(f => f.path.toLowerCase() === path.toLowerCase())?.content ?? existing(path);
+    const made = testCaseFilesWith({ ...config, pattern: 'pom' }, combo, [marked], seen);
+    for (const note of made.notes) {
+      if (!/still need code/.test(note) && !notes.includes(note))
+        notes.push(note);
+    }
+    for (const file of made.files) {
+      let content = file.content;
+      const isTest = !/(^|\/)(StepsPage|steps_page)\.\w+$/.test(file.path);
+      if (isTest) {
+        for (const field of Object.keys(row)) {
+          const access = lang === 'py' ? `row[${dq(field)}]` : lang === 'java' ? `row.get(${dq(field)})` : lang === 'cs' ? `row[${dq(field)}]` : lang === 'rb' ? `row[${ruby(field)}]` : `row[${js(field)}]`;
+          content = content.split(quoteFor(lang)(sentinel(field))).join(access).split(sentinel(field)).join(`<${field}>`);
+        }
+        content = withRows(lang, content, fileName, testCase.title, ts);
+      }
+      add(file.path, content);
+    }
+  }
+  return result;
+}
+
+/** A page object test made to run once for each row of a data file in test-data/. */
+function withRows(lang: Lang, content: string, fileName: string, title: string, ts: boolean): string {
+  switch (lang) {
+    case 'py': {
+      content = content.replace(/^(def test_\w+\()(.*)(\) -> None:)/m, (_all, a: string, params: string, b: string) =>
+        `@pytest.mark.parametrize("row", read_json(${dq(fileName)}))\n${a}${params}, row: dict[str, str]${b}`);
+      const imports = [...content.matchAll(/^(?:from|import) .*$/gm)];
+      const last = imports[imports.length - 1];
+      const at = last.index! + last[0].length;
+      content = `${content.slice(0, at)}\nfrom utils.data_reader import read_json${content.slice(at)}`;
+      if (!/^import pytest$/m.test(content))
+        content = `import pytest\n${content}`;
+      return `# The test runs once for each row in test-data/${fileName}. Add rows there to test more data.\n${content}`;
+    }
+    case 'java':
+      return content
+        .replace('import org.junit.jupiter.params.provider.MethodSource;', 'import org.junit.jupiter.params.provider.Arguments;\nimport org.junit.jupiter.params.provider.MethodSource;\nimport com.example.support.DataReader;\nimport java.util.List;\nimport java.util.Map;\nimport java.util.stream.Stream;')
+        .replace(/^(class \w+ \{\n)/m, `$1  /** Each browser with each row of test-data/${comment(fileName)}. Add rows there to test more data. */
+  static Stream<Arguments> rows() {
+    List<Map<String, String>> rows = DataReader.readJson(${dq(fileName)});
+    return com.example.support.Settings.browsers().stream().flatMap(browser -> rows.stream().map(row -> Arguments.of(browser, row)));
+  }
+
+`)
+        .replace('@ParameterizedTest(name = "{0}")', '@ParameterizedTest(name = "{0}, row {index}")')
+        .replace('@MethodSource("com.example.support.Settings#browsers")', '@MethodSource("rows")')
+        .replace(/(\n  void \w+\(String \w+)\) \{/, '$1, Map<String, String> row) {');
+    case 'cs':
+      return content
+        .replace(/^(public class \w+\(string \w+\)\n\{\n)/m, `$1    // The rows of test-data/${comment(fileName)}. Add rows there to test more data.
+    public static IEnumerable<TestCaseData> Rows =>
+        DataReader.ReadJson(${dq(fileName)}).Select(row => new TestCaseData(row).SetDescription(${dq(title)}));
+
+`)
+        .replace(/\[Test\(Description = .*\)\]((?:\n    \[.*\])*\n    public (?:async Task|void) \w+)\(\)/, '[TestCaseSource(nameof(Rows))]$1(Dictionary<string, string> row)');
+    case 'rb': {
+      content = content.replace(/^(      )it (.*) do$/m, (_all, indent: string, name: string) =>
+        `${indent}# Runs once for each row of test-data/${comment(fileName)}. Add rows there to test more data.\n${indent}DataReader.read_json(${ruby(fileName)}).each_with_index do |row, index|\n${indent}it ${name} + " (row #{index + 1})" do`);
+      const close = content.lastIndexOf('      end\n    end\n  end\nend');
+      content = `${content.slice(0, close)}      end\n${content.slice(close)}`;
+      return `require_relative '../support/data_reader'\n${content}`;
+    }
+    default: {
+      content = content.replace(/^(    it(?:\.skip)?\()(.*), async \(\) => \{$/m, (_all, a: string, name: string) =>
+        `    for (const [index, row] of rows.entries()) {\n${a}${name} + (rows.length > 1 ? \` (row \${index + 1})\` : ''), async () => {`);
+      const close = content.lastIndexOf('    });\n  });\n}');
+      content = `${content.slice(0, close)}    });\n    }\n${content.slice(close + '    });\n'.length)}`;
+      const read = ts
+        ? `import { readJson } from '../utils/dataReader';\n\n// The test runs once for each row in test-data/${comment(fileName)}. Add rows there to test more data.\nconst rows = readJson<Array<Record<string, string>>>(${js(fileName)});`
+        : `const { readJson } = require('../utils/dataReader');\n\n// The test runs once for each row in test-data/${comment(fileName)}. Add rows there to test more data.\nconst rows = readJson(${js(fileName)});`;
+      return content.replace(/\n\nfor \(const browser of BROWSERS\)/, `\n${read}\n\nfor (const browser of BROWSERS)`);
+    }
+  }
+}
+
+/** The file with the keywords of keyword-driven tables, in the project's language. */
+function keywordsFile(config: ProjectConfig): string {
+  switch (config.language) {
+    case 'python': return 'keywords/actions.py';
+    case 'java': return 'src/test/java/com/example/keywords/Actions.java';
+    case 'csharp': return 'Keywords/Actions.cs';
+    case 'ruby': return 'keywords/actions.rb';
+    default: return `keywords/actions.${config.language === 'typescript' ? 'ts' : 'js'}`;
+  }
+}
+
+/**
  * Files that generated tests need in a project that the tool did not create.
  * Returns what is missing, so the page can say why test cases cannot be added there.
  */
 /** The file of a project that keeps its named elements and methods, to use them again in Project home. */
 export const libraryFileName = 'qa-library.json';
 export const libraryComment = 'The named elements (by page) and methods of the test cases. qa-initializr reads and writes this file.';
+
+/** The files that tests of a pattern use, in languages other than Playwright TypeScript and JavaScript. */
+function patternSupport(config: ProjectConfig): string[] {
+  const ext = config.language === 'typescript' ? 'ts' : 'js';
+  const java = 'src/test/java/com/example';
+  const files: Record<string, Record<string, string[]>> = {
+    python: { 'data-driven': ['utils/data_reader.py'], 'keyword-driven': ['keywords/actions.py', 'keywords/test_cases.py'], bdd: ['steps/common_steps.py'] },
+    java: { 'data-driven': [`${java}/support/DataReader.java`], 'keyword-driven': [`${java}/keywords/Actions.java`, `${java}/keywords/TestCases.java`], bdd: [`${java}/steps/CommonSteps.java`] },
+    csharp: { 'data-driven': ['Support/DataReader.cs'], 'keyword-driven': ['Keywords/Actions.cs', 'Keywords/TestCases.cs'], bdd: ['Steps/CommonSteps.cs'] },
+    ruby: { 'data-driven': ['support/data_reader.rb'], 'keyword-driven': ['keywords/actions.rb', 'keywords/test_cases.rb'], bdd: ['features/step_definitions/common_steps.rb'] },
+    node: { 'data-driven': [`utils/dataReader.${ext}`], 'keyword-driven': [`keywords/actions.${ext}`, `keywords/testCases.${ext}`], bdd: [`steps/commonSteps.${ext}`] },
+  };
+  const lang = config.language === 'typescript' || config.language === 'javascript' ? 'node' : config.language;
+  return files[lang]?.[config.pattern] ?? [];
+}
 
 export function missingSupport(config: ProjectConfig, existing: (path: string) => string | null): string[] {
   const node = config.language === 'typescript' || config.language === 'javascript';
@@ -4227,6 +4370,8 @@ export function missingSupport(config: ProjectConfig, existing: (path: string) =
   } else {
     needed = ['pages/base_page.rb', 'support/driver_factory.rb', 'support/settings.rb'];
   }
+  if (!(node && config.framework === 'playwright'))
+    needed.push(...patternSupport(config));
   return needed.filter(path => existing(path) === null);
 }
 

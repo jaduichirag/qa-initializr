@@ -1,4 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { javaPattern } from './patternsJava.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 const javaRoot = 'src/test/java/com/example';
@@ -29,7 +30,7 @@ function pom(config: ProjectConfig): string {
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <${main.property}>${main.version}</${main.property}>
     <junit.version>${v('org.junit.jupiter:junit-jupiter')}</junit.version>
-${dotenv ? `    <dotenv.version>${v('io.github.cdimascio:dotenv-java')}</dotenv.version>\n` : ''}  </properties>
+${dotenv ? `    <dotenv.version>${v('io.github.cdimascio:dotenv-java')}</dotenv.version>\n` : ''}${patternPackages(config).map(p => `    <${p.property}>${p.version}</${p.property}>\n`).join('')}  </properties>
 
   <dependencies>
     <dependency>
@@ -44,7 +45,7 @@ ${dotenv ? `    <dotenv.version>${v('io.github.cdimascio:dotenv-java')}</dotenv.
       <version>\${junit.version}</version>
       <scope>test</scope>
     </dependency>
-${dotenv ? `    <dependency>
+${patternDependencies(config)}${dotenv ? `    <dependency>
       <groupId>io.github.cdimascio</groupId>
       <artifactId>dotenv-java</artifactId>
       <version>\${dotenv.version}</version>
@@ -68,6 +69,26 @@ ${dotenv ? `    <dependency>
   </build>
 </project>
 `;
+}
+
+/** The packages of the design pattern: Jackson for test data and tables, Cucumber for BDD. */
+function patternPackages(config: ProjectConfig): Array<{ group: string, artifact: string, property: string, version: string }> {
+  return ['com.fasterxml.jackson.core:jackson-databind', 'io.cucumber:cucumber-java']
+    .filter(name => config.packages[name])
+    .map(name => {
+      const [group, artifact] = name.split(':');
+      return { group, artifact, property: `${artifact.split('-')[0]}.version`, version: config.packages[name] };
+    });
+}
+
+function patternDependencies(config: ProjectConfig): string {
+  return patternPackages(config).map(p => `    <dependency>
+      <groupId>${p.group}</groupId>
+      <artifactId>${p.artifact}</artifactId>
+      <version>\${${p.property}}</version>
+      <scope>test</scope>
+    </dependency>
+`).join('');
 }
 
 function settings(config: ProjectConfig): string {
@@ -438,13 +459,18 @@ export function javaFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
     add(`${javaRoot}/support/BrowserFactory.java`, playwrightBrowserFactory);
     add(`${javaRoot}/pages/BasePage.java`, playwrightBasePage);
     add(`${javaRoot}/pages/LoginPage.java`, playwrightLoginPage);
-    add(`${javaRoot}/tests/LoginTest.java`, playwrightLoginTest);
+    if (config.pattern === 'pom')
+      add(`${javaRoot}/tests/LoginTest.java`, playwrightLoginTest);
   } else {
     add(`${javaRoot}/support/DriverFactory.java`, seleniumDriverFactory);
     add(`${javaRoot}/pages/BasePage.java`, seleniumBasePage);
     add(`${javaRoot}/pages/LoginPage.java`, seleniumLoginPage);
-    add(`${javaRoot}/tests/LoginTest.java`, seleniumLoginTest);
+    if (config.pattern === 'pom')
+      add(`${javaRoot}/tests/LoginTest.java`, seleniumLoginTest);
   }
+  const pattern = javaPattern(config);
+  for (const [path, content] of Object.entries(pattern.files))
+    add(path, content);
   if (has(config, 'parallel')) {
     add('src/test/resources/junit-platform.properties', `# Run test classes at the same time. Each test creates its own browser.
 junit.jupiter.execution.parallel.enabled=true
@@ -496,6 +522,7 @@ junit.jupiter.execution.parallel.mode.classes.default=concurrent
       : 'mvn test\n# Set HEADLESS=true to hide the browser.',
     layout: layoutFromFiles(files.map(f => f.path)),
     baseUrlNote: baseUrlNote(config, 'LoginPage.goTo()'),
+    ...(pattern.readme ? { pattern: pattern.readme } : {}),
   }));
   return files;
 }

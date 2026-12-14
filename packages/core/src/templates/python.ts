@@ -1,4 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { pythonPattern } from './patternsPython.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 function addopts(config: ProjectConfig): string[] {
@@ -247,7 +248,13 @@ pythonpath = .
 ${opts.length ? `addopts = ${opts.join(' ')}\n` : ''}`);
   add('conftest.py', playwright ? playwrightConftest(config) : seleniumConftest(config));
   add('pages/__init__.py', '');
-  for (const [path, content] of Object.entries(playwright ? playwrightPages() : seleniumPages()))
+  const pattern = pythonPattern(config);
+  for (const [path, content] of Object.entries(playwright ? playwrightPages() : seleniumPages())) {
+    // The other patterns have tests of their own.
+    if (config.pattern === 'pom' || !path.startsWith('tests/'))
+      add(path, content);
+  }
+  for (const [path, content] of Object.entries(pattern.files))
     add(path, content);
   add('demo-site/login.html', demoLoginPage());
   if (has(config, 'dotenv'))
@@ -304,6 +311,7 @@ ${uploadReport ? `  - task: PublishPipelineArtifact@1
     test: playwright ? 'python -m pytest\npython -m pytest --headed' : 'python -m pytest\n# Set HEADLESS=true to hide the browser.',
     layout: layoutFromFiles(files.map(f => f.path)),
     baseUrlNote: baseUrlNote(config, 'LoginPage.goto()'),
+    ...(pattern.readme ? { pattern: pattern.readme } : {}),
   }));
   return files;
 }

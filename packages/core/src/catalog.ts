@@ -19,8 +19,6 @@ function pattern(id: PatternId, packages: PackageDef[] = []): PatternDef {
   return { id, ...patternInfo[id], packages };
 }
 
-const pomOnly = (): PatternDef[] => [pattern('pom')];
-
 const playwrightNodePatterns = (): PatternDef[] => {
   const csv = () => [pkg('npm', 'csv-parse', '7.0.3', 'Reads CSV files of test data or keywords', true)];
   return [
@@ -31,6 +29,33 @@ const playwrightNodePatterns = (): PatternDef[] => {
     pattern('bdd', [pkg('npm', 'playwright-bdd', '9.2.1', 'Runs Gherkin feature files with Playwright Test', true)]),
   ];
 };
+
+/** Every pattern. Data-driven, keyword-driven and hybrid may need a package that reads files; BDD needs its runner. */
+const allPatterns = (files: PackageDef[], bdd: PackageDef[]): PatternDef[] => [
+  pattern('pom'),
+  pattern('data-driven', files),
+  pattern('keyword-driven', files),
+  pattern('hybrid', files),
+  pattern('bdd', bdd),
+];
+
+const pythonPatterns = () => allPatterns([], [pkg('pypi', 'pytest-bdd', '9.0.1', 'Runs Gherkin feature files with pytest', true)]);
+
+const javaPatterns = () => allPatterns(
+  [pkg('maven', 'com.fasterxml.jackson.core:jackson-databind', '2.23.1', 'Reads JSON test data and the object repository', true)],
+  [pkg('maven', 'io.cucumber:cucumber-java', '8.1.0', 'Runs Gherkin feature files; FeaturesTest starts it from JUnit', true)]);
+
+const dotnetPatterns = () => allPatterns(
+  [],
+  [pkg('nuget', 'Reqnroll.NUnit', '3.3.4', 'Runs Gherkin feature files as NUnit tests', true)]);
+
+const rubyPatterns = () => allPatterns(
+  [pkg('rubygems', 'csv', '3.3.7', 'Reads CSV test data; a bundled gem since Ruby 3.4', true)],
+  [pkg('rubygems', 'cucumber', '12.0.1', 'Runs Gherkin feature files', true)]);
+
+const seleniumNodePatterns = () => allPatterns(
+  [pkg('npm', 'csv-parse', '7.0.3', 'Reads CSV files of test data or keywords', true)],
+  [pkg('npm', '@cucumber/cucumber', '13.3.0', 'Runs Gherkin feature files', true)]);
 
 const ciExtras: ExtraDef[] = [
   { id: 'github-actions', label: 'GitHub Actions', description: 'A workflow that runs the tests on every push and pull request.', packages: [], defaultOn: true },
@@ -137,7 +162,7 @@ export const combos: Combo[] = [
       pkg('pypi', 'pytest-playwright', '0.10.0', 'pytest plugin with page and browser fixtures', true),
       pkg('pypi', 'playwright', '1.66.0', 'Browser automation', true),
     ],
-    patterns: pomOnly(),
+    patterns: pythonPatterns(),
     extras: pythonExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -153,7 +178,7 @@ export const combos: Combo[] = [
       pkg('maven', 'com.microsoft.playwright:playwright', '1.65.2', 'Browser automation; downloads its browsers on first run', true),
       ...mavenPlugins(),
     ],
-    patterns: pomOnly(),
+    patterns: javaPatterns(),
     extras: javaExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -169,7 +194,7 @@ export const combos: Combo[] = [
       pkg('nuget', 'Microsoft.Playwright', '1.65.2', 'Browser automation', true),
       ...nunitPackages(),
     ],
-    patterns: pomOnly(),
+    patterns: dotnetPatterns(),
     extras: csharpExtras(),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
@@ -185,7 +210,7 @@ export const combos: Combo[] = [
       pkg('maven', 'org.seleniumhq.selenium:selenium-java', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       ...mavenPlugins(),
     ],
-    patterns: pomOnly(),
+    patterns: javaPatterns(),
     extras: javaExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -201,7 +226,7 @@ export const combos: Combo[] = [
       pkg('pypi', 'pytest', '9.2.0', 'Test runner', true),
       pkg('pypi', 'selenium', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
     ],
-    patterns: pomOnly(),
+    patterns: pythonPatterns(),
     extras: pythonExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -217,7 +242,7 @@ export const combos: Combo[] = [
       pkg('nuget', 'Selenium.WebDriver', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       ...nunitPackages(),
     ],
-    patterns: pomOnly(),
+    patterns: dotnetPatterns(),
     extras: csharpExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -233,7 +258,7 @@ export const combos: Combo[] = [
       pkg('npm', 'selenium-webdriver', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       pkg('npm', 'mocha', '12.0.3', 'Test runner', true),
     ],
-    patterns: pomOnly(),
+    patterns: seleniumNodePatterns(),
     extras: seleniumNodeExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -254,7 +279,7 @@ export const combos: Combo[] = [
       pkg('npm', '@types/selenium-webdriver', '4.35.7', 'Type definitions for selenium-webdriver', true),
       pkg('npm', '@types/node', '26.6.12', 'Type definitions for Node.js', true),
     ],
-    patterns: pomOnly(),
+    patterns: seleniumNodePatterns(),
     extras: seleniumNodeExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
@@ -270,7 +295,7 @@ export const combos: Combo[] = [
       pkg('rubygems', 'selenium-webdriver', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
       pkg('rubygems', 'rspec', '3.13.2', 'Test framework', true),
     ],
-    patterns: pomOnly(),
+    patterns: rubyPatterns(),
     extras: rubyExtras(),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],

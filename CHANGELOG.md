@@ -4,6 +4,13 @@
 
 ## Unreleased
 
+### Design patterns in every language
+
+- **Data-driven, Keyword-driven, Hybrid and BDD** now work in Python, Java, C# and Ruby, and in Selenium JavaScript and TypeScript, as they did in Playwright TypeScript and JavaScript. Each language uses its usual tools: pytest-bdd, Cucumber (run from JUnit in Java), Reqnroll, Jackson, System.Text.Json and the csv gem.
+- Keyword tables and BDD steps share one list of 40 keywords in every language, so a CSV table or a feature file runs the same anywhere. In Selenium, labels and roles become XPath.
+- **Test cases** that you write in the page are added in the project's pattern in every language: a data file and a test that reads it, a keyword table, or a scenario.
+- Run results read Cucumber's summary in Ruby, JavaScript and TypeScript BDD projects.
+
 ### Projects of your own, in every language
 
 - **Add test cases** now works in Selenium C#, JavaScript, TypeScript and Ruby projects that the tool did not create, as it did for Java and Python. New tests follow the project: its folders and namespaces, its test runner (NUnit, xUnit, MSTest, Mocha or Jest, RSpec), its base class, driver helper or `spec_helper` driver, and ES modules or CommonJS.

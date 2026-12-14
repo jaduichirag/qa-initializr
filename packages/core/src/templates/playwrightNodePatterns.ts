@@ -200,7 +200,7 @@ module.exports = { test, expect: require('@playwright/test').expect };
 
 // ---------- Test data, shared by data-driven and hybrid ----------
 
-function dataReader(ts: boolean): Record<string, string> {
+export function dataReader(ts: boolean): Record<string, string> {
   if (ts) {
     return {
       'utils/dataReader.ts': `import fs from 'node:fs';

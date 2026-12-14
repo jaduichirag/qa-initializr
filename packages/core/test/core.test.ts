@@ -481,10 +481,53 @@ describe('design patterns', () => {
     assert.equal(result.config!.pattern, 'pom');
   });
 
-  it('rejects unknown patterns and patterns a language does not have yet', () => {
+  it('rejects unknown patterns', () => {
     assert.match(withPattern(ts, 'screenplay').errors.join(), /not available/);
+  });
+
+  it('offers all five patterns for every language, with their packages', () => {
+    const bddPackage: Record<string, string> = {
+      'playwright-typescript': 'playwright-bdd', 'playwright-javascript': 'playwright-bdd', 'playwright-python': 'pytest-bdd', 'selenium-python': 'pytest-bdd',
+      'playwright-java': 'io.cucumber:cucumber-java', 'selenium-java': 'io.cucumber:cucumber-java', 'playwright-csharp': 'Reqnroll.NUnit', 'selenium-csharp': 'Reqnroll.NUnit',
+      'selenium-javascript': '@cucumber/cucumber', 'selenium-typescript': '@cucumber/cucumber', 'selenium-ruby': 'cucumber',
+    };
+    for (const combo of combos) {
+      assert.deepEqual(combo.patterns.map(p => p.id), ['pom', 'data-driven', 'keyword-driven', 'hybrid', 'bdd'], combo.id);
+      const bdd = withPattern(combo, 'bdd');
+      assert.deepEqual(bdd.errors, [], combo.id);
+      assert.ok(bdd.config!.packages[bddPackage[combo.id]], `${combo.id} BDD package`);
+    }
     const java = combos.find(c => c.id === 'selenium-java')!;
-    assert.match(withPattern(java, 'bdd').errors.join(), /not available for Java/);
+    assert.ok(withPattern(java, 'data-driven').config!.packages['com.fasterxml.jackson.core:jackson-databind']);
+    assert.equal(withPattern(java, 'pom').config!.packages['com.fasterxml.jackson.core:jackson-databind'], undefined);
+  });
+
+  it('writes the files of each pattern in every language, and BDD runs with Cucumber', () => {
+    const marker: Record<string, RegExp> = {
+      'data-driven': /^test-data\/login\.json$/, 'keyword-driven': /^object-repository\/locators\.json$/,
+      hybrid: /^test-data\/users\.json$/, bdd: /^features\/login\.feature$/,
+    };
+    for (const combo of combos) {
+      for (const pattern of ['data-driven', 'keyword-driven', 'hybrid', 'bdd']) {
+        const config = withPattern(combo, pattern).config!;
+        const plan = buildPlan(config, combo, 'posix');
+        const paths = plan.files.map(f => f.path);
+        assert.ok(paths.some(p => marker[pattern].test(p)), `${combo.id} ${pattern}: ${paths.join(', ')}`);
+        // The page objects stay; the POM login test is replaced by the pattern's tests.
+        // Playwright TypeScript and JavaScript keyword-driven projects have no page objects.
+        if (!(pattern === 'keyword-driven' && ['playwright-typescript', 'playwright-javascript'].includes(combo.id)))
+          assert.ok(paths.some(p => /pages?\/(login_page|LoginPage|login)\.\w+$/i.test(p)), `${combo.id} ${pattern} keeps page objects`);
+        assert.ok(!paths.some(p => /(^|\/)(test_login\.py|LoginTest\.java|LoginTests\.cs|login_spec\.rb|login\.spec\.[jt]s)$/.test(p)), `${combo.id} ${pattern} drops the POM test`);
+        assert.match(plan.files.find(f => f.path === 'README.md')!.content, /## (Data-driven|Keyword-driven|Hybrid|BDD)/, `${combo.id} ${pattern} README`);
+      }
+    }
+    const ruby = combos.find(c => c.id === 'selenium-ruby')!;
+    assert.deepEqual(buildPlan(withPattern(ruby, 'bdd').config!, ruby, 'posix').testCommand.args, ['exec', 'cucumber']);
+    const node = combos.find(c => c.id === 'selenium-typescript')!;
+    assert.match(buildPlan(withPattern(node, 'bdd').config!, node, 'posix').files.find(f => f.path === 'package.json')!.content, /"test": "cucumber-js"/);
+    const cs = combos.find(c => c.id === 'playwright-csharp')!;
+    assert.match(buildPlan(withPattern(cs, 'keyword-driven').config!, cs, 'posix').files.find(f => f.path.endsWith('.csproj'))!.content,
+      /<None Include="test-cases\/\*\*" CopyToOutputDirectory="PreserveNewest" \/>/);
   });
 
   it('adds the packages that a pattern needs', () => {

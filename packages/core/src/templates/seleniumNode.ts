@@ -1,4 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { seleniumNodePattern } from './patternsSeleniumNode.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 function npmPackageName(projectName: string): string {
@@ -18,7 +19,8 @@ export function seleniumNodeFiles(config: ProjectConfig, combo: Combo): PlannedF
     version: '1.0.0',
     private: true,
     scripts: {
-      test: 'mocha',
+      // BDD projects run the feature files with Cucumber; the others run tests/ with Mocha.
+      test: config.pattern === 'bdd' ? 'cucumber-js' : 'mocha',
       ...(ts ? { typecheck: 'tsc --noEmit' } : {}),
     },
     devDependencies,
@@ -324,7 +326,7 @@ import { BROWSERS } from '../support/settings';`
 const { LoginPage } = require('../pages/LoginPage');
 const { createDriver } = require('../support/driverFactory');
 const { BROWSERS } = require('../support/settings');`;
-  add(`tests/login.spec.${ext}`, `${imports}
+  if (config.pattern === 'pom') add(`tests/login.spec.${ext}`, `${imports}
 
 for (const browser of BROWSERS) {
   describe(\`login (\${browser})\`, () => {
@@ -354,6 +356,9 @@ for (const browser of BROWSERS) {
 }
 `);
 
+  const pattern = seleniumNodePattern(config);
+  for (const [path, content] of Object.entries(pattern.files))
+    add(path, content);
   add('demo-site/login.html', demoLoginPage());
   if (dotenv)
     add('.env.example', envExample(config));
@@ -384,6 +389,7 @@ for (const browser of BROWSERS) {
     test: 'npm test\n# Set HEADLESS=true to hide the browser.',
     layout: layoutFromFiles(files.map(f => f.path)),
     baseUrlNote: baseUrlNote(config, 'LoginPage.goto()'),
+    ...(pattern.readme ? { pattern: pattern.readme } : {}),
   }));
   return files;
 }

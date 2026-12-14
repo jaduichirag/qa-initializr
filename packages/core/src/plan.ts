@@ -91,7 +91,7 @@ function buildTemplatePlan(config: ProjectConfig, combo: Combo, platform: Platfo
     return {
       files: rubyFiles(config, combo),
       setupCommands: [cmd('Install gems', 'bundle', 'install')],
-      testCommand: cmd('Run the tests', 'bundle', 'exec', 'rspec'),
+      testCommand: cmd('Run the tests', 'bundle', 'exec', config.pattern === 'bdd' ? 'cucumber' : 'rspec'),
     };
   }
   return {

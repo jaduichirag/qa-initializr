@@ -25,9 +25,9 @@ Needs Node.js 20 or newer.
 | Data-driven | `test-data/` with JSON and CSV rows, one test per row |
 | Keyword-driven | CSV keyword tables, an object repository and keyword functions |
 | Hybrid | page objects + business keywords + test data + CSV test cases |
-| BDD (Gherkin) | `features/*.feature` and step definitions, run with playwright-bdd |
+| BDD (Gherkin) | `features/*.feature` and step definitions: playwright-bdd, pytest-bdd, Cucumber or Reqnroll |
 
-All five patterns are available for TypeScript and JavaScript; the other languages have Page Object Model.
+All five patterns are available in every language.
 
 ## What else it does
 

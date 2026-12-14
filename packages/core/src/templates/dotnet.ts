@@ -1,9 +1,10 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { dotnetDataFolders, dotnetPattern } from './patternsDotnet.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 export const targetFramework = 'net10.0';
 
-function csproj(config: ProjectConfig): string {
+function csproj(config: ProjectConfig, folders: string[]): string {
   const references = Object.keys(config.packages).sort()
       .map(name => `    <PackageReference Include="${name}" Version="${config.packages[name]}" />`).join('\n');
   return `<Project Sdk="Microsoft.NET.Sdk">
@@ -25,8 +26,12 @@ ${samplesOn(config) ? `  <ItemGroup>
     <!-- The sample tests open this demo page from the build output. -->
     <None Include="demo-site/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-` : ''}
-</Project>
+` : ''}${folders.length ? `  <ItemGroup>
+    <!-- The tests read these files from the build output. -->
+${folders.map(f => `    <None Include="${f}/**" CopyToOutputDirectory="PreserveNewest" />`).join('\n')}
+  </ItemGroup>
+
+` : ''}</Project>
 `;
 }
 
@@ -351,20 +356,26 @@ public class LoginTests(string browser)
 export function dotnetFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const playwright = config.framework === 'playwright';
   const { files, add, finish } = fileCollector(config);
-  add(`${config.projectName}.csproj`, csproj(config));
+  const pattern = dotnetPattern(config);
+  const folders = dotnetDataFolders.filter(folder => Object.keys(pattern.files).some(path => path.startsWith(folder + '/')));
+  add(`${config.projectName}.csproj`, csproj(config, folders));
   add('Support/Settings.cs', settings(config));
   if (playwright) {
     add('PlaywrightSetup.cs', playwrightSetup);
     add('Support/BrowserFactory.cs', playwrightBrowserFactory);
     add('Pages/BasePage.cs', playwrightBasePage);
     add('Pages/LoginPage.cs', playwrightLoginPage);
-    add('Tests/LoginTests.cs', playwrightTests);
+    if (config.pattern === 'pom')
+      add('Tests/LoginTests.cs', playwrightTests);
   } else {
     add('Support/DriverFactory.cs', seleniumDriverFactory);
     add('Pages/BasePage.cs', seleniumBasePage);
     add('Pages/LoginPage.cs', seleniumLoginPage);
-    add('Tests/LoginTests.cs', seleniumTests);
+    if (config.pattern === 'pom')
+      add('Tests/LoginTests.cs', seleniumTests);
   }
+  for (const [path, content] of Object.entries(pattern.files))
+    add(path, content);
   if (has(config, 'parallel')) {
     add('Support/Parallel.cs', `using NUnit.Framework;
 
@@ -416,6 +427,7 @@ TestResults/
       : 'dotnet test\n# Set HEADLESS=true to hide the browser.',
     layout: layoutFromFiles(files.map(f => f.path)),
     baseUrlNote: baseUrlNote(config, playwright ? 'LoginPage.GotoAsync()' : 'LoginPage.Goto()'),
+    ...(pattern.readme ? { pattern: pattern.readme } : {}),
   }));
   return files;
 }

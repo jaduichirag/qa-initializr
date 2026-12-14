@@ -1,10 +1,13 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { rubyPattern } from './patternsRuby.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 export function rubyFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const { files, add, finish } = fileCollector(config);
   const dotenv = has(config, 'dotenv');
   const junit = has(config, 'junit-report');
+  const bdd = config.pattern === 'bdd';
+  const run = bdd ? 'bundle exec cucumber' : 'bundle exec rspec';
 
   add('Gemfile', `source 'https://rubygems.org'
 
@@ -143,7 +146,7 @@ class LoginPage < BasePage
 end
 `);
 
-  add('spec/login_spec.rb', `RSpec.describe 'login' do
+  if (config.pattern === 'pom') add('spec/login_spec.rb', `RSpec.describe 'login' do
   Settings::BROWSERS.each do |browser|
     context "in #{browser}" do
       let(:driver) { DriverFactory.create(browser) }
@@ -166,6 +169,9 @@ end
 end
 `);
 
+  const pattern = rubyPattern(config);
+  for (const [path, content] of Object.entries(pattern.files))
+    add(path, content);
   add('demo-site/login.html', demoLoginPage());
   if (dotenv)
     add('.env.example', envExample(config));
@@ -179,11 +185,11 @@ reports/
         with:
           ruby-version: '3.4'
           bundler-cache: true
-      - run: bundle exec rspec
+      - run: ${run}
 ${junit ? `      - uses: actions/upload-artifact@v4
         if: \${{ !cancelled() }}
         with:
-          name: rspec-report
+          name: ${bdd ? 'cucumber-report' : 'rspec-report'}
           path: reports/
           retention-days: 14
 ` : ''}`));
@@ -196,21 +202,22 @@ ${junit ? `      - uses: actions/upload-artifact@v4
       gem install bundler
       bundle install
     displayName: Install gems
-  - script: bundle exec rspec
+  - script: ${run}
     displayName: Run tests
 ${junit ? `  - task: PublishTestResults@2
     condition: succeededOrFailed()
     inputs:
       testResultsFormat: JUnit
-      testResultsFiles: reports/rspec.xml
+      testResultsFiles: ${bdd ? "'reports/*.xml'" : 'reports/rspec.xml'}
 ` : ''}`));
   }
   finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs Ruby 3.2 or newer.', 'bundle install'],
-    test: 'bundle exec rspec\n# Set HEADLESS=true to hide the browser.',
+    test: `${run}\n# Set HEADLESS=true to hide the browser.`,
     layout: layoutFromFiles(files.map(f => f.path)),
     baseUrlNote: baseUrlNote(config, 'LoginPage#goto'),
+    ...(pattern.readme ? { pattern: pattern.readme } : {}),
   }));
   return files;
 }

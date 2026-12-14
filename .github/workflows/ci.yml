@@ -122,37 +122,92 @@ jobs:
         shell: bash
         run: cd out/* && npx tsc --noEmit
 
+  # Creates a project of each design pattern in each language and runs its tests, with the test cases
+  # of the fixtures added in the pattern. Then creates the same pattern without samples and compiles it.
   patterns:
     needs: unit
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
-        language: [typescript, javascript]
+        os: [ubuntu-latest]
+        project:
+          - { tool: playwright, language: typescript }
+          - { tool: playwright, language: javascript }
+          - { tool: playwright, language: python }
+          - { tool: playwright, language: java }
+          - { tool: playwright, language: csharp }
+          - { tool: selenium, language: java }
+          - { tool: selenium, language: python }
+          - { tool: selenium, language: csharp }
+          - { tool: selenium, language: javascript }
+          - { tool: selenium, language: typescript }
+          - { tool: selenium, language: ruby }
         pattern: [data-driven, keyword-driven, hybrid, bdd]
+        include:
+          - { os: windows-latest, project: { tool: playwright, language: typescript }, pattern: data-driven }
+          - { os: windows-latest, project: { tool: playwright, language: typescript }, pattern: keyword-driven }
+          - { os: windows-latest, project: { tool: playwright, language: typescript }, pattern: hybrid }
+          - { os: windows-latest, project: { tool: playwright, language: typescript }, pattern: bdd }
+          - { os: windows-latest, project: { tool: playwright, language: python }, pattern: bdd }
+          - { os: windows-latest, project: { tool: playwright, language: csharp }, pattern: keyword-driven }
     runs-on: ${{ matrix.os }}
-    name: playwright-${{ matrix.language }} ${{ matrix.pattern }} (${{ matrix.os }})
+    name: ${{ matrix.project.tool }}-${{ matrix.project.language }} ${{ matrix.pattern }} (${{ matrix.os }})
     env:
       CI: true
+      HEADLESS: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/setup-python@v5
+        if: matrix.project.language == 'python'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        if: matrix.project.language == 'java'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v4
+        if: matrix.project.language == 'csharp'
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ruby/setup-ruby@v1
+        if: matrix.project.language == 'ruby'
+        with:
+          ruby-version: '3.4'
       - run: npm ci
       - run: npm run build
       - name: Create the project and run its tests
         shell: bash
         run: |
-          cli=packages/playwright-initializr/dist/cli.js
-          node $cli --example ${{ matrix.language }} \
+          cli=packages/${{ matrix.project.tool }}-initializr/dist/cli.js
+          node $cli --example ${{ matrix.project.language }} \
             | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern='${{ matrix.pattern }}';c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');const l=require('./packages/core/test/fixtures/demo-library.json');c.elements=l.elements;c.methods=l.methods;console.log(JSON.stringify(c))})" > config.json
           mkdir out
           node $cli --config config.json --out out --test
       - name: Type-check
-        if: matrix.language == 'typescript'
+        if: matrix.project.language == 'typescript'
         shell: bash
         run: cd out/* && npx tsc --noEmit
+      - name: Create the pattern without samples and compile it
+        shell: bash
+        run: |
+          cli=packages/${{ matrix.project.tool }}-initializr/dist/cli.js
+          node $cli --example ${{ matrix.project.language }} \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern='${{ matrix.pattern }}';c.samples=false;console.log(JSON.stringify(c))})" > blank.json
+          mkdir blank
+          node $cli --config blank.json --out blank --install
+          cd blank/*
+          # Installing compiles Java and C#. The others load their tests without running them.
+          bdd=${{ matrix.pattern == 'bdd' }}
+          case "${{ matrix.project.language }}" in
+            typescript) npx tsc --noEmit ;;
+            python) py=.venv/bin/python; [ -f $py ] || py=.venv/Scripts/python.exe; $py -m pytest --collect-only -q || [ $? -eq 5 ] ;;
+            ruby) if $bdd; then bundle exec cucumber --dry-run; else bundle exec rspec --dry-run; fi ;;
+          esac
+          if $bdd && [ -f cucumber.cjs ]; then npx cucumber-js --dry-run; fi
 
   empty-framework:
     needs: unit

@@ -272,6 +272,9 @@ export function detectPattern(files: string[]): { pattern: PatternId, reason: st
   const testCases = has('test-cases', 'testcases', 'test_cases');
   const pages = has('pages', 'pageobjects', 'page-objects', 'page_objects');
   const data = has('test-data', 'testdata', 'test_data', 'data');
+  // An object repository is the mark of keyword tables, also when the project has page objects too.
+  if (has('object-repository') && testCases)
+    return { pattern: 'keyword-driven', reason: 'it has an object repository and test case tables' };
   if (keywords && pages && (testCases || data))
     return { pattern: 'hybrid', reason: 'it has page objects, keywords and test case or data files' };
   if ((keywords || has('object-repository')) && testCases)

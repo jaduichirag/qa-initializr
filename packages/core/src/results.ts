@@ -99,10 +99,25 @@ function rspec(text: string): Partial<TestResults> {
     duration: /Finished in ([\d.]+ \w+)/.exec(text)?.[1] ?? null };
 }
 
+/** Cucumber, which BDD projects in JavaScript, TypeScript and Ruby run: "5 scenarios (4 passed, 1 failed)". */
+function cucumber(text: string): Partial<TestResults> {
+  const summary = lastMatch(text, /^(\d+) scenarios? \(([^)]*)\)/gm);
+  const count = (...words: string[]) => words.reduce((sum, word) => sum + Number(new RegExp(`(\\d+) ${word}`).exec(summary?.[2] ?? '')?.[1] ?? 0), 0);
+  // cucumber-js: "1) Scenario: Logs in # features/login.feature:3"; Ruby: "cucumber features/login.feature:3 # Scenario: Logs in".
+  const failures = [
+    ...[...text.matchAll(/^\s*\d+\) Scenario: (.+?) # (\S+)/gm)].map(m => ({ name: `${m[1]} (${m[2]})`, message: '' })),
+    ...[...text.matchAll(/^cucumber (\S+) # Scenario: (.+)$/gm)].map(m => ({ name: `${m[2]} (${m[1]})`, message: '' })),
+  ];
+  return { passed: count('passed'), failed: count('failed', 'undefined', 'ambiguous'), skipped: count('skipped', 'pending'), flaky: 0, failures,
+    duration: lastMatch(text, /^(\d+m ?[\d.]+s)/gm)?.[1] ?? null };
+}
+
 /** Reads the counts and the failed tests from a test run. Null when the output has no summary. */
 export function parseResults(output: string, runner: TestResults['runner']): TestResults | null {
   const text = clean(output);
-  const read = { playwright, pytest, maven, dotnet, mocha, rspec }[runner];
+  // BDD projects in JavaScript, TypeScript and Ruby run Cucumber instead of Mocha or RSpec.
+  const bdd = (runner === 'mocha' || runner === 'rspec') && /^\d+ scenarios? \(/m.test(text);
+  const read = bdd ? cucumber : { playwright, pytest, maven, dotnet, mocha, rspec }[runner];
   const result = { runner, passed: 0, failed: 0, skipped: 0, flaky: 0, failures: [], duration: null, ...read(text) } as TestResults;
   result.failures = result.failures.slice(0, 50);
   if (!result.passed && !result.failed && !result.skipped && !result.flaky)

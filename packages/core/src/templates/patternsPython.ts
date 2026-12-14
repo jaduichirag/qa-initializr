@@ -544,8 +544,16 @@ def steps(driver: WebDriver, base_url: str) -> StepsPage:
     'tests/test_features.py': `"""Runs each scenario of the feature files in features/ as a test."""
 from pathlib import Path
 
-from pytest_bdd import scenarios
+${playwright ? '' : 'import pytest\n'}from pytest_bdd import scenarios
+${playwright ? '' : `
+from pages.steps_page import StepsPage
 
+
+@pytest.fixture(autouse=True)
+def _browser(steps: StepsPage) -> None:
+    """Asks for the browser before the steps run, so each scenario runs in every browser of BROWSERS."""
+
+`}
 if any((Path(__file__).resolve().parent.parent / "features").glob("**/*.feature")):
     scenarios("../features")
 `,

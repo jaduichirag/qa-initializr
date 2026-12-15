@@ -4,6 +4,10 @@ Create Playwright and Selenium test projects, run their tests and see the result
 
 It is the same tool as [`npx playwright-initializr`](https://www.npmjs.com/package/playwright-initializr) and [`npx selenium-initializr`](https://www.npmjs.com/package/selenium-initializr), shown in a VS Code tab.
 
+![New Test Project from the Command Palette: choose a language, preview the files, create and install the project, and see 2 tests pass in the project home and the status bar](https://raw.githubusercontent.com/jaduichirag/qa-initializr/main/docs/images/vscode-demo.gif)
+
+*The install is sped up in this recording.*
+
 ## Commands
 
 Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on a Mac) and type **QA Initializr**:

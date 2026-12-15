@@ -4,7 +4,7 @@ Set up a Playwright or Selenium test project in your language, from a visual scr
 
 [![ci](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml/badge.svg)](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml)
 
-> **Status:** v0.5. Run it with `npx playwright-initializr` or `npx selenium-initializr` (Node.js 20 or newer). What changed in each version is in the [changelog](CHANGELOG.md).
+> **Status:** v0.5. Run it with `npx playwright-initializr` or `npx selenium-initializr` (Node.js 20 or newer), or install [QA Initializr for VS Code](https://marketplace.visualstudio.com/items?itemName=ChiragPanchal.qa-initializr). What changed in each version is in the [changelog](CHANGELOG.md).
 
 ![A new Playwright project with its files, then the project home: a test run with the step a failed test stopped at, and a test case with a data table](docs/images/demo.gif)
 
@@ -23,7 +23,9 @@ Both tools share the code in `packages/core`, and they use the same config file 
 
 ### In VS Code
 
-The **QA Initializr** extension (`packages/vscode`) shows the same page in a VS Code tab, for both frameworks. Its commands (Command Palette, type **QA Initializr**):
+Install [**QA Initializr** from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ChiragPanchal.qa-initializr), or run `code --install-extension ChiragPanchal.qa-initializr`.
+
+The extension (`packages/vscode`) shows the same page in a VS Code tab, for both frameworks. Its commands (Command Palette, type **QA Initializr**):
 
 - **New Test Project**: the setup form, creating the project in your workspace folder. When it is created, VS Code offers to open it in a new window or add it to the workspace.
 - **Open Project Home**: the [Project home](#project-home) of the project in your workspace (or the folder you right-click in the Explorer).

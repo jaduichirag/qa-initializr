@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { combos } from '../src/catalog.ts';
 import { defaultConfig } from '../src/config.ts';
 import { buildPlan, commandLine } from '../src/plan.ts';
 import { writeProject } from '../src/project.ts';
-import { savedCasesFile } from '../src/saved.ts';
+import { oldCasesFile, savedCasesDir } from '../src/saved.ts';
 import { selectTests } from '../src/select.ts';
 import { addScreenshots, readScreenshot } from '../src/screenshots.ts';
 import type { TestResults } from '../src/results.ts';
@@ -118,20 +119,43 @@ describe('saved test cases', () => {
 
   it('asks before it replaces a locator that was changed by hand', () => {
     withProject(ts, 'keyword-driven', [logIn], (dir, config) => {
+      const file = path.join(dir, 'object-repository/log-in.json');
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"Username"', '"User"'));
+      const asked = changeTestCase(dir, config, ts, 'test-cases/log-in.csv', longer, {});
+      assert.deepEqual([asked.written, asked.changedByHand], [false, ['object-repository/log-in.json']]);
+    });
+  });
+
+  it('keeps the locators of an older keyword-driven project in its one file', () => {
+    withProject(ts, 'keyword-driven', [], (dir, config) => {
+      const reader = path.join(dir, 'keywords/objectRepository.ts');
+      fs.writeFileSync(reader, fs.readFileSync(reader, 'utf8').replace('all JSON files', 'locators.json'));
       const file = path.join(dir, 'object-repository/locators.json');
-      const locators = JSON.parse(fs.readFileSync(file, 'utf8'));
-      locators['log-in.username'] = { css: '#mine' };
-      fs.writeFileSync(file, JSON.stringify(locators, null, 2));
+      const start = fs.readFileSync(file, 'utf8');
+      addTestCases(dir, config, ts, [logIn, search], false);
+      assert.deepEqual(fs.readdirSync(path.join(dir, 'object-repository')), ['locators.json']);
+      assert.ok(JSON.parse(fs.readFileSync(file, 'utf8'))['log-in.username']);
+      const mine = JSON.parse(fs.readFileSync(file, 'utf8'));
+      mine['log-in.username'] = { css: '#mine' };
+      fs.writeFileSync(file, JSON.stringify(mine, null, 2));
       const asked = changeTestCase(dir, config, ts, 'test-cases/log-in.csv', longer, {});
       assert.deepEqual([asked.written, asked.changedByHand], [false, ['object-repository/locators.json']]);
+      changeTestCase(dir, config, ts, 'test-cases/log-in.csv', null, { force: true });
+      changeTestCase(dir, config, ts, 'test-cases/search.csv', null, {});
+      assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), JSON.parse(start));
     });
+  });
+
+  it('gives a table called "Locators" its own file too', () => {
+    withProject(ts, 'keyword-driven', [{ ...logIn, title: 'Locators' }], dir =>
+      assert.deepEqual(listSavedCases(dir).cases[0].files, ['test-cases/locators-2.csv', 'object-repository/locators-2.json']));
   });
 
   it('adds new test cases to the list, and writes nothing in a dry run', () => {
     withProject(ts, 'pom', [], (dir, config) => {
-      assert.ok(!fs.existsSync(path.join(dir, savedCasesFile)));
+      assert.ok(!fs.existsSync(path.join(dir, savedCasesDir)));
       addTestCases(dir, config, ts, [logIn], true);
-      assert.ok(!fs.existsSync(path.join(dir, savedCasesFile)));
+      assert.ok(!fs.existsSync(path.join(dir, savedCasesDir)));
       addTestCases(dir, config, ts, [logIn], false);
       addTestCases(dir, config, ts, [logIn], false);
       assert.deepEqual(listSavedCases(dir).cases.map(c => c.files), [['tests/log-in.spec.ts'], ['tests/log-in-2.spec.ts']]);
@@ -146,11 +170,135 @@ describe('saved test cases', () => {
     withProject(ts, 'pom', [logIn], (dir, config) => {
       const outside = path.join(dir, '..', 'outside.txt');
       fs.writeFileSync(outside, 'keep');
-      fs.writeFileSync(path.join(dir, savedCasesFile), JSON.stringify({ testCases: [{ ...logIn, files: [{ path: '../outside.txt', hash: 'x' }] }] }));
+      fs.rmSync(path.join(dir, savedCasesDir), { recursive: true });
+      fs.writeFileSync(path.join(dir, oldCasesFile), JSON.stringify({ testCases: [{ ...logIn, files: [{ path: '../outside.txt', hash: 'x' }] }] }));
       assert.deepEqual(listSavedCases(dir).cases, []);
       changeTestCase(dir, config, ts, '../outside.txt', null, { force: true });
       assert.equal(fs.readFileSync(outside, 'utf8'), 'keep');
     });
+  });
+});
+
+describe('a file for each test case', () => {
+  const ts = combos.find(c => c.id === 'playwright-typescript')!;
+  const caseFilesOf = (dir: string) => Object.keys(filesOf(dir)).filter(f => f.startsWith('qa-testcases'));
+  /** Puts the test cases in the one file that older versions wrote. */
+  const makeOld = (dir: string) => {
+    const testCases = caseFilesOf(dir).map(f => {
+      const { $comment, ...rest } = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      return rest;
+    });
+    fs.rmSync(path.join(dir, savedCasesDir), { recursive: true });
+    fs.writeFileSync(path.join(dir, oldCasesFile), JSON.stringify({ testCases }, null, 2));
+  };
+
+  it('is named after its folder and title, and moves with them', () => {
+    withProject(ts, 'pom', [logIn, { ...search, folder: 'shop/find' }, { ...logIn, folder: 'shop' }], (dir, config) => {
+      assert.deepEqual(caseFilesOf(dir), ['qa-testcases/log-in.json', 'qa-testcases/shop/find/search.json', 'qa-testcases/shop/log-in.json']);
+      const moved = changeTestCase(dir, config, ts, 'tests/log-in.spec.ts', { ...logIn, folder: 'shop' }, {});
+      assert.deepEqual(caseFilesOf(dir), ['qa-testcases/shop/find/search.json', 'qa-testcases/shop/log-in-2.json', 'qa-testcases/shop/log-in.json']);
+      changeTestCase(dir, config, ts, moved.id, longer, {});
+      assert.ok(caseFilesOf(dir).includes('qa-testcases/log-in.json'));
+      changeTestCase(dir, config, ts, 'tests/shop/find/search.spec.ts', null, {});
+      assert.deepEqual(caseFilesOf(dir), ['qa-testcases/log-in.json', 'qa-testcases/shop/log-in.json']);
+    });
+  });
+
+  it('a change touches only the file of that test case', () => {
+    withProject(ts, 'pom', [logIn, search], (dir, config) => {
+      const before = filesOf(dir);
+      changeTestCase(dir, config, ts, 'tests/log-in.spec.ts', longer, {});
+      const after = filesOf(dir);
+      assert.deepEqual(Object.keys(after).filter(f => after[f] !== before[f]), ['qa-testcases/log-in.json', 'tests/log-in.spec.ts']);
+    });
+  });
+
+  it('splits the file of an older version at the first change, and not before', () => {
+    for (const change of ['add', 'edit', 'delete']) {
+      withProject(ts, 'pom', [logIn, search], (dir, config) => {
+        makeOld(dir);
+        assert.deepEqual(listSavedCases(dir).cases.map(c => c.title), ['Log in', 'Search']);
+        assert.deepEqual(caseFilesOf(dir), [oldCasesFile]);
+        const { notes } = change === 'add' ? addTestCases(dir, config, ts, [{ ...search, title: 'Pay' }], false)
+          : changeTestCase(dir, config, ts, 'tests/log-in.spec.ts', change === 'edit' ? longer : null, {});
+        assert.match(notes.join('\n'), /has its own file in qa-testcases\/ now/);
+        assert.deepEqual(caseFilesOf(dir), { add: ['log-in', 'pay', 'search'], edit: ['log-in', 'search'], delete: ['search'] }[change]!.map(n => `qa-testcases/${n}.json`));
+        assert.deepEqual(listSavedCases(dir).errors, []);
+        if (change === 'edit')
+          assert.equal(listSavedCases(dir).cases[0].steps.length, 5);
+      });
+    }
+  });
+
+  it('works while a teammate still adds to the old file', () => {
+    withProject(ts, 'pom', [logIn, search], (dir, config) => {
+      const own = fs.readFileSync(path.join(dir, 'qa-testcases/log-in.json'), 'utf8');
+      makeOld(dir);
+      fs.mkdirSync(path.join(dir, savedCasesDir));
+      fs.writeFileSync(path.join(dir, 'qa-testcases/log-in.json'), own);
+      const { cases, errors } = listSavedCases(dir);
+      assert.deepEqual([cases.map(c => c.title), errors], [['Log in', 'Search'], []]);
+      changeTestCase(dir, config, ts, 'tests/search.spec.ts', null, {});
+      assert.deepEqual(caseFilesOf(dir), ['qa-testcases/log-in.json']);
+    });
+  });
+
+  it('a broken file is named, and the other test cases still work', () => {
+    withProject(ts, 'pom', [logIn, search], (dir, config) => {
+      const file = path.join(dir, 'qa-testcases/log-in.json');
+      const good = fs.readFileSync(file, 'utf8');
+      fs.writeFileSync(file, `<<<<<<< HEAD\n${good}=======\n${good}>>>>>>> other\n`);
+      assert.match(listSavedCases(dir).errors.join(), /^qa-testcases\/log-in\.json has a git merge conflict/);
+      assert.equal(changeTestCase(dir, config, ts, 'tests/search.spec.ts', { ...search, title: 'Find' }, {}).written, true);
+      fs.writeFileSync(file, '{');
+      assert.match(listSavedCases(dir).errors.join(), /not valid JSON/);
+      fs.writeFileSync(file, good);
+      fs.writeFileSync(path.join(dir, 'qa-testcases/copy.json'), good);
+      const { cases, errors } = listSavedCases(dir);
+      assert.deepEqual([cases.map(c => c.title), errors.length], [['Find', 'Log in'], 1]);
+      assert.match(errors[0], /are for the same test/);
+    });
+    withProject(ts, 'pom', [logIn], (dir, config) => {
+      makeOld(dir);
+      fs.writeFileSync(path.join(dir, oldCasesFile), '{');
+      addTestCases(dir, config, ts, [search], false);
+      assert.equal(fs.readFileSync(path.join(dir, oldCasesFile), 'utf8'), '{', 'an old file that cannot be read stays');
+      assert.deepEqual(listSavedCases(dir).cases.map(c => c.title), ['Search']);
+    });
+  });
+
+  it('two people can add, change and delete test cases, and git merges it', () => {
+    const conflicts: string[] = [];
+    for (const combo of combos) {
+      for (const { id: pattern } of combo.patterns) {
+        withProject(combo, pattern, [logIn, search], (dir, config) => {
+          const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.autocrlf=false', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, stdio: 'pipe' }).toString();
+          const idOf = (title: string) => listSavedCases(dir).cases.find(c => c.title === title)!.id;
+          git('init', '-q', '-b', 'main');
+          git('add', '-A');
+          git('commit', '-qm', 'start');
+          git('checkout', '-qb', 'one');
+          addTestCases(dir, config, combo, [{ ...logIn, title: 'Pay by card', tags: ['smoke'], folder: 'cart' }], false);
+          changeTestCase(dir, config, combo, idOf('Log in'), longer, {});
+          git('add', '-A');
+          git('commit', '-qm', 'one');
+          git('checkout', '-q', 'main');
+          addTestCases(dir, config, combo, [{ ...logIn, title: 'Refund', tags: ['smoke'], folder: 'cart' }], false);
+          changeTestCase(dir, config, combo, idOf('Search'), null, {});
+          git('add', '-A');
+          git('commit', '-qm', 'two');
+          try {
+            git('merge', '-q', 'one');
+          } catch {
+            conflicts.push(`${combo.id} ${pattern}: ${git('diff', '--name-only', '--diff-filter=U').trim()}`);
+            return;
+          }
+          const { cases, errors } = listSavedCases(dir);
+          assert.deepEqual([cases.map(c => c.title), errors, cases.flatMap(c => c.changedByHand)], [['Log in', 'Pay by card', 'Refund'], [], []]);
+        });
+      }
+    }
+    assert.deepEqual(conflicts, []);
   });
 });
 

@@ -4,6 +4,23 @@
 
 ## Unreleased
 
+### A clearer Project home
+
+- Project home has four pages now: **Overview**, **Test cases**, **Suites**, and **Elements and methods**.
+- **Test cases** has a search (title, step, element or file) and filters for suite and folder, and **Run these** runs what is listed.
+- **Suites** shows each suite with its number of test cases. Make, rename or remove a suite, and tick the test cases that are in it.
+
+### Test cases of a team
+
+- **A file for each test case**: they are saved in `qa-testcases/`, in their folders, and not in one `qa-testcases.json` anymore. Two people who add or change different test cases get no git conflicts. The first change in an older project splits its file; after that, everybody in the team needs this version or newer.
+- New keyword-driven projects have a locators file for each table in `object-repository/`, for the same reason. Older ones go on with one `locators.json`.
+- **Update the tests** when a named element or a method changed: the page says which tests are from before the change, and writes them again. New names reach all test cases that use them. Code that you changed by hand stays until you say so.
+- The page asks before it deletes an element or a method that something still uses.
+
+### Go through all pages of a list
+
+- The new step **For each page** (**+ Pages** in the editor) runs its steps on each page of a list or table. Give it the button for the next page; it stops when the button is gone or disabled, or when the page has a text that you choose. It works in every language. Keyword-driven and BDD tables have no loops, so it becomes a note there.
+
 ### Suites and folders
 
 - **Suites**: give a test case tags such as `smoke, regression`, and run one suite with **Suite** in Project home. The tests get the tags of their own framework (Playwright tags, pytest markers, JUnit tags, TestNG groups, NUnit, xUnit and MSTest categories, RSpec and Cucumber tags), so the command line and CI can run a suite too. The list also has tags that you wrote by hand.
@@ -13,6 +30,8 @@
 
 ### Fixed
 
+- Closing the test case editor right after a change of an element or a method keeps that change.
+- The editor shows a file again when the tool wrote it, such as after **Edit** of its test case.
 - **Import CSV or Excel** keeps the data rows of a test case. They were lost before.
 - In your own C# projects, a new test no longer copies the categories of the other tests.
 - The hint after a failed run no longer blames the network when the output only has an error such as `FileNotFoundError` or `ModuleNotFoundError`. When Windows Smart App Control blocked a program, such as Selenium Manager, the hint says so.

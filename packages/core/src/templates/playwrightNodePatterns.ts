@@ -393,14 +393,20 @@ export interface ElementDef {
   css?: string;
 }
 
-const repository: Record<string, ElementDef> = JSON.parse(
-    fs.readFileSync(path.join(__dirname, '..', 'object-repository', 'locators.json'), 'utf8'));
+/** The elements of the tables, by name, from all JSON files in object-repository/. */
+function readRepository(): Record<string, ElementDef> {
+  const dir = path.join(__dirname, '..', 'object-repository');
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.json')).sort();
+  return Object.assign({}, ...files.map(file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))));
+}
 
-/** Finds an element by its name in object-repository/locators.json. */
+const repository = readRepository();
+
+/** Finds an element by its name in object-repository/. */
 export function element(page: Page, name: string): Locator {
   const def = repository[name];
   if (!def)
-    throw new Error(\`"\${name}" is not in object-repository/locators.json.\`);
+    throw new Error(\`"\${name}" is not in object-repository/.\`);
   if (def.label)
     return page.getByLabel(def.label);
   if (def.role)
@@ -411,7 +417,7 @@ export function element(page: Page, name: string): Locator {
     return page.getByText(def.text);
   if (def.css)
     return page.locator(def.css);
-  throw new Error(\`"\${name}" in locators.json needs one of: label, role, testId, text, css.\`);
+  throw new Error(\`"\${name}" in object-repository/ needs one of: label, role, testId, text, css.\`);
 }
 `;
     files['keywords/actions.ts'] = `import { expect, test, type Page } from '@playwright/test';
@@ -626,18 +632,27 @@ for (const testCase of loadTestCases()) {
     files['keywords/objectRepository.js'] = `const fs = require('node:fs');
 const path = require('node:path');
 
-/** @type {Record<string, { label?: string, role?: string, name?: string, testId?: string, text?: string, css?: string }>} */
-const repository = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'object-repository', 'locators.json'), 'utf8'));
+/**
+ * The elements of the tables, by name, from all JSON files in object-repository/.
+ * @returns {Record<string, { label?: string, role?: string, name?: string, testId?: string, text?: string, css?: string }>}
+ */
+function readRepository() {
+  const dir = path.join(__dirname, '..', 'object-repository');
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.json')).sort();
+  return Object.assign({}, ...files.map(file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))));
+}
+
+const repository = readRepository();
 
 /**
- * Finds an element by its name in object-repository/locators.json.
+ * Finds an element by its name in object-repository/.
  * @param {import('@playwright/test').Page} page
  * @param {string} name
  */
 function element(page, name) {
   const def = repository[name];
   if (!def)
-    throw new Error(\`"\${name}" is not in object-repository/locators.json.\`);
+    throw new Error(\`"\${name}" is not in object-repository/.\`);
   if (def.label)
     return page.getByLabel(def.label);
   if (def.role)
@@ -648,7 +663,7 @@ function element(page, name) {
     return page.getByText(def.text);
   if (def.css)
     return page.locator(def.css);
-  throw new Error(\`"\${name}" in locators.json needs one of: label, role, testId, text, css.\`);
+  throw new Error(\`"\${name}" in object-repository/ needs one of: label, role, testId, text, css.\`);
 }
 
 module.exports = { element };
@@ -868,7 +883,7 @@ Tests are tables, not code. Each CSV file in \`test-cases/\` is one test, and ea
 | click | login.submit | |
 | verifyText | login.message | You are logged in. |
 
-- \`object-repository/locators.json\` gives each element a name, such as \`login.username\`, and says how to find it.
+- The JSON files in \`object-repository/\` give each element a name, such as \`login.username\`, and say how to find it. A test case that you write in Project home has its own file there.
 - \`keywords/actions.${ext}\` has the keywords: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible, verifyUrl, waitUntilGone, waitForPageLoad, doubleClick, rightClick, hover, clear, uncheck, upload, scrollTo, dragTo, verifyHidden, verifyValue, verifyTitle, verifyCount, verifyEnabled, verifyDisabled, verifyChecked, waitUntilVisible, waitUntilClickable, waitForText, waitForUrl, waitForTitle, pause, goBack, goForward, reload, acceptAlert, dismissAlert, runScript and screenshot. Add your own there.
 - \`tests/keywords.spec.${ext}\` runs every table.
 

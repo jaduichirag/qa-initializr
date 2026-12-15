@@ -287,12 +287,14 @@ def run(steps: StepsPage, keyword: str, target: str = "", value: str = "") -> No
 `;
 }
 
-const objectRepository = r`"""The elements of the tables, by name, from object-repository/locators.json."""
+const objectRepository = r`"""The elements of the tables, by name, from all JSON files in object-repository/."""
 import json
 from pathlib import Path
 
-REPOSITORY_FILE = Path(__file__).resolve().parent.parent / "object-repository" / "locators.json"
-REPOSITORY: dict[str, dict[str, str]] = json.loads(REPOSITORY_FILE.read_text(encoding="utf-8"))
+REPOSITORY_DIR = Path(__file__).resolve().parent.parent / "object-repository"
+REPOSITORY: dict[str, dict[str, str]] = {}
+for _file in sorted(REPOSITORY_DIR.glob("**/*.json")):
+    REPOSITORY.update(json.loads(_file.read_text(encoding="utf-8")))
 
 
 def target_of(name: str) -> str:
@@ -302,7 +304,7 @@ def target_of(name: str) -> str:
         return ""
     element = REPOSITORY.get(name)
     if element is None:
-        raise KeyError(f'"{name}" is not in object-repository/locators.json.')
+        raise KeyError(f'"{name}" is not in object-repository/.')
     if element.get("label"):
         return f"label:{element['label']}"
     if element.get("role"):
@@ -316,7 +318,7 @@ def target_of(name: str) -> str:
         return f"xpath:{css[len('xpath='):]}"
     if css:
         return f"css:{css}"
-    raise ValueError(f'"{name}" in locators.json needs one of: label, role, testId, text, css.')
+    raise ValueError(f'"{name}" in object-repository/ needs one of: label, role, testId, text, css.')
 `;
 
 const testCasesModule = r`"""Reads test-cases/ and its folders: each CSV file is one test case, and each row one step."""

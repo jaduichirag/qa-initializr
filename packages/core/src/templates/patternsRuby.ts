@@ -163,12 +163,14 @@ end
 
 const objectRepository = r`require 'json'
 
-# The elements of the tables, by name, from object-repository/locators.json.
+# The elements of the tables, by name, from all JSON files in object-repository/.
 module ObjectRepository
-  FILE = File.expand_path('../object-repository/locators.json', __dir__)
+  DIR = File.expand_path('../object-repository', __dir__)
 
   def self.elements
-    @elements ||= JSON.parse(File.read(FILE, encoding: 'bom|utf-8'))
+    @elements ||= Dir.glob('**/*.json', base: DIR).sort.reduce({}) do |all, file|
+      all.merge(JSON.parse(File.read(File.join(DIR, file), encoding: 'bom|utf-8')))
+    end
   end
 
   # The target of an element, such as label:Username. Each element has one of: label, role
@@ -176,7 +178,7 @@ module ObjectRepository
   def self.target_of(name)
     return '' if name.nil? || name.empty?
 
-    element = elements[name] or raise ArgumentError, "\"#{name}\" is not in object-repository/locators.json."
+    element = elements[name] or raise ArgumentError, "\"#{name}\" is not in object-repository/."
     get = ->(key) { element[key].to_s }
     return "label:#{get.call('label')}" unless get.call('label').empty?
     return get.call('name').empty? ? "role:#{get.call('role')}" : "role:#{get.call('role')}:#{get.call('name')}" unless get.call('role').empty?
@@ -187,7 +189,7 @@ module ObjectRepository
     return "xpath:#{css.delete_prefix('xpath=')}" if css.start_with?('xpath=')
     return "css:#{css}" unless css.empty?
 
-    raise ArgumentError, "\"#{name}\" in locators.json needs one of: label, role, testId, text, css."
+    raise ArgumentError, "\"#{name}\" in object-repository/ needs one of: label, role, testId, text, css."
   end
 end
 `;

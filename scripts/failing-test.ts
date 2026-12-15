@@ -28,6 +28,15 @@ const bad: TestCase = { title: 'Bad login', folder: 'sign-in/errors', tags: ['re
   { action: 'open', value: 'login.html' },
   { action: 'expectVisible', target: 'role:button:Not there' },
 ] };
+/** A list of three pages, made in the page itself. In tables (keyword-driven, BDD) the loop becomes a note, so the test is skipped. */
+const pages: TestCase = { title: 'All pages', steps: [
+  { action: 'open', value: 'login.html' },
+  { action: 'runScript', value: "document.body.innerHTML = '<h1>Page 1</h1><button>Next</button>'; document.querySelector('button').onclick = e => { const h = document.querySelector('h1'); const n = Number(h.textContent.slice(5)) + 1; setTimeout(() => { h.textContent = 'Page ' + n; e.target.disabled = n === 3; }, 300); }" },
+  { action: 'eachPage', target: 'role:button:Next' },
+  { action: 'expectVisible', target: 'css:h1' },
+  { action: 'end' },
+  { action: 'expectText', target: 'css:h1', value: 'Page 3' },
+] };
 
 const server = await startServer({
   framework: combo.framework,
@@ -69,12 +78,13 @@ async function checkPattern(pattern: PatternId) {
   const counts = (r: TestResults | null) => r && [r.passed, r.failed];
   const is = (r: TestResults | null, passed: number, failed: number) => r?.passed === passed && r.failed === failed;
 
-  const config = { ...defaultConfig(combo!), samples: true, pattern, projectName: pattern, browsers: [combo!.framework === 'playwright' ? 'chromium' : 'chrome'], testCases: [good, bad] };
+  const config = { ...defaultConfig(combo!), samples: true, pattern, projectName: pattern, browsers: [combo!.framework === 'playwright' ? 'chromium' : 'chrome'], testCases: [good, bad, pages] };
   for (const p of combo!.patterns.find(x => x.id === pattern)!.packages)
     config.packages[p.name] ??= p.fallbackVersion;
   const { projectDir } = await json('/api/create', { config, parentDir: root });
 
   const all = await run('/api/run', { config, projectDir, runTests: true });
+  const tables = pattern === 'keyword-driven' || pattern === 'bdd';
   check('one test fails, the others pass', all?.failed === 1 && all.passed > 1, counts(all));
   check('the failed test is listed', all?.failures.length === 1, all?.failures);
   const failure = all?.failures[0];
@@ -102,6 +112,10 @@ async function checkPattern(pattern: PatternId) {
   };
   const one = await run('/api/project/test', { projectDir, only: { files: (await saved(good.title)).files, failures: [] } });
   check('one test runs on its own', is(one, 1, 0), counts(one));
+  if (!tables) {
+    const everyPage = await run('/api/project/test', { projectDir, only: { files: (await saved(pages.title)).files, failures: [] } });
+    check('a test goes through all pages of a list', is(everyPage, 1, 0), counts(everyPage));
+  }
 
   // Suites: smoke has the good test, regression both.
   const { suites } = await json('/api/project/saved', { projectDir });

@@ -19,7 +19,7 @@ import { spawn } from 'node:child_process';
 import { findTags } from './suites.ts';
 import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addFailedSteps } from './steps.ts';
-import { addTestCases, changeTestCase, listProjectFiles, listSavedCases, ownLayoutOf, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
+import { addTestCases, changeTestCase, listProjectFiles, listSavedCases, ownLayoutOf, readLibrary, renameInCases, saveLibrary, readProjectFile, updateTests, WorkspaceError, writeProjectFile, type TestUpdate } from './workspace.ts';
 import { createZip } from './zip.ts';
 import { installJavaTools, missingJavaTools, useInstalledTools } from './tools.ts';
 import { browserName, Picker } from './picker.ts';
@@ -91,6 +91,21 @@ class HttpError extends Error {
 /** The texts of a list that the page sent, at most 100. */
 function textList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length < 2000).slice(0, 1000) : [];
+}
+
+/** Pairs of an old and a new name. */
+function renamesOf(value: unknown): Array<[string, string]> {
+  return Array.isArray(value) ? value.filter((v): v is [string, string] => Array.isArray(v) && v.length === 2 && v.every(n => typeof n === 'string' && n.length > 0 && n.length < 200)).slice(0, 1000) : [];
+}
+
+/** The tests that are from before a change of the elements and methods that they use. */
+function outdated(project: { dir: string, config: ProjectConfig, combo: Combo }): TestUpdate {
+  try {
+    return updateTests(project.dir, project.config, project.combo, { dryRun: true });
+  } catch {
+    // A project that tests cannot be added to. The reason shows when somebody tries.
+    return { tests: [], byHand: [], problems: [] };
+  }
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown) {
@@ -538,7 +553,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         return;
       }
       if (pathname === '/api/project/saved') {
-        sendJson(res, 200, { ...listSavedCases(project.dir), suites: findTags(project.dir, project.combo) });
+        sendJson(res, 200, { ...listSavedCases(project.dir), suites: findTags(project.dir, project.combo), update: outdated(project) });
         return;
       }
       if (pathname === '/api/project/saved/change') {
@@ -560,7 +575,12 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       }
       if (pathname === '/api/project/library/save') {
         saveLibrary(project.dir, body.elements, body.methods);
-        sendJson(res, 200, { saved: true });
+        renameInCases(project.dir, { elements: renamesOf(body.renames?.elements), methods: renamesOf(body.renames?.methods) });
+        sendJson(res, 200, { saved: true, update: outdated(project) });
+        return;
+      }
+      if (pathname === '/api/project/saved/update') {
+        sendJson(res, 200, updateTests(project.dir, project.config, project.combo, { dryRun: body.dryRun === true, force: textList(body.force) }));
         return;
       }
       if (pathname === '/api/project/files') {

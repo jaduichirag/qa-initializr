@@ -4,7 +4,7 @@ import { playwrightNodeFiles } from './templates/playwrightNode.ts';
 import { pythonFiles } from './templates/python.ts';
 import { rubyFiles } from './templates/ruby.ts';
 import { seleniumNodeFiles } from './templates/seleniumNode.ts';
-import { filesByCase, savedCasesFile, savedContent, toSaved, type Writer } from './saved.ts';
+import { caseFiles, filesByCase, toSaved, type Writer } from './saved.ts';
 import { libraryComment, libraryFileName, testCaseFiles } from './testcases.ts';
 import type { Combo, Platform, PlannedCommand, ProjectConfig, ProjectPlan } from './types.ts';
 
@@ -37,7 +37,7 @@ export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platfor
   const existing = (path: string) => byPath.get(path.toLowerCase())?.content ?? null;
   const write: Writer = (cases, seen) => testCaseFiles(config, combo, cases, seen);
   const generated = write(config.testCases, existing);
-  const saved = toSaved(config.testCases, filesByCase(write, config.testCases, existing), generated.files);
+  const saved = toSaved(config.testCases, filesByCase(write, config.testCases, existing), generated.files, { elements: config.elements ?? [], methods: config.methods ?? [] });
   for (const file of generated.files) {
     const same = byPath.get(file.path.toLowerCase());
     if (same)
@@ -46,7 +46,7 @@ export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platfor
       plan.files.push(file);
   }
   // To change them later in Project home.
-  plan.files.push({ path: savedCasesFile, content: savedContent(saved) });
+  plan.files.push(...caseFiles(saved, path => byPath.has(path)));
   // An emptied folder no longer needs its placeholder.
   plan.files = plan.files.filter(f => !f.path.endsWith('/.gitkeep') || !plan.files.some(o => o !== f && o.path.startsWith(f.path.slice(0, -'.gitkeep'.length))));
   return plan;

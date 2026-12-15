@@ -463,10 +463,13 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Stream;
 
-/** The elements of the tables, by name, from object-repository/locators.json. */
+/** The elements of the tables, by name, from all JSON files in object-repository/. */
 public final class ObjectRepository {
   private static final Map<String, Map<String, String>> ELEMENTS = load();
 
@@ -474,8 +477,12 @@ public final class ObjectRepository {
   }
 
   private static Map<String, Map<String, String>> load() {
-    try {
-      return new ObjectMapper().readValue(Path.of("object-repository", "locators.json").toFile(), new TypeReference<Map<String, Map<String, String>>>() { });
+    Map<String, Map<String, String>> elements = new HashMap<>();
+    ObjectMapper mapper = new ObjectMapper();
+    try (Stream<Path> files = Files.walk(Path.of("object-repository"))) {
+      for (Path file : files.filter(f -> f.toString().endsWith(".json")).sorted().toList())
+        elements.putAll(mapper.readValue(file.toFile(), new TypeReference<Map<String, Map<String, String>>>() { }));
+      return elements;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -490,7 +497,7 @@ public final class ObjectRepository {
       return "";
     Map<String, String> element = ELEMENTS.get(name);
     if (element == null)
-      throw new IllegalArgumentException("\"" + name + "\" is not in object-repository/locators.json.");
+      throw new IllegalArgumentException("\"" + name + "\" is not in object-repository/.");
     if (has(element, "label"))
       return "label:" + element.get("label");
     if (has(element, "role"))
@@ -504,7 +511,7 @@ public final class ObjectRepository {
       return "xpath:" + css.substring("xpath=".length());
     if (!css.isEmpty())
       return "css:" + css;
-    throw new IllegalArgumentException("\"" + name + "\" in locators.json needs one of: label, role, testId, text, css.");
+    throw new IllegalArgumentException("\"" + name + "\" in object-repository/ needs one of: label, role, testId, text, css.");
   }
 
   private static boolean has(Map<String, String> element, String key) {

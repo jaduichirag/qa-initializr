@@ -48,8 +48,8 @@ describe('test data', () => {
     for (const combo of combos) {
       const config = { ...defaultConfig(combo), projectName: 'd', testCases: validateTestCases([login]).testCases };
       const plan = buildPlan(config, combo);
-      // qa-testcases.json has the test case as it was written, with its columns.
-      const all = plan.files.filter(f => f.path !== 'qa-testcases.json').map(f => f.content).join('\n');
+      // qa-testcases/ has the test case as it was written, with its columns.
+      const all = plan.files.filter(f => !f.path.startsWith('qa-testcases/')).map(f => f.content).join('\n');
       assert.ok(all.includes('guest') && all.includes('g1') && all.includes('admin'), combo.id);
       assert.ok(!all.includes('${username}'), `${combo.id}: no \${username} is left`);
     }

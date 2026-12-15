@@ -171,8 +171,14 @@ ${ts ? `interface Element {
   css?: string;
 }
 
-` : ''}/** The elements of the tables, by name, from object-repository/locators.json. */
-const elements${t(': Record<string, Element>')} = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'object-repository', 'locators.json'), 'utf8'));
+` : ''}/** The elements of the tables, by name, from all JSON files in object-repository/. */
+function readElements()${t(': Record<string, Element>')} {
+  const dir = path.join(__dirname, '..', 'object-repository');
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.json')).sort();
+  return Object.assign({}, ...files.map(file => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))));
+}
+
+const elements = readElements();
 
 /**
  * The target of an element, such as label:Username. Each element has one of: label, role
@@ -183,7 +189,7 @@ ${ex}function targetOf(name${t(': string | undefined')})${t(': string')} {
     return '';
   const element = elements[name];
   if (!element)
-    throw new Error(\`"\${name}" is not in object-repository/locators.json.\`);
+    throw new Error(\`"\${name}" is not in object-repository/.\`);
   if (element.label)
     return \`label:\${element.label}\`;
   if (element.role)
@@ -196,7 +202,7 @@ ${ex}function targetOf(name${t(': string | undefined')})${t(': string')} {
     return \`xpath:\${element.css.slice('xpath='.length)}\`;
   if (element.css)
     return \`css:\${element.css}\`;
-  throw new Error(\`"\${name}" in locators.json needs one of: label, role, testId, text, css.\`);
+  throw new Error(\`"\${name}" in object-repository/ needs one of: label, role, testId, text, css.\`);
 }
 ${exports(['targetOf'])}`;
 }

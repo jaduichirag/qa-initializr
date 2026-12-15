@@ -132,12 +132,13 @@ describe('test cases', () => {
     assert.match(spec, /test\.step\(`Fill the "Username" field with "\$\{row\.username\}"`/);
   });
 
-  it('writes keyword-driven rows and merges the locators', () => {
+  it('writes keyword-driven rows, and the locators of each table in a file of its own', () => {
     const plan = planWith('playwright-typescript', 'keyword-driven');
     const repo = JSON.parse(file(plan, 'object-repository/locators.json')!);
     assert.ok(repo['login.username'], 'keeps the template locators');
-    assert.deepEqual(repo['log-in-with-the-right-password.logIn'], { role: 'button', name: 'Log in' });
-    assert.deepEqual(repo['wrong-password-is-rejected.inputNamePassword'], { css: "xpath=//input[@name='password']" });
+    assert.ok(!Object.keys(repo).some(name => name.startsWith('log-in-with')));
+    assert.deepEqual(JSON.parse(file(plan, 'object-repository/log-in-with-the-right-password.json')!)['log-in-with-the-right-password.logIn'], { role: 'button', name: 'Log in' });
+    assert.deepEqual(JSON.parse(file(plan, 'object-repository/wrong-password-is-rejected.json')!)['wrong-password-is-rejected.inputNamePassword'], { css: "xpath=//input[@name='password']" });
     const rows = file(plan, 'test-cases/log-in-with-the-right-password.csv')!.split('\n');
     assert.equal(rows[0], 'keyword,target,value,description');
     assert.equal(rows[2], 'waitForPageLoad,,,Wait for the page to load');
@@ -352,6 +353,53 @@ describe('test cases', () => {
     for (const method of ['waitUntilVisible', 'waitUntilClickable', 'waitUntilText', 'waitUntilUrl', 'waitUntilTitle', 'pause', 'goBack', 'goForward', 'reload', 'acceptAlert', 'dismissAlert',
       'switchToFrame', 'switchToPage', 'switchToNewTab', 'switchToFirstTab', 'runScript', 'screenshot', 'dragTo', 'isEnabledNow', 'isCheckedNow', 'currentUrl'])
       assert.match(helper, new RegExp(`public \\w+ ${method}\\(`), method);
+  });
+
+  it('goes through all pages of a list in every language', () => {
+    const steps = [{ action: 'open', value: 'orders.html' }, { action: 'eachPage', target: 'role:button:Next', value: 'Last order' }, { action: 'expectVisible', target: '#rows' }, { action: 'end' }];
+    const expected: Record<string, RegExp[]> = {
+      'playwright-typescript': [/for \(let tries = 1; tries <= 100; tries\+\+\) \{/, /if \([^\n]*'Last order'[^\n]*\n\s+break;\n\s*const nextPage = page\.getByRole\('button', \{ name: 'Next' \}\)\.first\(\);/, /await nextPage\.click\(\);/],
+      'playwright-python': [/for _ in range\(100\):/, /if not next_page\.is_visible\(\) or [^\n]*:\n\s+break/, /not_to_have_text\(page_text/, /import re|from playwright/],
+      'playwright-java': [/Locator nextPage = /, /\.not\(\)\.hasText\(pageText/],
+      'playwright-csharp': [/var nextPage = /, /\.Not\.ToHaveTextAsync\(pageText/],
+      'selenium-java': [/if \(!steps\.goToNextPage\(By\.[^\n]*\)\)\n\s+break;/],
+      'selenium-python': [/if not steps\.go_to_next_page\([^\n]*\):\n\s+break/],
+      'selenium-csharp': [/if \(!steps\.GoToNextPage\(By\.[^\n]*\)\)\n\s+break;/],
+      'selenium-typescript': [/if \(!\(await steps\.goToNextPage\([^\n]*\)\)\)\n\s+break;/],
+      'selenium-ruby': [/break if steps\.current_text\([^\n]*'Last order'\)\n\s+break unless steps\.go_to_next_page\(/],
+    };
+    for (const [id, patterns] of Object.entries(expected)) {
+      const { testCases, errors } = validateTestCases([{ title: 'All orders', steps }]);
+      assert.deepEqual(errors, []);
+      const { files } = testCaseFiles(defaultConfigFor(id, 'pom'), combo(id), testCases, () => null);
+      const test = files.find(f => /all.?orders/i.test(f.path))!.content;
+      for (const pattern of patterns)
+        assert.match(test, pattern, `${id}: ${pattern}`);
+    }
+    // Loops inside loops do not use the same names.
+    const nested = [steps[0], steps[1], { action: 'eachPage', target: '#inner-next' }, steps[2], { action: 'end' }, { action: 'end' }];
+    const inner = testCaseFiles(defaultConfigFor('playwright-java', 'pom'), combo('playwright-java'), validateTestCases([{ title: 'All orders', steps: nested }]).testCases, () => null).files.find(f => /AllOrders/.test(f.path))!.content;
+    assert.match(inner, /tries2 <= 100[\s\S]*Locator nextPage2 = [\s\S]*Locator nextPage = /);
+    // Tables have no loops: the test is skipped with a note until somebody writes the code.
+    assert.deepEqual(tableSteps(validateTestCases([{ title: 'x', steps }]).testCases[0].steps).map(s => s.action), ['open', 'note', 'expectVisible', 'note']);
+    // The button is needed, the text is not.
+    assert.match(validateTestCases([{ title: 'x', steps: [{ action: 'eachPage' }, { action: 'end' }] }]).errors.join(), /needs a target/);
+    assert.deepEqual(validateTestCases([{ title: 'x', steps: [{ action: 'eachPage', target: '#n' }, { action: 'end' }] }]).errors, []);
+  });
+
+  it('adds the pagination helper to a StepsPage from before it', () => {
+    const { testCases } = validateTestCases([{ title: 'All orders', steps: [{ action: 'eachPage', target: '#n' }, { action: 'click', target: '#a' }, { action: 'end' }] }]);
+    for (const id of ['selenium-java', 'selenium-python', 'selenium-csharp', 'selenium-typescript', 'selenium-javascript', 'selenium-ruby']) {
+      const write = (existing: (path: string) => string | null) => testCaseFiles(defaultConfigFor(id, 'pom'), combo(id), testCases, existing).files.find(f => /steps.?page/i.test(f.path));
+      const now = write(() => null)!;
+      assert.equal(now.content.match(/go_?to_?next_?page/gi)?.length, 1, id);
+      // Without its last method, the helper is as an older version wrote it.
+      const at = now.content.search(/\n[^\n]*(\/\*\*|\/\/\/ <summary>|#) ?Goes to the next page|\n    def go_to_next_page/);
+      const older = `${now.content.slice(0, at)}\n${/python/.test(id) ? '' : /ruby/.test(id) ? 'end\n' : '}\n'}`;
+      const merged = write(p => p === now.path ? older : null)!;
+      assert.equal(merged.content.match(/go_?to_?next_?page/gi)?.length, 1, id);
+      assert.equal(write(p => p === now.path ? now.content : null), undefined, `${id}: nothing to add`);
+    }
   });
 
   it('sets Playwright alert handlers before the step that opens the alert', () => {

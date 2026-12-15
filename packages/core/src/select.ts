@@ -77,7 +77,8 @@ export function selectTests(combo: Combo, dir: string, base: PlannedCommand, sel
   const tags = unique(selection.tags ?? []).filter(isTag);
   if (tags.length)
     return withArgs(base, suiteArgs(combo, dir, base, tags));
-  const files = unique((selection.files ?? []).map(slashes)).filter(safePath);
+  // The data and the locators of a test case are no tests.
+  const files = unique((selection.files ?? []).map(slashes)).filter(f => safePath(f) && !/^(.*\/)?(test-data|object-repository)\//.test(f));
   const failures = unique(selection.failures ?? []);
   if (!files.length && !failures.length)
     return null;

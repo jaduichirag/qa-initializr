@@ -155,7 +155,8 @@ describe('tests with tags in a folder', () => {
           assert.equal(fs.readFileSync(path.join(dir, file), 'utf8'), plan.files.find(f => f.path === file)?.content, file);
         // All tests are in tests/orders now, which is still not the tests folder.
         addTestCases(dir, config, c, [{ title: 'Refund', steps }, { title: 'Return', folder: 'returns', steps }], false);
-        const files = listSavedCases(dir).cases.map(x => x.files.find(f => !f.startsWith('test-data/'))!);
+        const byTitle = Object.fromEntries(listSavedCases(dir).cases.map(x => [x.title, x]));
+        const files = [byTitle[pay.title], byTitle.Refund, byTitle.Return].map(x => x.files.find(f => !f.startsWith('test-data/'))!);
         const [orders, refund, returned] = files.map(f => path.posix.dirname(f));
         assert.equal(path.posix.dirname(orders), refund);
         assert.equal(path.posix.dirname(returned), refund);
@@ -168,7 +169,7 @@ describe('tests with tags in a folder', () => {
     for (const c of combos) {
       const plan = buildPlan(configOf(c, 'pom', [pay, { ...pay, folder: 'orders' }]), c);
       assert.equal(new Set(plan.files.map(f => f.path.toLowerCase())).size, plan.files.length, c.id);
-      assert.equal(plan.files.filter(f => /pay.?by.?card/i.test(f.path)).length, 2, c.id);
+      assert.equal(plan.files.filter(f => /pay.?by.?card/i.test(f.path) && !f.path.startsWith('qa-testcases/')).length, 2, c.id);
     }
   });
 

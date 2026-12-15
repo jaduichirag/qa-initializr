@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { savedCasesFile } from './saved.ts';
+import { readRawCases } from './saved.ts';
 import { folderFor } from './suites.ts';
 import type { OwnJavaLayout } from './testcases.ts';
 import type { ProjectConfig } from './types.ts';
@@ -85,17 +85,13 @@ function mostCommon<T>(values: T[], key: (value: T) => string): T | null {
  */
 function testHome(projectDir: string, language: ProjectConfig['language'], dirs: string[]): { testsDir: string, foldersDir?: string } {
   const above = new Map<string, string>();
-  try {
-    for (const { folder, files } of JSON.parse(fs.readFileSync(path.join(projectDir, savedCasesFile), 'utf8')).testCases) {
-      const end = `/${folderFor(language, folder)}`;
-      for (const file of files) {
-        const dir = path.posix.dirname(file.path);
-        if (end !== '/' && dir.endsWith(end))
-          above.set(dir, dir.slice(0, -end.length));
-      }
+  for (const { raw } of readRawCases(projectDir)) {
+    const end = `/${folderFor(language, typeof raw?.folder === 'string' ? raw.folder : undefined)}`;
+    for (const file of end !== '/' && Array.isArray(raw.files) ? raw.files : []) {
+      const dir = typeof file?.path === 'string' ? path.posix.dirname(file.path) : '';
+      if (dir.endsWith(end))
+        above.set(dir, dir.slice(0, -end.length));
     }
-  } catch {
-    // No saved test cases, or a file that cannot be read: only the tests themselves count.
   }
   const homes = dirs.map(dir => above.get(dir) ?? dir);
   const testsDir = mostCommon(homes, dir => dir)!;

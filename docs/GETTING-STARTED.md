@@ -22,7 +22,7 @@ The page now shows the **Project home** of your project. To use a project you al
 
 ## 3. Name the elements of your app
 
-In Project home, click **Add test cases**. Under **Named elements**:
+In Project home, open **Elements and methods**. Under **Named elements**:
 
 1. Type the address of a page of your app, such as its login page, and click **Pick from page**. The page opens in a Chrome or Edge window of its own.
 2. Click an element there, such as the Username field. It is added as *Login page > Username field* with a target that finds only that element, such as `label:Username`.
@@ -32,13 +32,13 @@ Press Esc in that window to use the page as usual, such as to log in, and Esc ag
 
 ## 4. Record a test case
 
-With the page open in the picker window, click **Record steps** and use your app: type a user name, click Log in, and so on. Each action becomes a step, and each element gets a name. To check a text, click **Check a text**, then the element whose text the test should find. **Hover** records moving the mouse over an element the same way, and dragging or choosing a file is recorded too. Click **Stop recording** and give the test case a title.
+Click **Test cases**, then **Add test cases**, and open **Elements and methods, and recording** there. With the page open in the picker window, click **Record steps** and use your app: type a user name, click Log in, and so on. Each action becomes a step, and each element gets a name. To check a text, click **Check a text**, then the element whose text the test should find. **Hover** records moving the mouse over an element the same way, and dragging or choosing a file is recorded too. Click **Stop recording** and give the test case a title.
 
 ![A test case recorded in the picker window](images/recording.png)
 
 To add steps to a test case or a method you already have, click **Record here** under it.
 
-Steps you do in many tests, such as logging in, can become a **method**: steps with a name and inputs (`user, password`), that test cases call with **+ Call method**. Change a method or an element once, and every test that uses it follows.
+Steps you do in many tests, such as logging in, can become a **method**: steps with a name and inputs (`user, password`), that test cases call with **+ Call method**. Change a method or an element once, click **Update the tests**, and every test that uses it follows.
 
 ## 5. Run it with test data
 

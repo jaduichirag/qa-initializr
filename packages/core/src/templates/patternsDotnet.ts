@@ -432,12 +432,22 @@ function keywordFiles(playwright: boolean): Record<string, string> {
 
 namespace QaTests.Keywords;
 
-/// <summary>The elements of the tables, by name, from object-repository/locators.json.</summary>
+/// <summary>The elements of the tables, by name, from all JSON files in object-repository/.</summary>
 public static class ObjectRepository
 {
-    private static readonly Dictionary<string, Dictionary<string, string>> Elements =
-        JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(
-            File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "object-repository", "locators.json"))) ?? [];
+    private static readonly Dictionary<string, Dictionary<string, string>> Elements = Load();
+
+    private static Dictionary<string, Dictionary<string, string>> Load()
+    {
+        var elements = new Dictionary<string, Dictionary<string, string>>();
+        var dir = Path.Combine(AppContext.BaseDirectory, "object-repository");
+        foreach (var file in Directory.GetFiles(dir, "*.json", SearchOption.AllDirectories).Order())
+        {
+            foreach (var (name, element) in JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(File.ReadAllText(file)) ?? [])
+                elements[name] = element;
+        }
+        return elements;
+    }
 
     /// <summary>
     /// The target of an element, such as label:Username. Each element has one of: label, role
@@ -448,7 +458,7 @@ public static class ObjectRepository
         if (string.IsNullOrEmpty(name))
             return "";
         if (!Elements.TryGetValue(name, out var element))
-            throw new ArgumentException($"\"{name}\" is not in object-repository/locators.json.");
+            throw new ArgumentException($"\"{name}\" is not in object-repository/.");
         string Get(string key) => element.TryGetValue(key, out var value) ? value : "";
         if (Get("label").Length > 0)
             return "label:" + Get("label");
@@ -463,7 +473,7 @@ public static class ObjectRepository
             return "xpath:" + css["xpath=".Length..];
         if (css.Length > 0)
             return "css:" + css;
-        throw new ArgumentException($"\"{name}\" in locators.json needs one of: label, role, testId, text, css.");
+        throw new ArgumentException($"\"{name}\" in object-repository/ needs one of: label, role, testId, text, css.");
     }
 }
 `,

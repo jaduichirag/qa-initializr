@@ -10,7 +10,7 @@ export type StepAction =
   | 'dragTo'
   | 'waitVisible' | 'waitClickable' | 'waitText' | 'waitGone' | 'waitUrl' | 'waitTitle' | 'waitLoad' | 'waitSeconds'
   | 'goBack' | 'goForward' | 'reload' | 'acceptAlert' | 'dismissAlert' | 'switchFrame' | 'switchPage' | 'switchTab' | 'switchFirstTab' | 'runScript' | 'screenshot'
-  | 'store' | 'ifVisible' | 'ifNotVisible' | 'ifText' | 'ifEnabled' | 'ifChecked' | 'ifUrl' | 'else' | 'repeat' | 'forEach' | 'whileVisible' | 'end'
+  | 'store' | 'ifVisible' | 'ifNotVisible' | 'ifText' | 'ifEnabled' | 'ifChecked' | 'ifUrl' | 'else' | 'repeat' | 'forEach' | 'whileVisible' | 'eachPage' | 'end'
   | 'callMethod' | 'note';
 
 /** One step of a test case. `target` says which element, `value` what to type, pick or expect. */
@@ -193,6 +193,7 @@ export const stepActions: Record<StepAction, ActionInfo> = {
   repeat: { label: 'Repeat times', target: 'none', value: 'How many times', group: 'Variables and flow' },
   forEach: { label: 'For each', target: 'none', value: 'Values, such as red; green; blue', group: 'Variables and flow' },
   whileVisible: { label: 'Repeat while visible', target: 'required', value: null, group: 'Variables and flow' },
+  eachPage: { label: 'For each page', target: 'required', value: 'Stop when the page has this text (optional)', group: 'Variables and flow' },
   end: { label: 'End (of If or a loop)', target: 'none', value: null, group: 'Variables and flow' },
   callMethod: { label: 'Call method', target: 'required', value: 'Values for its inputs, separated by ;', group: 'Variables and flow' },
   note: { label: 'Note (needs code)', target: 'none', value: 'What the step does', group: 'Other' },
@@ -201,8 +202,8 @@ export const stepActions: Record<StepAction, ActionInfo> = {
 const ifActions: StepAction[] = ['ifVisible', 'ifNotVisible', 'ifText', 'ifEnabled', 'ifChecked', 'ifUrl'];
 const isIf = (action: StepAction) => ifActions.includes(action);
 /** Steps that start a block of steps, which an End closes. */
-export const opensBlock = (action: StepAction) => isIf(action) || action === 'repeat' || action === 'forEach' || action === 'whileVisible';
-/** A While loop stops after this many times, so a test cannot run for ever. */
+export const opensBlock = (action: StepAction) => isIf(action) || action === 'repeat' || action === 'forEach' || action === 'whileVisible' || action === 'eachPage';
+/** A While loop, or going through pages, stops after this many times, so a test cannot run for ever. */
 const maxWhile = 100;
 
 /** The values of a For each step: "red; green; blue" (or one per line). */
@@ -257,6 +258,81 @@ export function withLibrary<T>(elements: NamedElement[] | undefined, methods: Te
 
 const elementOf = (text: string | undefined) => text ? library.elements.get(refOf(text)) : undefined;
 const isElement = (text: string | undefined) => !!elementOf(text);
+
+/** The elements and methods of a project. */
+export interface ProjectLibrary {
+  elements: NamedElement[];
+  methods: TestMethod[];
+}
+
+const htmlTags = new Set(('a abbr address article aside audio b blockquote body br button canvas caption cite code col dd del details dfn dialog div dl dt em embed '
+  + 'fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html i iframe img input ins kbd label legend li link main map mark menu meter nav '
+  + 'object ol optgroup option output p picture pre progress q s samp section select slot small source span strong sub summary sup svg path g table tbody td textarea '
+  + 'tfoot th thead time tr track u ul var video').split(' '));
+
+/** Whether a target looks like the name of an element, such as Login page > Submit, and not like CSS. */
+function looksLikeName(target: string): boolean {
+  return /^[A-Za-z][\w -]*(\s*>\s*[A-Za-z][\w -]*)?$/.test(target) && target.split(/[\s>]+/).some(word => !htmlTags.has(word) && !/^[a-z]+(-[a-z0-9]+)+$/.test(word));
+}
+
+/**
+ * The named elements and methods that a test case uses, also inside its methods, as text to compare:
+ * '' when it uses none. `missing` has the methods, and `missingElements` the elements, that
+ * it uses and that are not there.
+ */
+export function libraryPart(testCase: TestCase, { elements, methods }: ProjectLibrary): { text: string, missing: string[], missingElements: string[] } {
+  return withLibrary(elements, methods, () => {
+    const used = new Map<string, string>();
+    const missing = new Set<string>();
+    const missingElements = new Set<string>();
+    const look = (steps: TestStep[]) => {
+      for (const step of steps) {
+        for (const text of [step.target, step.action === 'dragTo' ? step.value : undefined]) {
+          const element = elementOf(text);
+          if (element)
+            used.set(`element ${elementRef(element)}`, element.target);
+          else if (text && step.action !== 'callMethod' && looksLikeName(text.trim()))
+            missingElements.add(text.trim());
+        }
+        if (step.action !== 'callMethod' || !step.target || used.has(`method ${step.target}`))
+          continue;
+        const method = library.methods.get(step.target);
+        used.set(`method ${step.target}`, JSON.stringify([method?.params ?? [], method?.steps ?? null]));
+        if (method)
+          look(method.steps);
+        else
+          missing.add(step.target);
+      }
+    };
+    look(expandData([testCase]).flatMap(c => c.steps));
+    return { text: [...used].map(entry => entry.join(': ')).sort().join('\n'), missing: [...missing], missingElements: [...missingElements] };
+  });
+}
+
+/** New names of elements and methods, from the old one to the new one. */
+export interface Renames {
+  elements?: Array<[string, string]>;
+  methods?: Array<[string, string]>;
+}
+
+/** Steps with the new names, or null when they use none of the old ones. */
+export function renameInSteps(steps: TestStep[], renames: Renames): TestStep[] | null {
+  const elements = new Map(renames.elements?.map(([from, to]) => [refOf(from), to]));
+  const methods = new Map(renames.methods);
+  let changed = false;
+  const renamed = steps.map(step => {
+    const copy = { ...step };
+    const target = step.target && (step.action === 'callMethod' ? methods.get(step.target) : elements.get(refOf(step.target)));
+    if (target)
+      copy.target = target;
+    const value = step.action === 'dragTo' && step.value ? elements.get(refOf(step.value)) : undefined;
+    if (value)
+      copy.value = value;
+    changed ||= !!target || !!value;
+    return copy;
+  });
+  return changed ? renamed : null;
+}
 
 /** A named element in code, in the form of each language: elements.loginPage.logInButton, Elements::LoginPage::LOG_IN_BUTTON. */
 function elementCode(kind: 'pw-js' | 'pw-py' | 'pw-java' | 'pw-cs' | 'se-java' | 'se-py' | 'se-cs' | 'se-js' | 'se-rb', element: NamedElement): string {
@@ -386,7 +462,7 @@ function validateSteps(raw: any[], where: string, errors: string[], methods: Map
       if (parsed.by === 'role' && !/^[a-z]+$/.test(parsed.role ?? ''))
         errors.push(`${at}: "${target}" needs a role, such as role:button:Log in.`);
     }
-    if (info.value && action !== 'press' && action !== 'expectText' && action !== 'expectValue' && action !== 'acceptAlert' && !value.trim() && action !== 'note')
+    if (info.value && action !== 'press' && action !== 'expectText' && action !== 'expectValue' && action !== 'acceptAlert' && action !== 'eachPage' && !value.trim() && action !== 'note')
       errors.push(`${at}: "${info.label}" needs a value (${info.value.toLowerCase()}).`);
     if (action === 'press' && !/^[A-Za-z0-9+]+$/.test(value.trim()))
       errors.push(`${at}: "Press key" needs a key name, such as Enter, Tab or ArrowDown.`);
@@ -714,6 +790,7 @@ export function describeStep(step: TestStep): string {
     case 'ifChecked': return `If ${target} is ticked`;
     case 'ifUrl': return `If the URL contains "${step.value}"`;
     case 'whileVisible': return `Repeat while ${target} is visible (at most ${maxWhile} times)`;
+    case 'eachPage': return `For each page, with ${target} to go to the next one${step.value?.trim() ? `, until the page has "${step.value}"` : ''} (at most ${maxWhile} pages)`;
     case 'store': return `Save the text of ${target} as ${step.value}`;
     case 'ifVisible': return `If ${target} is visible`;
     case 'ifText': return target ? `If ${target} contains "${step.value}"` : `If the page contains "${step.value}"`;
@@ -856,6 +933,8 @@ interface StepWriter {
   /** `index` is the step's place in the test case, for writers that look at the steps around it. */
   step: (step: TestStep, scope: Scope, index: number) => string;
   condition: (step: TestStep, scope: Scope, index: number) => string;
+  /** The end of a For each page block: stops the loop when there is no next page, or goes there. `n` numbers loops in loops. */
+  nextPage: (step: TestStep, index: number, n: string) => string;
 }
 
 /** A step's code with its description as a comment above it, so long locators stay readable. */
@@ -879,8 +958,10 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string, param
     out.push(indent + ({ js: `let ${id} = '';`, java: `String ${id} = "";`, cs: `var ${id} = "";`, py: `${id} = ""`, rb: `${id} = ''` })[lang]);
   }
   let depth = 0;
-  /** For each open block, whether it is a While loop. */
+  /** For each open block, whether it is a loop with a limit: a While loop, or one through pages. */
   const whileDepth: boolean[] = [];
+  /** The For each page steps of the open blocks, or null for other blocks. */
+  const pageLoops: Array<number | null> = [];
   // Python needs a statement in a block that has only comments.
   const statements: number[] = [];
   const pad = () => indent + unit.repeat(depth);
@@ -901,6 +982,15 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string, param
       return;
     }
     if (step.action === 'end') {
+      const loop = pageLoops.pop() ?? null;
+      if (loop !== null) {
+        const n = whileDepth.filter(Boolean).length;
+        const stop = steps[loop].value?.trim() ? writer.condition({ action: 'ifText', value: steps[loop].value }, info[loop].scope, loop) : '';
+        if (stop)
+          push(lang === 'py' ? `if ${stop}:\n    break` : lang === 'rb' ? `break if ${stop}` : `if (${stop})\n${unit}break;`);
+        push(writer.nextPage(steps[loop], loop, n === 1 ? '' : `${n}`));
+        statements[statements.length - 1]++;
+      }
       fillEmpty();
       statements.pop();
       whileDepth.pop();
@@ -922,7 +1012,14 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string, param
     const v = starts ? variableName(lang, starts) : '';
     let head: string;
     let first = '';
-    if (step.action === 'whileVisible') {
+    if (step.action === 'eachPage') {
+      const n = whileDepth.filter(Boolean).length + 1;
+      const tries = n === 1 ? 'tries' : `tries${n}`;
+      head = ({
+        js: `for (let ${tries} = 1; ${tries} <= ${maxWhile}; ${tries}++)`, java: `for (int ${tries} = 1; ${tries} <= ${maxWhile}; ${tries}++)`,
+        cs: `for (var ${tries} = 1; ${tries} <= ${maxWhile}; ${tries}++)`, py: `for _ in range(${maxWhile})`, rb: `${maxWhile}.times do`,
+      })[lang];
+    } else if (step.action === 'whileVisible') {
       // A loop with a limit, so a test cannot run for ever: tries, tries2 in loops inside loops.
       const n = whileDepth.filter(Boolean).length + 1;
       const tries = n === 1 ? 'tries' : `tries${n}`;
@@ -957,7 +1054,8 @@ function writeSteps(steps: TestStep[], writer: StepWriter, indent: string, param
     push(lang === 'cs' ? `${head}\n{` : braces ? `${head} {` : lang === 'py' ? `${head}:` : head);
     depth++;
     statements.push(first ? 1 : 0);
-    whileDepth.push(step.action === 'whileVisible');
+    whileDepth.push(step.action === 'whileVisible' || step.action === 'eachPage');
+    pageLoops.push(step.action === 'eachPage' ? k : null);
     if (first)
       push(first);
   });
@@ -1152,6 +1250,60 @@ function pwCondition(lang: 'js' | 'py' | 'java' | 'cs', page: string, roots?: st
       case 'ifUrl': return ({ js: `${page}.url().includes(${v})`, py: `${v} in ${page}.url`, java: `${page}.url().contains(${v})`, cs: `${page}.Url.Contains(${v})` })[lang];
       default: return call('isVisible', 'is_visible', 'isVisible', 'IsVisible');
     }
+  };
+}
+
+/** An element that cannot be clicked: by its own attribute, or by the class of the item around a link. */
+const disabledCss = '[disabled], [aria-disabled="true"], .disabled';
+
+/** Goes to the next page in Playwright. The text of the page must change, so a Next button that does nothing is found. */
+function pwNextPage(lang: 'js' | 'py' | 'java' | 'cs', page: string, roots?: string[]) {
+  return (step: TestStep, index: number, n: string): string => {
+    const root = roots?.[index] ?? page;
+    const L = pwLocator(lang, root, step.target!);
+    const next = lang === 'py' ? `next_page${n && `_${n}`}` : `nextPage${n}`;
+    const text = lang === 'py' ? `page_text${n && `_${n}`}` : `pageText${n}`;
+    switch (lang) {
+      case 'js': return `const ${next} = ${L}.first();
+if (!(await ${next}.isVisible()) || await ${next}.evaluate(e => !!e.closest(${js(disabledCss)})))
+  break;
+const ${text} = await ${root}.locator('body').innerText();
+await ${next}.click();
+await expect(${root}.locator('body')).not.toHaveText(${text}, { useInnerText: true, timeout: 15_000 });
+await ${page}.waitForLoadState();`;
+      case 'py': return `${next} = ${L}.first
+if not ${next}.is_visible() or ${next}.evaluate(${dq(`e => !!e.closest('${disabledCss}')`)}):
+    break
+${text} = ${root}.locator("body").inner_text()
+${next}.click()
+expect(${root}.locator("body")).not_to_have_text(${text}, use_inner_text=True, timeout=15_000)
+${page}.wait_for_load_state()`;
+      case 'java': return `Locator ${next} = ${L}.first();
+if (!${next}.isVisible() || (Boolean) ${next}.evaluate(${dq(`e => !!e.closest('${disabledCss}')`)}))
+  break;
+String ${text} = ${root}.locator("body").innerText();
+${next}.click();
+assertThat(${root}.locator("body")).not().hasText(${text}, new com.microsoft.playwright.assertions.LocatorAssertions.HasTextOptions().setUseInnerText(true).setTimeout(15_000));
+${page}.waitForLoadState();`.replace(/^Locator /, 'com.microsoft.playwright.Locator ');
+      case 'cs': return `var ${next} = ${L}.First;
+if (!await ${next}.IsVisibleAsync() || await ${next}.EvaluateAsync<bool>(${dq(`e => !!e.closest('${disabledCss}')`)}))
+    break;
+var ${text} = await ${root}.Locator("body").InnerTextAsync();
+await ${next}.ClickAsync();
+await Expect(${root}.Locator("body")).Not.ToHaveTextAsync(${text}, new() { UseInnerText = true, Timeout = 15_000 });
+await ${page}.WaitForLoadStateAsync();`;
+    }
+  };
+}
+
+/** Goes to the next page in Selenium, with goToNextPage of StepsPage. */
+function seNextPage(lang: SeLang) {
+  return (step: TestStep): string => {
+    const by = seBy(lang, step.target!);
+    return ({
+      java: `if (!steps.goToNextPage(${by}))\n  break;`, py: `if not steps.go_to_next_page(${by}):\n    break`, cs: `if (!steps.GoToNextPage(${by}))\n    break;`,
+      js: `if (!(await steps.goToNextPage(${by})))\n  break;`, rb: `break unless steps.go_to_next_page(${by})`,
+    })[lang];
   };
 }
 
@@ -2817,6 +2969,89 @@ const helperExtras = {
 `,
 };
 
+const isDisabledScript = `return !!arguments[0].closest('${disabledCss}')`;
+const pageTextScript = `return document.readyState === 'complete' && document.body ? document.body.innerText.trim() : ''`;
+const nextPageAbout = 'Goes to the next page of a list and waits until it shows. False when there is none: the button is not there, or disabled.';
+const nextPageNode = (ts: boolean) => `
+  /** ${nextPageAbout} */
+  async goToNextPage(next${ts ? ': Locator' : ''})${ts ? ': Promise<boolean>' : ''} {
+    const [button] = await this.driver.findElements(next);
+    if (!button || !(await button.isDisplayed()) || await this.driver.executeScript(${js(isDisabledScript)}, button))
+      return false;
+    const pageText = ()${ts ? ': Promise<string>' : ''} => this.driver.executeScript(${js(pageTextScript)});
+    const before = await pageText();
+    await this.click(next);
+    await this.driver.wait(async () => {
+      const now = await pageText();
+      return now !== '' && now !== before;
+    }, this.timeout, 'The page did not change after the click on the button for the next page.');
+    return true;
+  }
+`;
+
+/** What For each page uses in StepsPage, since version 0.7. */
+const nextPageExtras = {
+  seleniumJava: `
+  /** ${nextPageAbout} */
+  public boolean goToNextPage(By next) {
+    org.openqa.selenium.JavascriptExecutor js = (org.openqa.selenium.JavascriptExecutor) driver;
+    java.util.List<WebElement> found = driver.findElements(next);
+    if (found.isEmpty() || !found.get(0).isDisplayed() || Boolean.TRUE.equals(js.executeScript(${dq(isDisabledScript)}, found.get(0))))
+      return false;
+    String pageText = ${dq(pageTextScript)};
+    Object before = js.executeScript(pageText);
+    click(next);
+    wait.until(d -> {
+      Object now = js.executeScript(pageText);
+      return now != null && !now.equals("") && !now.equals(before);
+    });
+    return true;
+  }
+`,
+  seleniumPython: `
+    def go_to_next_page(self, next_button: Locator) -> bool:
+        """${nextPageAbout}"""
+        found = self.driver.find_elements(*next_button)
+        if not found or not found[0].is_displayed() or self.driver.execute_script(${dq(isDisabledScript)}, found[0]):
+            return False
+        page_text = ${dq(pageTextScript)}
+        before = self.driver.execute_script(page_text)
+        self.click(next_button)
+        self.wait.until(lambda d: d.execute_script(page_text) not in ("", before), "The page did not change after the click on the button for the next page.")
+        return True
+`,
+  seleniumCsharp: `
+    /// <summary>${nextPageAbout}</summary>
+    public bool GoToNextPage(By next)
+    {
+        var js = (IJavaScriptExecutor)Driver;
+        var found = Driver.FindElements(next);
+        if (found.Count == 0 || !found[0].Displayed || js.ExecuteScript(${dq(isDisabledScript)}, found[0]) is true)
+            return false;
+        const string pageText = ${dq(pageTextScript)};
+        var before = js.ExecuteScript(pageText) as string;
+        Click(next);
+        Wait.Until(_ => js.ExecuteScript(pageText) is string now && now != "" && now != before);
+        return true;
+    }
+`,
+  seleniumRuby: `
+  # ${nextPageAbout}
+  def go_to_next_page(next_button)
+    button = @driver.find_elements(*next_button).first
+    return false if button.nil? || !button.displayed? || @driver.execute_script(${ruby(isDisabledScript)}, button)
+
+    page_text = ${ruby(pageTextScript)}
+    before = @driver.execute_script(page_text)
+    click(next_button)
+    @wait.until { !['', before].include?(@driver.execute_script(page_text)) }
+    true
+  end
+`,
+  seleniumTs: nextPageNode(true),
+  seleniumJs: nextPageNode(false),
+};
+
 export const helpers = {
   seleniumJava: `package com.example.pages;
 
@@ -2870,7 +3105,7 @@ public class StepsPage extends BasePage {
   public boolean urlContains(String part) {
     return wait.until(ExpectedConditions.urlContains(part));
   }
-${helperExtras.seleniumJava}}
+${helperExtras.seleniumJava}${nextPageExtras.seleniumJava}}
 `,
   seleniumPython: `from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.support import expected_conditions as EC
@@ -2901,7 +3136,7 @@ class StepsPage(BasePage):
 
     def url_contains(self, part: str) -> bool:
         return self.wait.until(EC.url_contains(part))
-${helperExtras.seleniumPython}`,
+${helperExtras.seleniumPython}${nextPageExtras.seleniumPython}`,
   seleniumCsharp: `using OpenQA.Selenium;
 using OpenQA.Selenium.Support.UI;
 
@@ -2946,7 +3181,7 @@ public class StepsPage(IWebDriver driver) : BasePage(driver)
     public bool IsVisible(By locator) => Find(locator).Displayed;
 
     public bool UrlContains(string part) => Wait.Until(d => d.Url.Contains(part));
-${helperExtras.seleniumCsharp}}
+${helperExtras.seleniumCsharp}${nextPageExtras.seleniumCsharp}}
 `,
   seleniumTs: `import { Key, until, type Locator, type WebDriver } from 'selenium-webdriver';
 import { Select } from 'selenium-webdriver/lib/select';
@@ -2996,7 +3231,7 @@ export class StepsPage extends BasePage {
   async urlContains(part: string): Promise<boolean> {
     return this.driver.wait(until.urlContains(part), this.timeout);
   }
-${helperExtras.seleniumTs}}
+${helperExtras.seleniumTs}${nextPageExtras.seleniumTs}}
 `,
   seleniumJs: `const { Key, until } = require('selenium-webdriver');
 const { Select } = require('selenium-webdriver/lib/select');
@@ -3042,7 +3277,7 @@ class StepsPage extends BasePage {
   async urlContains(part) {
     return this.driver.wait(until.urlContains(part), this.timeout);
   }
-${helperExtras.seleniumJs}}
+${helperExtras.seleniumJs}${nextPageExtras.seleniumJs}}
 
 module.exports = { StepsPage };
 `,
@@ -3070,7 +3305,7 @@ class StepsPage < BasePage
   def url_contains?(part)
     @wait.until { @driver.current_url.include?(part) }
   end
-${helperExtras.seleniumRuby}end
+${helperExtras.seleniumRuby}${nextPageExtras.seleniumRuby}end
 `,
 };
 
@@ -3598,7 +3833,7 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
           case 'cs': return commented(st, pwCsStep(st, scope, roots[k], k), '//') + dialogWait('cs', st);
         }
       };
-      return body({ ...m, steps }, { lang, condition: pwCondition(lang, page, roots), step }, indent);
+      return body({ ...m, steps }, { lang, condition: pwCondition(lang, page, roots), nextPage: pwNextPage(lang, page, roots), step }, indent);
     };
     if (node) {
       if (elements.length) {
@@ -3647,7 +3882,7 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
 
   // Selenium: elements are locators (By), and methods get the StepsPage.
   const se = (lang: SeLang, m: TestMethod, indent: string) =>
-    body(m, { lang, condition: seCondition(lang), step: (st, scope) => commented(st, seStep(lang, st, scope), lang === 'py' || lang === 'rb' ? '#' : '//') }, indent);
+    body(m, { lang, condition: seCondition(lang), nextPage: seNextPage(lang), step: (st, scope) => commented(st, seStep(lang, st, scope), lang === 'py' || lang === 'rb' ? '#' : '//') }, indent);
   if (config.language === 'java') {
     if (elements.length)
       add('src/test/java/com/example/pages/Elements.java', ['package com.example.pages;', '', 'import org.openqa.selenium.By;', '', `/** ${elementsNote} */`, 'public final class Elements {', '  private Elements() {', '  }',
@@ -3722,7 +3957,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
    * A shared helper file: added once. When the project has it from an older version without the
    * newer steps, and the new test cases use them, they are added to it.
    */
-  const helper = (path: string, content: string, waits?: { has: RegExp, snippet: string, at: 'class-end' | 'ruby-end' | 'file-end' }) => {
+  const helper = (path: string, content: string, waits?: { has: RegExp, snippet: string, nextPage?: string, at: 'class-end' | 'ruby-end' | 'file-end' }) => {
     if (taken.has(path.toLowerCase()))
       return;
     const current = existing(path);
@@ -3731,12 +3966,16 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
       add(path, content);
       return;
     }
-    if (!waits || !usesWaits || waits.has.test(current))
+    if (!waits)
       return;
-    const merged = addToHelper(current, waits.snippet, waits.at);
+    const snippet = (usesWaits && !waits.has.test(current) ? waits.snippet : '')
+      + (waits.nextPage && testCases.some(c => c.steps.some(step => step.action === 'eachPage')) && !/go_?to_?next_?page/i.test(current) ? waits.nextPage : '');
+    if (!snippet)
+      return;
+    const merged = addToHelper(current, snippet, waits.at);
     taken.add(path.toLowerCase());
     if (merged === null)
-      notes.push(`${path} is from an older version and does not have the newer steps. Add them by hand:\n${waits.snippet.trim()}`);
+      notes.push(`${path} is from an older version and does not have the newer steps. Add them by hand:\n${snippet.trim()}`);
     else
       add(path, merged);
   };
@@ -3777,6 +4016,9 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
     if (!suites && testCases.some(c => c.folder || c.tags?.length))
       notes.push(`${tableReader(config)} is from an older version, which does not read folders and tags. The tables are in test-cases/ itself, without their tags. New projects have the newer file.`);
     const repoPath = 'object-repository/locators.json';
+    // The code that finds the elements reads all files in object-repository/ since version 0.7. Then each
+    // table has its own file there, so that two people who add tables do not change the same file.
+    const ownFiles = /all JSON files/.test(existing(elementReader(config)) ?? '');
     let repository: Record<string, unknown> = {};
     try {
       repository = JSON.parse(existing(repoPath) ?? '{}');
@@ -3786,6 +4028,15 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
     const added: Record<string, unknown> = {};
     for (const testCase of testCases) {
       const slug = slugOf(testCase.title);
+      const stem = (n: string) => inFolder('', suites ? testCase.folder ?? '' : '', `${slug}${n ? `-${n}` : ''}`);
+      const locatorsOf = (tablePath: string) => tablePath.replace(/^test-cases\//, 'object-repository/').replace(/\.csv$/, '.json');
+      // "Locators" has another name than the shared file, and a table never takes the elements of another one.
+      let tablePath = free(n => `test-cases/${stem(n)}.csv`);
+      while (ownFiles && (locatorsOf(tablePath) === repoPath || existing(locatorsOf(tablePath)) !== null))
+        tablePath = free(n => `test-cases/${stem(n)}.csv`);
+      const locators: Record<string, unknown> = {};
+      const mine = ownFiles ? locators : added;
+      const prefix = ownFiles ? tablePath.slice('test-cases/'.length, -'.csv'.length) : slug;
       const names = new Map<string, string>();
       const rows = ['keyword,target,value,description', ...(suites && testCase.tags?.length ? [`tags,,${testCase.tags.join(' ')},`] : [])];
       /** The name of an element in the object repository, added the first time it is used. */
@@ -3799,12 +4050,12 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
             added[name] = elementDef(target);
             return name;
           }
-          const base = `${slug}.${camelOf(parseTarget(target).value || parseTarget(target).role || 'element')}`;
+          const base = `${prefix}.${camelOf(parseTarget(target).value || parseTarget(target).role || 'element')}`;
           name = base;
-          for (let n = 2; name in repository || name in added; n++)
+          for (let n = 2; name in repository || name in mine; n++)
             name = `${base}${n}`;
           names.set(target, name);
-          added[name] = elementDef(target);
+          mine[name] = elementDef(target);
         }
         return name;
       };
@@ -3820,15 +4071,18 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
           return;
         }
         if ((step.action === 'expectText' || step.action === 'waitText') && !step.target) {
-          const bodyName = `${slug}.page`;
-          added[bodyName] = { css: 'body' };
+          const bodyName = `${prefix}.page`;
+          mine[bodyName] = { css: 'body' };
           targetName = bodyName;
         }
         rows.push([keyword, targetName, step.value ?? '', describeStep(step)].map(csvCell).join(','));
       });
-      add(free(n => inFolder('test-cases', suites ? testCase.folder ?? '' : '', `${slug}${n ? `-${n}` : ''}.csv`)), rows.join('\n') + '\n');
+      add(tablePath, rows.join('\n') + '\n');
+      if (Object.keys(locators).length)
+        add(locatorsOf(tablePath), JSON.stringify(locators, null, 2) + '\n');
     }
-    add(repoPath, JSON.stringify({ ...repository, ...added }, null, 2) + '\n');
+    if (!ownFiles || Object.keys(added).length)
+      add(repoPath, JSON.stringify({ ...repository, ...added }, null, 2) + '\n');
     const actionsPath = keywordsFile(config);
     const actions = existing(actionsPath);
     if (actions !== null) {
@@ -3884,7 +4138,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
       const roots = pwRoots(steps, 'js', 'page');
       const body = writeSteps(steps, {
         lang: 'js',
-        condition: pwCondition('js', 'page', roots),
+        condition: pwCondition('js', 'page', roots), nextPage: pwNextPage('js', 'page', roots),
         // A step inside a loop has the loop's value in its name: Fill in ... with "red".
         // An alert handler stays out of test.step, for the step that opens the alert to wait for it.
         step: (step, scope, k) => step.action === 'note' || dialogIds.has(step)
@@ -3908,7 +4162,7 @@ ${body}
       const usesRe = testCase.steps.some(s => ['expectUrl', 'expectTitle', 'waitUrl', 'waitTitle'].includes(s.action));
       const steps = dialogsFirst(testCase.steps);
       const roots = pwRoots(steps, 'py', 'page');
-      const body = writeSteps(steps, { lang: 'py', condition: pwCondition('py', 'page', roots), step: (step, scope, k) => commented(step, pwPyStep(step, scope, roots[k]), '#') + dialogWait('py', step) }, '    ');
+      const body = writeSteps(steps, { lang: 'py', condition: pwCondition('py', 'page', roots), nextPage: pwNextPage('py', 'page', roots), step: (step, scope, k) => commented(step, pwPyStep(step, scope, roots[k]), '#') + dialogWait('py', step) }, '    ');
       add(free(n => pythonTest(testCase, name, n)), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) || tagsOf(testCase).length ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
 ${pyLibraryImport(testCase.steps) ? `\n${pyLibraryImport(testCase.steps)}` : ''}
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}${pyTags(testCase)}def test_${name}(page: Page) -> None:
@@ -3992,7 +4246,7 @@ ${hasNotes(testCase) ? `\n  @Disabled(${dq(needsCodeReason)})` : ''}
     browser = BrowserFactory.launch(playwright, browserName);
     context = browser.newContext(new Browser.NewContextOptions().setBaseURL(Settings.baseUrl()));
     Page page = context.newPage();
-${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots), step: (step, scope, k) => commented(step, pwJavaStep(step, scope, roots[k]), '//') + dialogWait('java', step) }, '    ')}
+${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots), nextPage: pwNextPage('java', 'page', roots), step: (step, scope, k) => commented(step, pwJavaStep(step, scope, roots[k]), '//') + dialogWait('java', step) }, '    ')}
   }
 }
 `);
@@ -4044,7 +4298,7 @@ ${nunitTags(testCase)}public class ${className}(string browserName)
     [Test(Description = ${dq(testCase.title)})]${hasNotes(testCase) ? `\n    [Ignore(${dq(needsCodeReason)})]` : ''}
     public async Task ${pascalOf(testCase.title)}()
     {
-${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), step: (step, scope, k) => commented(step, pwCsStep(step, scope, roots[k], k), '//') + dialogWait('cs', step) }, '        ')}
+${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), nextPage: pwNextPage('cs', '_page', roots), step: (step, scope, k) => commented(step, pwCsStep(step, scope, roots[k], k), '//') + dialogWait('cs', step) }, '        ')}
     }
 }
 `);
@@ -4054,7 +4308,7 @@ ${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), 
 
   // ---------- Selenium ----------
   if (config.language === 'java') {
-    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bswitchToFirstTab\s*\(/, snippet: helperExtras.seleniumJava, at: 'class-end' });
+    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bswitchToFirstTab\s*\(/, snippet: helperExtras.seleniumJava, nextPage: nextPageExtras.seleniumJava, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => inFolder('src/test/java/com/example/tests', folderOf(testCase), `${pascalOf(testCase.title)}${n}Test.java`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
@@ -4084,7 +4338,7 @@ ${hasNotes(testCase) ? `\n  @Disabled(${dq(needsCodeReason)})` : ''}
   void ${camelOf(testCase.title)}(String browser) {
     driver = DriverFactory.create(browser);
     StepsPage steps = new StepsPage(driver);
-${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
+${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), nextPage: seNextPage('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
   }
 }
 `);
@@ -4093,7 +4347,7 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), ste
   }
 
   if (config.language === 'python') {
-    helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumPython, at: 'file-end' });
+    helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumPython, nextPage: nextPageExtras.seleniumPython, at: 'file-end' });
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
       add(free(n => pythonTest(testCase, name, n)), `${hasNotes(testCase) || tagsOf(testCase).length ? 'import pytest\n' : ''}${usesTarget(testCase) ? 'from selenium.webdriver.common.by import By\n' : ''}from selenium.webdriver.remote.webdriver import WebDriver
@@ -4103,14 +4357,14 @@ ${pyLibraryImport(testCase.steps)}from pages.steps_page import StepsPage
 ${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}${pyTags(testCase)}def test_${name}(driver: WebDriver, base_url: str) -> None:
     """${pyDoc(testCase.title)}"""
     steps = StepsPage(driver, base_url)
-${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
+${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), nextPage: seNextPage('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
 `);
     }
     return { files, notes };
   }
 
   if (config.language === 'csharp') {
-    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bSwitchToFirstTab\s*\(/, snippet: helperExtras.seleniumCsharp, at: 'class-end' });
+    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bSwitchToFirstTab\s*\(/, snippet: helperExtras.seleniumCsharp, nextPage: nextPageExtras.seleniumCsharp, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => inFolder('Tests', folderOf(testCase), `${pascalOf(testCase.title)}${n}Tests.cs`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.cs'.length);
@@ -4141,7 +4395,7 @@ ${nunitTags(testCase)}public class ${className}(string browser)
     public void ${pascalOf(testCase.title)}()
     {
         var steps = new StepsPage(_driver);
-${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (step, scope) => commented(step, seStep('cs', step, scope), '//') }, '        ')}
+${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), nextPage: seNextPage('cs'), step: (step, scope) => commented(step, seStep('cs', step, scope), '//') }, '        ')}
     }
 }
 `);
@@ -4150,7 +4404,7 @@ ${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (
   }
 
   if (node) {
-    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bswitchToFirstTab\s*\(/, snippet: ts ? helperExtras.seleniumTs : helperExtras.seleniumJs, at: 'class-end' });
+    helper(`pages/StepsPage.${ext}`, ts ? helpers.seleniumTs : helpers.seleniumJs, { has: /\bswitchToFirstTab\s*\(/, snippet: ts ? helperExtras.seleniumTs : helperExtras.seleniumJs, nextPage: ts ? nextPageExtras.seleniumTs : nextPageExtras.seleniumJs, at: 'class-end' });
     for (const testCase of testCases) {
       const imports = ts
         ? `import assert from 'node:assert/strict';\nimport { ${usesTarget(testCase) ? 'By, ' : ''}type WebDriver } from 'selenium-webdriver';\nimport { StepsPage } from '../pages/StepsPage';\nimport { createDriver } from '../support/driverFactory';\nimport { BROWSERS } from '../support/settings';${nodeLibraryImports(true, testCase.steps)}`
@@ -4168,7 +4422,7 @@ for (const browser of BROWSERS) {
     it${hasNotes(testCase) ? '.skip' : ''}(${js(hasNotes(testCase) ? `${testCase.title} (${needsCodeReason})` : testCase.title)}, async () => {
       driver = await createDriver(browser);
       const steps = new StepsPage(driver);
-${writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (step, scope) => commented(step, seStep('js', step, scope), '//') }, '      ')}
+${writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), nextPage: seNextPage('js'), step: (step, scope) => commented(step, seStep('js', step, scope), '//') }, '      ')}
     });
   });
 }
@@ -4178,7 +4432,7 @@ ${writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (
   }
 
   // Ruby
-  helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumRuby, at: 'ruby-end' });
+  helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumRuby, nextPage: nextPageExtras.seleniumRuby, at: 'ruby-end' });
   for (const testCase of testCases) {
     add(free(n => inFolder('spec', folderOf(testCase), `${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`)), `require_relative '../pages/steps_page'
 ${libraryUse(testCase.steps).elements ? "require_relative '../pages/elements'\n" : ''}${libraryUse(testCase.steps).methods ? "require_relative '../pages/methods'\n" : ''}
@@ -4191,7 +4445,7 @@ RSpec.describe ${ruby(testCase.title)}${rspecTags(testCase)} do
       after { driver.quit }
 
       it ${ruby(testCase.title)} do
-${hasNotes(testCase) ? `        skip ${ruby(needsCodeReason)}\n` : ''}${writeSteps(testCase.steps, { lang: 'rb', condition: seCondition('rb'), step: (step, scope) => commented(step, seStep('rb', step, scope), '#') }, '        ')}
+${hasNotes(testCase) ? `        skip ${ruby(needsCodeReason)}\n` : ''}${writeSteps(testCase.steps, { lang: 'rb', condition: seCondition('rb'), nextPage: seNextPage('rb'), step: (step, scope) => commented(step, seStep('rb', step, scope), '#') }, '        ')}
       end
     end
   end
@@ -4252,7 +4506,7 @@ function dataDrivenFiles(config: ProjectConfig, combo: Combo, testCases: TestCas
       const roots = pwRoots(steps, 'js', 'page');
       const body = writeSteps(steps, {
         lang: 'js',
-        condition: pwCondition('js', 'page', roots),
+        condition: pwCondition('js', 'page', roots), nextPage: pwNextPage('js', 'page', roots),
         step: (step, scope, k) => {
           const field = fieldOf.get(step);
           const copy = { ...step, value: '\u0000' };
@@ -4383,6 +4637,16 @@ function keywordsFile(config: ProjectConfig): string {
 }
 
 /** The file that reads the tables of keyword-driven tests. */
+function elementReader(config: ProjectConfig): string {
+  switch (config.language) {
+    case 'python': return 'keywords/object_repository.py';
+    case 'java': return 'src/test/java/com/example/keywords/ObjectRepository.java';
+    case 'csharp': return 'Keywords/ObjectRepository.cs';
+    case 'ruby': return 'keywords/object_repository.rb';
+    default: return `keywords/objectRepository.${config.language === 'typescript' ? 'ts' : 'js'}`;
+  }
+}
+
 function tableReader(config: ProjectConfig): string {
   switch (config.language) {
     case 'python': return 'keywords/test_cases.py';
@@ -4640,7 +4904,7 @@ function keywordStep(keyword: string, target: string, value: string): TestStep |
     verifyhidden: 'expectHidden', verifynotvisible: 'expectHidden', verifyvalue: 'expectValue', verifytitle: 'expectTitle', verifycount: 'expectCount',
     verifyenabled: 'expectEnabled', verifydisabled: 'expectDisabled', verifychecked: 'expectChecked',
     savetext: 'store', storetext: 'store', if: 'ifVisible', endif: 'end', endloop: 'end', endfor: 'end', loop: 'repeat', times: 'repeat', for: 'forEach',
-    endwhile: 'end', while: 'whileVisible', ifnot: 'ifNotVisible', ifnotvisible: 'ifNotVisible',
+    endwhile: 'end', while: 'whileVisible', foreachpage: 'eachPage', allpages: 'eachPage', pagination: 'eachPage', paginate: 'eachPage', endpages: 'end', ifnot: 'ifNotVisible', ifnotvisible: 'ifNotVisible',
     dragto: 'dragTo', draganddrop: 'dragTo', waituntilvisible: 'waitVisible', waitvisible: 'waitVisible', waituntilclickable: 'waitClickable',
     waitclickable: 'waitClickable', waitfortext: 'waitText', waittext: 'waitText', waitforurl: 'waitUrl', waiturl: 'waitUrl',
     waitfortitle: 'waitTitle', waittitle: 'waitTitle', pause: 'waitSeconds', sleep: 'waitSeconds', wait: 'waitSeconds',
@@ -5015,7 +5279,7 @@ export function ownJavaTestFiles(layout: OwnJavaLayout, config: ProjectConfig, c
 ${runner === 'junit5' ? junitTags(testCase) : ''}public class ${className}${base ? ` extends ${base.name}` : ''} {
 ${own}${annotation}  ${visibility}void ${camelOf(testCase.title)}() {
     StepsPage steps = new StepsPage(${driver});
-${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
+${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), nextPage: seNextPage('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
   }
 }
 ` });
@@ -5146,7 +5410,7 @@ export function ownPythonTestFiles(layout: import('./layout.ts').OwnPythonLayout
     ${skip.replace(/\n/g, '\n    ')}def test_${name}(self) -> None:
         """${pyDoc(testCase.title)}"""
         steps = StepsPage(${style.driver})
-${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '        ')}
+${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), nextPage: seNextPage('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '        ')}
 `;
       } else {
         const fixture = style.kind === 'fixture' ? style.fixture : 'driver';
@@ -5154,7 +5418,7 @@ ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (
         body = `${own}${skip}def test_${name}(${fixture}) -> None:
     """${pyDoc(testCase.title)}"""
     steps = StepsPage(${fixture})
-${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
+${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), nextPage: seNextPage('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
 `;
       }
       files.push({ path: file, content: `${head.join('\n')}\n\n\n${body}` });
@@ -5322,7 +5586,7 @@ export function ownCsharpTestFiles(layout: import('./layout.ts').OwnCsharpLayout
         xunit: `    [Fact(DisplayName = ${dq(testCase.title)}${notesToo ? `, Skip = ${dq(needsCodeReason)}` : ''})]`,
         mstest: `    [TestMethod]\n    [Description(${dq(testCase.title)})]${notesToo ? '\n    [Ignore]' : ''}`,
       }[runner];
-      const steps = writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (step, scope) => commented(step, seStep('cs', step, scope), '//') }, '        ');
+      const steps = writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), nextPage: seNextPage('cs'), step: (step, scope) => commented(step, seStep('cs', step, scope), '//') }, '        ');
       const body = `// Written by ${ownFileMarker} from a test case. Change it in Project home, or edit this file by hand.
 /// <summary>${comment(testCase.title)}</summary>
 ${attributes.map(a => `${a}\n`).join('')}${head}
@@ -5451,7 +5715,7 @@ export function ownNodeTestFiles(layout: import('./layout.ts').OwnNodeLayout, co
         ? `import ${names} from '${spec}';`
         : names.startsWith('* as ') ? `const ${names.slice(5)} = require('${spec}');` : `const ${names.replace(/type \w+,? ?/g, '')} = require('${spec}');`).filter(line => !/^const \{\s*\} =/.test(line));
       const makeDriver = layout.driver ? `await ${layout.driver.name}()` : "await new Builder().forBrowser('chrome').build()";
-      const steps = writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (step, scope) => commented(step, seStep('js', step, scope), '//') }, '    ');
+      const steps = writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), nextPage: seNextPage('js'), step: (step, scope) => commented(step, seStep('js', step, scope), '//') }, '    ');
       out.files.push({ path, content: `// ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case.
 ${imports.join('\n')}
 
@@ -5543,7 +5807,7 @@ export function ownRubyTestFiles(layout: import('./layout.ts').OwnRubyLayout, co
       const path = out.free(n => inFolder(specDir, folder, `${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`));
       const use = libraryUse(testCase.steps);
       const driver = layout.driver ?? 'driver';
-      const steps = writeSteps(testCase.steps, { lang: 'rb', condition: seCondition('rb'), step: (step, scope) => commented(step, seStep('rb', step, scope), '#') }, '    ');
+      const steps = writeSteps(testCase.steps, { lang: 'rb', condition: seCondition('rb'), nextPage: seNextPage('rb'), step: (step, scope) => commented(step, seStep('rb', step, scope), '#') }, '    ');
       out.files.push({ path, content: `# ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case.
 ${layout.requires.map(r => `${r}\n`).join('')}${layout.driver ? '' : "require 'selenium-webdriver'\n"}require_relative '${rel('steps_page')}'
 ${use.elements ? `require_relative '${rel('elements')}'\n` : ''}${use.methods ? `require_relative '${rel('methods')}'\n` : ''}

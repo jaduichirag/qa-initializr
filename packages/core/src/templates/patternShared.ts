@@ -221,7 +221,7 @@ Test logic goes in \`${paths.tests}\`, and test data in \`test-data/\` as JSON o
 `;
     case 'keyword-driven': return `## Keyword-driven
 
-Each CSV file in \`test-cases/\` is one test, and each row one step, with the columns \`keyword\`, \`target\`, \`value\` and \`description\`. A target is the name of an element in \`object-repository/locators.json\`, where each element has one of \`label\`, \`role\` (with an optional \`name\`), \`testId\`, \`text\` or \`css\`.
+Each CSV file in \`test-cases/\` is one test, and each row one step, with the columns \`keyword\`, \`target\`, \`value\` and \`description\`. A target is the name of an element in the JSON files of \`object-repository/\`, where each element has one of \`label\`, \`role\` (with an optional \`name\`), \`testId\`, \`text\` or \`css\`. A test case that you write in Project home has its own file there.
 
 The keywords are in \`${paths.keywords}\`: open, type, click, select, check, press, verifyText, verifyContains, verifyVisible, verifyUrl, the waits, and more. To add a keyword, add it there. A row with the keyword \`note\` is a step that still needs a keyword: the test is skipped until it is replaced.
 `;

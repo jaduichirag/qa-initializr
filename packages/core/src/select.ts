@@ -148,8 +148,15 @@ export function selectTests(combo: Combo, dir: string, base: PlannedCommand, sel
       ...tables.map(f => `Name~${text(tableName(f))}`),
       // Reqnroll makes a class for each feature file: "Log in" is LogInFeature.
       ...features.map(f => /^\s*Feature:\s*(.+?)\s*$/m.exec(read(dir, f))?.[1]).filter(Boolean).map(name => `FullyQualifiedName~.${pascal(name!)}Feature`),
-      // "LogsIn" or LogsIn("a"): all rows of its data run again.
-      ...failures.map(f => text(f.replace(/\(.*$/, ''))).filter(Boolean).map(name => `FullyQualifiedName~${name}`),
+      ...failures.map(f => {
+        // Runs(bad login): one table of a keyword project.
+        const table = /^(?:.*\.)?Runs\(([\w .-]*[A-Za-z][\w .-]*)\)$/.exec(f)?.[1];
+        if (table)
+          return `Name~${table}`;
+        // "LogsIn" or LogsIn("a"): all rows of its data run again.
+        const method = text(f.replace(/\(.*$/, ''));
+        return method && `FullyQualifiedName~${method}`;
+      }).filter(Boolean),
     ];
     if (filters.length)
       extra.push('--filter', unique(filters).join('|'));

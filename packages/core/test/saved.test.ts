@@ -193,6 +193,8 @@ describe('running some tests', () => {
     assert.equal(line('selenium-javascript', 'bdd', { failures: ['Pays (features/pay.feature:3)'] })!.line, 'npm test -- --name "Pays$"');
     assert.equal(line('selenium-javascript', 'pom', { failures: ['login (chrome) › logs in', 'cart › "before each" hook for "adds"'] })!.line, 'npm test -- -g "login..chrome..logs.in$|adds$"');
     assert.match(line('selenium-csharp', 'data-driven', { failures: ['LogsIn("a & b")', 'Pays'] })!.line, / --filter "FullyQualifiedName~LogsIn\|FullyQualifiedName~Pays"$/);
+    assert.match(line('selenium-csharp', 'keyword-driven', { failures: ['Runs(bad login)', 'Pays'] })!.line, / --filter "Name~bad login\|FullyQualifiedName~Pays"$/);
+    assert.match(line('selenium-csharp', 'pom', { failures: ['Runs("a", 1)'] })!.line, / --filter FullyQualifiedName~Runs$/);
     assert.equal(line('selenium-ruby', 'pom', { failures: ['logs in (./spec/login_spec.rb:12)'] })!.line, 'bundle exec rspec spec/login_spec.rb:12');
   });
 

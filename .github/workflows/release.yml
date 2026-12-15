@@ -46,5 +46,23 @@ jobs:
       - run: npm test
 
       # Build and tests ran above, so the prepublishOnly script is skipped.
-      - run: npm stage publish --workspace playwright-initializr --ignore-scripts
-      - run: npm stage publish --workspace selenium-initializr --ignore-scripts
+      # Each package is tried, also when the other one fails: npm does not take the
+      # same version twice, so a half-done release cannot simply start again.
+      - name: Stage both packages on npm
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for p in playwright-initializr selenium-initializr; do
+            for attempt in 1 2 3; do
+              if npm stage publish --workspace "$p" --ignore-scripts 2>&1 | tee stage.log; then
+                continue 2
+              fi
+              # Only the signature log fails now and then; other errors stay the same.
+              grep -q TLOG_ stage.log || break
+              [ "$attempt" = 3 ] || sleep 20
+            done
+            echo "::error::$p was not staged."
+            failed=1
+          done
+          exit "$failed"

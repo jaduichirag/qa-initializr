@@ -2,7 +2,9 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
-## 0.6.0
+## 0.6.1
+
+The first 0.6 version on npm; 0.6.0 was not published.
 
 ### Project home
 

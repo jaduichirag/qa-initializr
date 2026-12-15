@@ -1,0 +1,29 @@
+name: Idea or feature request
+description: Something that would make the tool more useful to you
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task in your project, and what makes it hard now.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should the tool do?
+    validations:
+      required: true
+  - type: input
+    id: stack
+    attributes:
+      label: Your framework and language
+      placeholder: Selenium with Java
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Would you like to help?
+      options:
+        - label: I can try it out when it is ready
+        - label: I would like to write the code

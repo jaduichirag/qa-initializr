@@ -1,0 +1,78 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Thank you for reporting this. Please remove passwords, tokens and private addresses from what you paste.
+  - type: dropdown
+    id: tool
+    attributes:
+      label: Where did it happen?
+      options:
+        - playwright-initializr
+        - selenium-initializr
+        - VS Code extension
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: It is at the top of the page, under the name of the tool.
+      placeholder: 0.6.1
+    validations:
+      required: true
+  - type: dropdown
+    id: language
+    attributes:
+      label: Language of the test project
+      options:
+        - TypeScript
+        - JavaScript
+        - Python
+        - Java
+        - C#
+        - Ruby
+        - It is not about one language
+    validations:
+      required: true
+  - type: dropdown
+    id: pattern
+    attributes:
+      label: Design pattern
+      options:
+        - Page Object Model
+        - Data-driven
+        - Keyword-driven
+        - Hybrid
+        - BDD (Gherkin)
+        - A project that the tool did not create
+        - I do not know
+  - type: dropdown
+    id: system
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do, and what happened?
+      description: The steps, what you expected and what you saw. A screenshot helps.
+      placeholder: |
+        1. I chose ...
+        2. I clicked ...
+        3. I expected ..., but ...
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The text of the Output tab or the terminal, if there is any.
+      render: text

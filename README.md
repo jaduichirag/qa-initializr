@@ -367,6 +367,10 @@ packages/
   vscode/                  VS Code extension (the same page in a VS Code tab)
 ```
 
+## Contributing
+
+Bug reports, ideas and code are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately, as [SECURITY.md](SECURITY.md) says.
+
 ## License
 
 [MIT](LICENSE) © 2026 Chirag Panchal

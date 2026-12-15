@@ -325,8 +325,8 @@ Both tools are published as separate packages; `packages/core` is bundled into e
 A tag publishes both. Raise `version` in both `packages/*-initializr/package.json` files, add the version to `CHANGELOG.md`, commit, then push a tag with the same version:
 
 ```
-git tag v0.5.1
-git push origin v0.5.1
+git tag v0.6.0
+git push origin v0.6.0
 ```
 
 The `release` workflow checks that the tag matches both versions, runs the typecheck, build and tests, and stages both packages on npm with trusted publishing, so no npm token is stored in the repository. A staged version goes live only when you approve it: on npmjs.com, or with `npm stage list` and `npm stage approve <stage-id>`, with your 2FA code. It needs a one-time setting on npmjs.com for each package: **Settings > Trusted publishing > GitHub Actions**, with the owner `jaduichirag`, the repository `qa-initializr`, the workflow `release.yml` and the environment `npm`.

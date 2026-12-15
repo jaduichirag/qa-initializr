@@ -2,12 +2,12 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
-## Unreleased
+## 0.6.0
 
 ### Project home
 
 - **Change a saved test case**: test cases that you write in the page are listed in Project home, and **Edit** opens one in the step editor again. Saving writes its files again; a new title renames them. If you changed a file by hand, the page asks before it replaces it, and rows you added to a data file stay. **Delete** removes a test case with its files. The test cases are in `qa-testcases.json` in the project. Test cases added with older versions are not in that file, so they are not listed.
-- **Run one test**, or **only the tests that failed** in the last run, in every language.
+- **Run one test**, or **only the tests that failed** in the last run, in every language. In Java keyword-driven projects, all keyword tables run again when one failed.
 - **The screenshot of a failed test** is next to its error. Click it to see it large.
 
 ### New projects

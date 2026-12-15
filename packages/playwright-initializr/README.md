@@ -38,7 +38,8 @@ All five patterns are available in every language.
 - **Test cases:** write them step by step, import them from CSV or Excel (also exports from Jira Xray, TestRail, Zephyr and Azure Test Plans), or edit the code in the page and run the tests. Each one becomes a test in your language and design pattern.
 - **Pick, record and check:** pick elements from a page of your app in Chrome or Edge, or scan the whole page; record a test case by using the page; check that saved elements are still found after the app changes. Elements and methods (steps with a name) are saved in `qa-library.json`, so every test uses the same ones.
 - **Test data:** run a test case once for each row of a table, such as several users, with `${username}` in its steps.
-- **Results by step:** after a run, each failed test says the step it stopped at, with a link to the line.
+- **Results by step:** after a run, each failed test says the step it stopped at, with a link to the line, and shows a screenshot of the page. Run only the failed tests again, or one of them.
+- **Change a test case later:** test cases that you write in the page stay listed in the project. Open one in the step editor again, run only that one, or delete it.
 - **Your own projects:** add test cases to Playwright projects that this tool did not create; new tests go to the folders of the project and, in TypeScript and JavaScript, use its own `test` with its fixtures.
 - **Open an existing project:** from a folder on your computer, or from GitHub, Azure Repos, GitLab or Bitbucket. See which packages are out of date, update them and run the tests.
 

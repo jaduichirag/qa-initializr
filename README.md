@@ -158,6 +158,21 @@ Change an element or a method once, and every test that uses it follows. An If o
 
 An element is `label:Username`, `role:button:Log in`, `text:Welcome`, `placeholder:Search`, `testid:submit`, `xpath://h1`, or a CSS selector. Playwright gets its own locators (`getByLabel`, `getByRole`...); Selenium gets the same elements as CSS or XPath. The Files tab shows the generated code as you type.
 
+**Suites and folders.** Every test case has two optional fields. **Suites** are tags such as `smoke, regression`: a test can be in several, and you run one suite from Project home, the command line or CI. **Folder** is the part of your app it tests, such as `checkout` or `checkout/cards` (up to 3 levels), so that the tests are not all in one folder. Each language gets its own kind of tag, which its runner already knows:
+
+| Project | Tag in the code | Run the smoke suite |
+|---|---|---|
+| Playwright TypeScript and JavaScript | `{ tag: ['@smoke'] }` | `npm test -- --grep @smoke` |
+| Selenium TypeScript and JavaScript | `@smoke` in the title | `npm test -- --grep @smoke` |
+| Python | `@pytest.mark.smoke`, registered in `pytest.ini` | `pytest -m smoke` |
+| Java | `@Tag("smoke")`, or TestNG `groups` | `mvn test -Dgroups=smoke` |
+| C# | `[Category]`, `[Trait]` or `[TestCategory]` | `dotnet test --filter TestCategory=smoke` (xUnit: `Category=smoke`) |
+| Ruby | `:smoke` | `bundle exec rspec --tag smoke` |
+| BDD | `@smoke` above the scenario | see the README of the project |
+| Keyword-driven | a `tags` row in the table | see the README of the project |
+
+The README of each new project has its own commands. In `qa-standard.json` the fields are `tags` and `folder`, and in a CSV file the columns `Suites` and `Folder`.
+
 **From a CSV or Excel file.** Click **Import CSV or Excel**. The tool reads:
 
 - one row per test case, with columns such as `Title`, `Steps` and `Expected Result` (click **Template** for an example to fill in),
@@ -206,9 +221,9 @@ From there you can run the tests straight away (**Run tests**, shown when the pa
 After you create a project, or open one (a folder or repository with one project opens straight away; with several, click **Open project home** on the one you want), the left side becomes the home of that project:
 
 - **Open folder** and **Open in VS Code** (shown when the `code` command is installed), and **New project** to go back to the setup form.
-- **Run the tests**: shows whether the project is ready to run. For Playwright in TypeScript or JavaScript you can pick one browser (Playwright project) instead of all of them, and for every project you can tick **Show the browser while the tests run** (`--headed`, and `HEADLESS=false` for the generated Selenium projects). **Install and run tests** installs the packages first.
+- **Run the tests**: shows whether the project is ready to run. For Playwright in TypeScript or JavaScript you can pick one browser (Playwright project) instead of all of them, and for every project you can tick **Show the browser while the tests run** (`--headed`, and `HEADLESS=false` for the generated Selenium projects). **Install and run tests** installs the packages first. **Suite** runs only the tests with one tag; the list has the tags in the project, those you wrote by hand too.
 - **Last run**: how many tests passed, failed, were flaky or skipped, how long it took, each failed test with its error and the step it failed at (*Failed at step 3: Click Log in button*, with a link to the line in the editor), the screenshot of the page when it failed, and **Open the HTML report** (Playwright, Allure, Extent or the Maven Surefire report, whichever the project wrote last). Earlier runs from the same browser tab are listed below it. The counts are read from the test output of Playwright, pytest, Maven, dotnet test, Mocha and RSpec. **Run the failed tests again** runs only those, and **Run only this test** one of them.
-- **Test cases**: the ones written in the page, each with **Run** (only that test), **Edit** (opens its steps again, and saving writes its files again) and **Delete**. They are saved in `qa-testcases.json` in the project; commit it, so your team can change them too. When a file of a test case was changed by hand, the page asks before it replaces it. **Add test cases** writes new ones.
+- **Test cases**: the ones written in the page, by folder (**Run folder** runs all in it), with their suites, each with **Run** (only that test), **Edit** (opens its steps again, and saving writes its files again) and **Delete**. They are saved in `qa-testcases.json` in the project; commit it, so your team can change them too. When a file of a test case was changed by hand, the page asks before it replaces it. **Add test cases** writes new ones.
 - **Your app**: the base URL the tests open. Saving writes `BASE_URL` to the project's `.env` file (made from `.env.example` when there is none), which is not committed.
 - **Next steps**: edit files, update packages, copy the setup and test commands for your own terminal, or use the project as a team standard.
 - **What is in this project**: the scan described above, with the package table.

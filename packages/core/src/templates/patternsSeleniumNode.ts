@@ -213,19 +213,26 @@ ${ts ? `export interface Step {
 
 export interface TestCase {
   name: string;
+  /** The suites it is in, such as @smoke: from a row with the keyword tags. */
+  tags: string[];
   steps: Step[];
 }
 
 ` : ''}const dir = path.join(__dirname, '..', 'test-cases');
 
-/** Reads test-cases/: each CSV file is one test case, and each row one step. */
+/** Reads test-cases/ and its folders: each CSV file is one test case, and each row one step. */
 ${ex}function loadTestCases()${t(': TestCase[]')} {
   if (!fs.existsSync(dir))
     return [];
-  return fs.readdirSync(dir).filter(file => file.endsWith('.csv')).sort().map(file => ({
-    name: file.slice(0, -'.csv'.length).replace(/[_-]+/g, ' '),
-    steps: readCsv${t('<Step>')}(file, dir).filter(step => step.keyword),
-  }));
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).map(file => file.replace(/\\\\/g, '/'));
+  return files.filter(file => file.endsWith('.csv')).sort().map(file => {
+    const rows = readCsv${t('<Step>')}(file, dir).filter(step => step.keyword);
+    return {
+      name: file.slice(0, -'.csv'.length).replace(/[_-]+/g, ' '),
+      tags: rows.filter(row => row.keyword === 'tags').flatMap(row => (row.value ?? '').split(/[\\s,;]+/)).filter(Boolean).map(tag => \`@\${tag.replace(/^@/, '')}\`),
+      steps: rows.filter(row => row.keyword !== 'tags'),
+    };
+  });
 }
 ${exports(['loadTestCases'])}`;
 }
@@ -263,7 +270,7 @@ ${driverLifecycle(ts)}
     for (const testCase of testCases) {
       // A test case with notes still needs a keyword for those steps, so it does not run yet.
       const notes = testCase.steps.some(step => step.keyword === 'note');
-      (notes ? it.skip : it)(testCase.name, async () => {
+      (notes ? it.skip : it)([testCase.name, ...testCase.tags].join(' '), async () => {
         const actions = new Actions(driver${ts ? '!' : ''});
         for (const step of testCase.steps) {
           // dragTo drops on another element of the object repository.

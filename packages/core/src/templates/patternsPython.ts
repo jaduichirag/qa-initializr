@@ -319,7 +319,7 @@ def target_of(name: str) -> str:
     raise ValueError(f'"{name}" in locators.json needs one of: label, role, testId, text, css.')
 `;
 
-const testCasesModule = r`"""Reads test-cases/: each CSV file is one test case, and each row one step."""
+const testCasesModule = r`"""Reads test-cases/ and its folders: each CSV file is one test case, and each row one step."""
 import csv
 import re
 from pathlib import Path
@@ -329,12 +329,16 @@ TEST_CASES_DIR = Path(__file__).resolve().parent.parent / "test-cases"
 Step = dict[str, str]
 
 
-def load_test_cases() -> list[tuple[str, list[Step]]]:
+def load_test_cases() -> list[tuple[str, list[str], list[Step]]]:
+    """The name, the tags and the steps of each test case."""
     cases = []
-    for file in sorted(TEST_CASES_DIR.glob("*.csv")):
+    for file in sorted(TEST_CASES_DIR.glob("**/*.csv")):
         with file.open(newline="", encoding="utf-8-sig") as f:
             rows = [{key.strip(): (value or "").strip() for key, value in row.items() if key} for row in csv.DictReader(f)]
-        cases.append((re.sub(r"[_-]+", " ", file.stem), [row for row in rows if row.get("keyword")]))
+        name = re.sub(r"[_-]+", " ", file.relative_to(TEST_CASES_DIR).with_suffix("").as_posix())
+        # The suites it is in, such as smoke, are in a row with the keyword tags.
+        tags = [tag.lstrip("@") for row in rows if row.get("keyword") == "tags" for tag in re.split(r"[\s,;]+", row.get("value", "")) if tag]
+        cases.append((name, tags, [row for row in rows if row.get("keyword") not in (None, "", "tags")]))
     return cases
 `;
 
@@ -350,7 +354,7 @@ CASES = load_test_cases()
 
 
 # Each CSV file in test-cases/ becomes one test, and each row one step.
-@pytest.mark.parametrize("steps", [steps for _, steps in CASES], ids=[name for name, _ in CASES])
+@pytest.mark.parametrize("steps", [pytest.param(steps, id=name, marks=[getattr(pytest.mark, tag) for tag in tags]) for name, tags, steps in CASES])
 def test_keywords(${fixture}, steps: list[dict[str, str]]) -> None:
     if any(step["keyword"] == "note" for step in steps):
         pytest.skip("This test case has notes that still need a keyword.")

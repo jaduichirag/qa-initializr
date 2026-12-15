@@ -167,7 +167,7 @@ describe('running some tests', () => {
 
   it('by file', () => {
     assert.equal(line('playwright-typescript', 'pom', { files: ['tests/log-in.spec.ts'] })!.line, 'npm test -- tests/log-in.spec.ts');
-    assert.equal(line('playwright-typescript', 'keyword-driven', { files: ['test-cases/log-in.csv'] })!.line, 'npm test -- -g "log.in$"');
+    assert.equal(line('playwright-typescript', 'keyword-driven', { files: ['test-cases/log-in.csv'] })!.line, 'npm test -- -g "log.in( @|$)"');
     assert.equal(line('playwright-javascript', 'bdd', { files: ['features/log-in.feature'] })!.line, 'npm test -- features/log-in.feature');
     assert.equal(line('selenium-javascript', 'pom', { files: ['tests/log-in.spec.js'] })!.line, 'npm test -- -g "Log.in...*."');
     assert.equal(line('selenium-javascript', 'bdd', { files: ['features/log-in.feature'] })!.line, 'npm test -- --name "Log.in$"');
@@ -177,7 +177,7 @@ describe('running some tests', () => {
     assert.equal(line('playwright-java', 'pom', { files: ['src/test/java/com/example/tests/LogInTest.java'] })!.line, 'mvn -B test -Dtest=LogInTest');
     assert.deepEqual(line('selenium-java', 'keyword-driven', { files: ['test-cases/log-in.csv'] }), { line: 'mvn -B test -Dtest=KeywordTest', env: { TEST_CASE: 'log in' } });
     assert.deepEqual(line('selenium-java', 'bdd', { files: ['features/log-in.feature'] }), { line: 'mvn -B test -Dtest=FeaturesTest', env: { FEATURES: 'features/log-in.feature' } });
-    assert.match(line('selenium-csharp', 'pom', { files: ['Tests/LogInTests.cs'] })!.line, / --filter FullyQualifiedName~\.LogInTests$/);
+    assert.match(line('selenium-csharp', 'pom', { files: ['Tests/LogInTests.cs'] })!.line, / --filter FullyQualifiedName~QaTests\.Tests\.LogInTests$/);
     assert.match(line('selenium-csharp', 'bdd', { files: ['features/log-in.feature'] })!.line, / --filter FullyQualifiedName~\.LogInFeature$/);
     assert.equal(line('selenium-ruby', 'pom', { files: ['spec/log_in_spec.rb'] })!.line, 'bundle exec rspec spec/log_in_spec.rb');
     assert.equal(line('selenium-ruby', 'keyword-driven', { files: ['test-cases/log-in.csv'] })!.line, 'bundle exec rspec -E "log.in$"');

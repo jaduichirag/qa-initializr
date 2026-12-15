@@ -16,6 +16,7 @@ import { addScreenshots, readScreenshot } from './screenshots.ts';
 import { selectTests } from './select.ts';
 import { onPath, scanProject } from './scan.ts';
 import { spawn } from 'node:child_process';
+import { findTags } from './suites.ts';
 import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addFailedSteps } from './steps.ts';
 import { addTestCases, changeTestCase, listProjectFiles, listSavedCases, ownLayoutOf, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
@@ -89,7 +90,7 @@ class HttpError extends Error {
 
 /** The texts of a list that the page sent, at most 100. */
 function textList(value: unknown): string[] {
-  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length < 2000).slice(0, 100) : [];
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length < 2000).slice(0, 1000) : [];
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown) {
@@ -401,8 +402,8 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
    * take --headed.
    */
   function testRun(project: { dir: string, config: ProjectConfig, combo: Combo, plan: ProjectPlan }, body: Record<string, any>) {
-    const only = { files: textList(body.only?.files), failures: textList(body.only?.failures) };
-    const asked = only.files.length + only.failures.length > 0;
+    const only = { files: textList(body.only?.files), failures: textList(body.only?.failures), tags: textList(body.only?.tags) };
+    const asked = only.files.length + only.failures.length + only.tags.length > 0;
     for (const file of only.files)
       readProjectFile(project.dir, file);
     const selected = asked ? selectTests(project.combo, project.dir, project.plan.testCommand, only) : null;
@@ -434,7 +435,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     }
     if (headed)
       env.HEADLESS = 'false';
-    const label = [only.failures.length ? ' (failed tests)' : only.files.length ? ` (${only.files.map(f => path.basename(f)).join(', ')})` : '', browser && ` in ${browser}`, headed && ', browser shown'].filter(Boolean).join('');
+    const label = [only.tags.length ? ` (${only.tags.join(', ')})` : only.failures.length ? ' (failed tests)' : only.files.length ? ` (${only.files.map(f => path.basename(f)).join(', ')})` : '', browser && ` in ${browser}`, headed && ', browser shown'].filter(Boolean).join('');
     return { command: { ...base, args }, env, label, asked };
   }
 
@@ -537,7 +538,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         return;
       }
       if (pathname === '/api/project/saved') {
-        sendJson(res, 200, listSavedCases(project.dir));
+        sendJson(res, 200, { ...listSavedCases(project.dir), suites: findTags(project.dir, project.combo) });
         return;
       }
       if (pathname === '/api/project/saved/change') {

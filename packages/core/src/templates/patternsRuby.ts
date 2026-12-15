@@ -194,19 +194,22 @@ end
 
 const testCases = r`require_relative '../support/data_reader'
 
-# Reads test-cases/: each CSV file is one test case, and each row one step.
+# Reads test-cases/ and its folders: each CSV file is one test case, and each row one step.
 module TestCases
   DIR = File.expand_path('../test-cases', __dir__)
-  TestCase = Struct.new(:name, :steps) do
+  TestCase = Struct.new(:name, :tags, :steps) do
     def notes?
       steps.any? { |step| step['keyword'] == 'note' }
     end
   end
 
   def self.load
-    Dir.glob(File.join(DIR, '*.csv')).sort.map do |file|
-      steps = DataReader.read_csv(File.basename(file), DIR).reject { |step| step['keyword'].to_s.empty? }
-      TestCase.new(File.basename(file, '.csv').gsub(/[_-]+/, ' '), steps)
+    Dir.glob('**/*.csv', base: DIR).sort.map do |file|
+      rows = DataReader.read_csv(file, DIR).reject { |row| row['keyword'].to_s.empty? }
+      # The suites it is in, such as smoke, are in a row with the keyword tags.
+      tag_rows, steps = rows.partition { |row| row['keyword'] == 'tags' }
+      tags = tag_rows.flat_map { |row| row['value'].to_s.split(/[\s,;]+/) }.reject(&:empty?).map { |tag| tag.delete_prefix('@').to_sym }
+      TestCase.new(file.delete_suffix('.csv').gsub(/[_-]+/, ' '), tags, steps)
     end
   end
 end
@@ -231,7 +234,7 @@ RSpec.describe 'keyword-driven test cases' do
       after { driver.quit }
 
       TestCases.load.each do |test_case|
-        it test_case.name do
+        it test_case.name, *test_case.tags do
           skip 'This test case has notes that still need a keyword.' if test_case.notes?
 
           actions = Actions.new(driver)

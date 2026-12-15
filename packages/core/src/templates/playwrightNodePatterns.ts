@@ -587,17 +587,24 @@ import type { Step } from './actions';
 
 export interface TestCase {
   name: string;
+  /** The suites it is in, such as @smoke: from a row with the keyword tags. */
+  tags: string[];
   steps: Step[];
 }
 
 const dir = path.join(__dirname, '..', 'test-cases');
 
-/** Reads every CSV file in test-cases/. Each file is one test case, and each row one step. */
+/** Reads every CSV file in test-cases/ and its folders. Each file is one test case, and each row one step. */
 export function loadTestCases(): TestCase[] {
-  return fs.readdirSync(dir).filter(file => file.endsWith('.csv')).sort().map(file => ({
-    name: path.basename(file, '.csv').replace(/[_-]+/g, ' '),
-    steps: parse(fs.readFileSync(path.join(dir, file), 'utf8'), { columns: true, skip_empty_lines: true, trim: true }) as Step[],
-  }));
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).map(file => file.replace(/\\\\/g, '/'));
+  return files.filter(file => file.endsWith('.csv')).sort().map(file => {
+    const rows = parse(fs.readFileSync(path.join(dir, file), 'utf8'), { columns: true, skip_empty_lines: true, trim: true }) as Step[];
+    return {
+      name: file.slice(0, -'.csv'.length).replace(/[_-]+/g, ' '),
+      tags: rows.filter(row => row.keyword === 'tags').flatMap(row => row.value.split(/[\\s,;]+/)).filter(Boolean).map(tag => \`@\${tag.replace(/^@/, '')}\`),
+      steps: rows.filter(row => row.keyword !== 'tags'),
+    };
+  });
 }
 `;
     files['tests/keywords.spec.ts'] = `import { test } from '@playwright/test';
@@ -606,7 +613,7 @@ import { loadTestCases } from '../keywords/testCases';
 
 // Each CSV file in test-cases/ becomes one test, and each row one step.
 for (const testCase of loadTestCases()) {
-  test(testCase.name, async ({ page }) => {
+  test(testCase.name, { tag: testCase.tags }, async ({ page }) => {
     for (const step of testCase.steps) {
       await test.step(step.description || \`\${step.keyword} \${step.target} \${step.value}\`.trim(), async () => {
         await runStep(page, step);
@@ -815,12 +822,19 @@ const { parse } = require('csv-parse/sync');
 
 const dir = path.join(__dirname, '..', 'test-cases');
 
-/** Reads every CSV file in test-cases/. Each file is one test case, and each row one step. */
+/** Reads every CSV file in test-cases/ and its folders. Each file is one test case, and each row one step. */
 function loadTestCases() {
-  return fs.readdirSync(dir).filter(file => file.endsWith('.csv')).sort().map(file => ({
-    name: path.basename(file, '.csv').replace(/[_-]+/g, ' '),
-    steps: parse(fs.readFileSync(path.join(dir, file), 'utf8'), { columns: true, skip_empty_lines: true, trim: true }),
-  }));
+  const files = fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).map(file => file.replace(/\\\\/g, '/'));
+  return files.filter(file => file.endsWith('.csv')).sort().map(file => {
+    /** @type {Array<{ keyword: string, target: string, value: string, description?: string }>} */
+    const rows = parse(fs.readFileSync(path.join(dir, file), 'utf8'), { columns: true, skip_empty_lines: true, trim: true });
+    return {
+      name: file.slice(0, -'.csv'.length).replace(/[_-]+/g, ' '),
+      // The suites it is in, such as @smoke: from a row with the keyword tags.
+      tags: rows.filter(row => row.keyword === 'tags').flatMap(row => row.value.split(/[\\s,;]+/)).filter(Boolean).map(tag => \`@\${tag.replace(/^@/, '')}\`),
+      steps: rows.filter(row => row.keyword !== 'tags'),
+    };
+  });
 }
 
 module.exports = { loadTestCases };
@@ -831,7 +845,7 @@ const { loadTestCases } = require('../keywords/testCases');
 
 // Each CSV file in test-cases/ becomes one test, and each row one step.
 for (const testCase of loadTestCases()) {
-  test(testCase.name, async ({ page }) => {
+  test(testCase.name, { tag: testCase.tags }, async ({ page }) => {
     for (const step of testCase.steps) {
       await test.step(step.description || \`\${step.keyword} \${step.target} \${step.value}\`.trim(), async () => {
         await runStep(page, step);

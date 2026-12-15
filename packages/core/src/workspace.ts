@@ -299,6 +299,8 @@ export function listSavedCases(projectDir: string) {
       title: c.title,
       steps: c.steps,
       ...(c.data ? { data: c.data } : {}),
+      ...(c.tags ? { tags: c.tags } : {}),
+      ...(c.folder ? { folder: c.folder } : {}),
       files: c.files.map(f => f.path),
       changedByHand: changedFiles(c, existing),
     })),

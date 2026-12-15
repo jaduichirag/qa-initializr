@@ -356,6 +356,21 @@
               }
             },
             "additionalProperties": false
+          },
+          "tags": {
+            "type": "array",
+            "maxItems": 10,
+            "uniqueItems": true,
+            "description": "The suites the test case is in, such as smoke and regression. They become the tags of the test framework.",
+            "items": {
+              "type": "string",
+              "pattern": "^@?[A-Za-z][A-Za-z0-9_-]{0,29}$"
+            }
+          },
+          "folder": {
+            "type": "string",
+            "maxLength": 130,
+            "description": "The feature the test case belongs to, such as checkout or checkout/payment. Its files go to a folder with this name."
           }
         },
         "additionalProperties": false

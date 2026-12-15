@@ -1,6 +1,6 @@
 // Creates a project of each design pattern with a test that fails on purpose, and checks what Project
 // home shows and does then: the screenshot of the page, running only the failed tests, running one
-// test, and changing the test case so that it passes. For CI:
+// test, running a suite, and changing the test case so that it passes. For CI:
 //   node scripts/failing-test.ts <playwright|selenium> <language> <folder> [pattern]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,12 +19,12 @@ fs.mkdirSync(root, { recursive: true });
 // The generated Selenium projects show the browser without this.
 process.env.HEADLESS = 'true';
 
-const good: TestCase = { title: 'Good login', steps: [
+const good: TestCase = { title: 'Good login', folder: 'sign-in', tags: ['smoke', 'regression'], steps: [
   { action: 'open', value: 'login.html' },
   { action: 'fill', target: 'label:Username', value: 'demo' },
   { action: 'expectVisible', target: 'role:button:Log in' },
 ] };
-const bad: TestCase = { title: 'Bad login', steps: [
+const bad: TestCase = { title: 'Bad login', folder: 'sign-in/errors', tags: ['regression', 'own_tag'], steps: [
   { action: 'open', value: 'login.html' },
   { action: 'expectVisible', target: 'role:button:Not there' },
 ] };
@@ -103,9 +103,21 @@ async function checkPattern(pattern: PatternId) {
   const one = await run('/api/project/test', { projectDir, only: { files: (await saved(good.title)).files, failures: [] } });
   check('one test runs on its own', is(one, 1, 0), counts(one));
 
-  await json('/api/project/saved/change', { projectDir, id: (await saved(bad.title)).id, testCase: { title: 'Now good', steps: good.steps } });
+  // Suites: smoke has the good test, regression both.
+  const { suites } = await json('/api/project/saved', { projectDir });
+  check('the suites are found', ['smoke', 'regression', 'own_tag'].every(tag => suites.includes(tag)), suites);
+  const smoke = await run('/api/project/test', { projectDir, only: { tags: ['smoke'] } });
+  check('the smoke suite runs one test', is(smoke, 1, 0), counts(smoke));
+  const regression = await run('/api/project/test', { projectDir, only: { tags: ['regression'] } });
+  check('the regression suite runs both tests', is(regression, 1, 1), counts(regression));
+  const two = await run('/api/project/test', { projectDir, only: { tags: ['smoke', 'own_tag'] } });
+  check('two suites run together', is(two, 1, 1), counts(two));
+
+  await json('/api/project/saved/change', { projectDir, id: (await saved(bad.title)).id, testCase: { title: 'Now good', folder: 'sign-in', tags: ['own_tag'], steps: good.steps } });
   const changed = await run('/api/project/test', { projectDir, only: { files: (await saved('Now good')).files, failures: [] } });
   check('the changed test passes', is(changed, 1, 0), counts(changed));
+  const own = await run('/api/project/test', { projectDir, only: { tags: ['own_tag'] } });
+  check('its suite runs it after the change', is(own, 1, 0), counts(own));
   const after = await run('/api/project/test', { projectDir });
   check('all tests pass after the change', is(after, all!.passed + 1, 0), counts(after));
 }

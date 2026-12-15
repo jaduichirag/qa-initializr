@@ -1,4 +1,5 @@
 import { dotnetScreenshots } from './templates/failureScreenshots.ts';
+import { fitFolder, folderFor, inFolder, readFolder, readTags, registerMarkers } from './suites.ts';
 import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
 
 // ---------- The model ----------
@@ -26,6 +27,10 @@ export interface TestCase {
   steps: TestStep[];
   /** Test data: the steps use each column as ${column}, and the test runs once for each row. */
   data?: TestData;
+  /** The suites it is in, such as smoke and regression. */
+  tags?: string[];
+  /** The feature it belongs to, such as checkout or checkout/payment: its files go to a folder with this name. */
+  folder?: string;
 }
 
 export interface TestData {
@@ -79,8 +84,9 @@ function validateData(raw: unknown, where: string, errors: string[]): TestData |
 export function expandData(testCases: TestCase[]): TestCase[] {
   return testCases.flatMap(testCase => {
     const data = testCase.data;
+    const suites = { ...(testCase.tags?.length ? { tags: testCase.tags } : {}), ...(testCase.folder ? { folder: testCase.folder } : {}) };
     if (!data?.rows.length)
-      return [{ title: testCase.title, steps: testCase.steps }];
+      return [{ title: testCase.title, steps: testCase.steps, ...suites }];
     const firsts = data.rows.map(row => row[0]?.trim() ?? '');
     const named = firsts.every(f => f && f.length <= 40) && new Set(firsts).size === firsts.length;
     return data.rows.map((row, i) => {
@@ -91,6 +97,7 @@ export function expandData(testCases: TestCase[]): TestCase[] {
       return {
         title: `${testCase.title} - ${named ? firsts[i] : `row ${i + 1}`}`,
         steps: testCase.steps.map(step => ({ ...step, ...(step.target !== undefined ? { target: fill(step.target) } : {}), ...(step.value !== undefined ? { value: fill(step.value) } : {}) })),
+        ...suites,
       };
     });
   });
@@ -457,8 +464,10 @@ export function validateTestCases(input: unknown, methods?: TestMethod[]): { tes
       if (unused.length)
         errors.push(`${where} (${title || 'no title'}): no step uses the data column${unused.length === 1 ? '' : 's'} ${unused.map(c => `\${${c}}`).join(', ')}. Use ${unused.length === 1 ? 'it' : 'them'} in a step, such as Fill Username with \${${unused[0]}}, or remove ${unused.length === 1 ? 'it' : 'them'}.`);
     }
+    const tags = readTags(raw.tags, `${where} (${title || 'no title'})`, errors);
+    const folder = readFolder(raw.folder, `${where} (${title || 'no title'})`, errors);
     if (title)
-      testCases.push({ title, steps, ...(data ? { data } : {}) });
+      testCases.push({ title, steps, ...(data ? { data } : {}), ...(tags.length ? { tags } : {}), ...(folder ? { folder } : {}) });
   });
   return { testCases, errors };
 }
@@ -743,6 +752,19 @@ function targetLabel(text: string): string {
 const usesTarget = (testCase: TestCase) => testCase.steps.some(s => s.target || s.action === 'expectText' || s.action === 'ifText' || s.action === 'waitText');
 const hasNotes = (testCase: TestCase) => testCase.steps.some(s => s.action === 'note');
 const needsCodeReason = 'Some steps are notes that still need code.';
+
+// The tags of a test case in the words of each framework. Without tags they are all empty.
+const tagsOf = (testCase: TestCase) => testCase.tags ?? [];
+const pwTags = (testCase: TestCase) => tagsOf(testCase).length ? ` { tag: [${tagsOf(testCase).map(t => `'@${t}'`).join(', ')}] },` : '';
+const pyTags = (testCase: TestCase) => tagsOf(testCase).map(t => `@pytest.mark.${t}\n`).join('');
+const junitTags = (testCase: TestCase) => tagsOf(testCase).map(t => `@Tag("${t}")\n`).join('');
+const nunitTags = (testCase: TestCase) => tagsOf(testCase).map(t => `[Category("${t}")]\n`).join('');
+const rspecTags = (testCase: TestCase) => tagsOf(testCase).map(t => `, :${t}`).join('');
+/** Mocha and feature files have them as text: @smoke @regression. */
+const atTags = (testCase: TestCase) => tagsOf(testCase).map(t => `@${t}`).join(' ');
+const testngGroups = (testCase: TestCase) => tagsOf(testCase).length ? `, groups = {${tagsOf(testCase).map(t => `"${t}"`).join(', ')}}` : '';
+const markersNote = (tags: string[]) => `Add the tags to the markers in your pytest settings, so that pytest knows them: ${tags.join(', ')}.`;
+const mochaTitle = (testCase: TestCase) => [testCase.title, atTags(testCase)].filter(Boolean).join(' ');
 
 // ---------- Variables and blocks ----------
 
@@ -3464,10 +3486,10 @@ export interface GeneratedTests {
  * `existing` reads a file that is already in the project (or in the plan), so that shared
  * files are merged or kept, and new file names do not clash.
  */
-export function testCaseFiles(config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+export function testCaseFiles(config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null, own = false): GeneratedTests {
   const testCases = expandData(cases);
   return withLibrary(config.elements, config.methods, () => {
-    const result = testCaseFilesWith(config, combo, testCases, existing);
+    const result = testCaseFilesWith(config, combo, testCases, existing, own);
     if (!testCases.length)
       return result;
     const taken = new Set(result.files.map(f => f.path.toLowerCase()));
@@ -3675,7 +3697,7 @@ function libraryFiles(config: ProjectConfig): PlannedFile[] {
   return files;
 }
 
-function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
+function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestCase[], existing: (path: string) => string | null, own = false): GeneratedTests {
   const files: PlannedFile[] = [];
   const notes: string[] = [];
   if (!testCases.length)
@@ -3691,7 +3713,9 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
       }
     }
   };
-  const add = (path: string, content: string) => files.push({ path, content });
+  const add = (path: string, content: string) => files.push({ path, content: fitFolder(config.language, path, content) });
+  /** The folder of a test case, as code files and as tables and feature files write it. */
+  const folderOf = (testCase: TestCase) => folderFor(config.language, testCase.folder);
   /** Steps that a helper file from an older version may not have: waits, newer actions and checks, If, Save text. */
   const usesWaits = testCases.some(c => c.steps.some(s => !['open', 'click', 'fill', 'select', 'check', 'press', 'expectText', 'expectVisible', 'expectUrl', 'note', 'else', 'end', 'repeat', 'forEach'].includes(s.action)));
   /**
@@ -3726,7 +3750,32 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
   const ts = config.language === 'typescript';
   const ext = ts ? 'ts' : 'js';
 
+  if (config.language === 'python') {
+    // pytest knows its markers from pytest.ini.
+    const tags = [...new Set(testCases.flatMap(tagsOf))];
+    const ini = own ? null : existing('pytest.ini');
+    const registered = ini === null || !tags.length ? null : registerMarkers(ini, tags);
+    if (registered !== null)
+      add('pytest.ini', registered);
+    else if (own && tags.length)
+      notes.push(markersNote(tags));
+    // Tests with the same file name in two folders need these folders to be packages.
+    if (!own && !table) {
+      for (const folder of new Set(testCases.map(folderOf).filter(Boolean))) {
+        folder.split('/').reduce((dir, name) => {
+          helper(`${dir}/__init__.py`, '');
+          return `${dir}/${name}`;
+        }, 'tests');
+        helper(`tests/${folder}/__init__.py`, '');
+      }
+    }
+  }
+
   if (config.pattern === 'keyword-driven') {
+    // The code that reads the tables knows folders and tags since version 0.7.
+    const suites = /\btags\b/.test(existing(tableReader(config)) ?? '');
+    if (!suites && testCases.some(c => c.folder || c.tags?.length))
+      notes.push(`${tableReader(config)} is from an older version, which does not read folders and tags. The tables are in test-cases/ itself, without their tags. New projects have the newer file.`);
     const repoPath = 'object-repository/locators.json';
     let repository: Record<string, unknown> = {};
     try {
@@ -3738,7 +3787,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
     for (const testCase of testCases) {
       const slug = slugOf(testCase.title);
       const names = new Map<string, string>();
-      const rows = ['keyword,target,value,description'];
+      const rows = ['keyword,target,value,description', ...(suites && testCase.tags?.length ? [`tags,,${testCase.tags.join(' ')},`] : [])];
       /** The name of an element in the object repository, added the first time it is used. */
       const nameOf = (target: string) => {
         let name = names.get(target) ?? '';
@@ -3777,7 +3826,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
         }
         rows.push([keyword, targetName, step.value ?? '', describeStep(step)].map(csvCell).join(','));
       });
-      add(free(n => `test-cases/${slug}${n ? `-${n}` : ''}.csv`), rows.join('\n') + '\n');
+      add(free(n => inFolder('test-cases', suites ? testCase.folder ?? '' : '', `${slug}${n ? `-${n}` : ''}.csv`)), rows.join('\n') + '\n');
     }
     add(repoPath, JSON.stringify({ ...repository, ...added }, null, 2) + '\n');
     const actionsPath = keywordsFile(config);
@@ -3801,7 +3850,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
     helper(`steps/common.steps.${ext}`, bddSteps(ts), { has: /I take a screenshot \{string\}/, snippet: bddExtraSteps(ts), at: 'file-end' });
     for (const testCase of testCases) {
       const steps = tableSteps(testCase.steps).map(resolvedStep);
-      const lines = [`Feature: ${comment(testCase.title)}`, '', ...(steps.some(s => s.action === 'note') ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), `  Scenario: ${comment(testCase.title)}`];
+      const lines = [`Feature: ${comment(testCase.title)}`, '', ...(steps.some(s => s.action === 'note') ? ['  # Some steps are notes that still need a step definition.', '  @fixme'] : []), ...(atTags(testCase) ? [`  ${atTags(testCase)}`] : []), `  Scenario: ${comment(testCase.title)}`];
       let first = true;
       let previous = '';
       for (const step of steps) {
@@ -3816,10 +3865,14 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
         if (step.action !== 'note')
           first = false;
       }
-      add(free(n => `features/${slugOf(testCase.title)}${n ? `-${n}` : ''}.feature`), lines.join('\n') + '\n');
+      add(free(n => inFolder('features', testCase.folder ?? '', `${slugOf(testCase.title)}${n ? `-${n}` : ''}.feature`)), lines.join('\n') + '\n');
     }
     return { files, notes };
   }
+
+  /** The file of a Python test. In a project of its own the folders may not be packages, so the name has the folder too. */
+  const pythonTest = (testCase: TestCase, name: string, n: string) =>
+    inFolder('tests', folderOf(testCase), `test_${own && testCase.folder ? `${folderOf(testCase).replace(/\//g, '_')}_` : ''}${name}${n ? `_${n}` : ''}.py`);
 
   if (config.pattern === 'data-driven')
     return dataDrivenFiles(config, combo, testCases, existing, free, add, { files, notes });
@@ -3839,9 +3892,9 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
           : inTestStep(textExpr('js', describeStep(step), scope), pwJsStep(step, scope, 'page', roots[k])) + dialogWait('js', step),
       }, '  ');
       const imports = (ts ? `import { test, expect } from '@playwright/test';` : `const { test, expect } = require('@playwright/test');`) + nodeLibraryImports(ts, testCase.steps);
-      add(free(n => `tests/${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`), `${imports}
+      add(free(n => inFolder('tests', folderOf(testCase), `${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`)), `${imports}
 
-test(${js(testCase.title)}, async ({ page }) => {${hasNotes(testCase) ? `\n  test.fixme(true, ${js(needsCodeReason)});` : ''}
+test(${js(testCase.title)},${pwTags(testCase)} async ({ page }) => {${hasNotes(testCase) ? `\n  test.fixme(true, ${js(needsCodeReason)});` : ''}
 ${body}
 });
 `);
@@ -3856,9 +3909,9 @@ ${body}
       const steps = dialogsFirst(testCase.steps);
       const roots = pwRoots(steps, 'py', 'page');
       const body = writeSteps(steps, { lang: 'py', condition: pwCondition('py', 'page', roots), step: (step, scope, k) => commented(step, pwPyStep(step, scope, roots[k]), '#') + dialogWait('py', step) }, '    ');
-      add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
+      add(free(n => pythonTest(testCase, name, n)), `${usesRe ? 'import re\n\n' : ''}${hasNotes(testCase) || tagsOf(testCase).length ? 'import pytest\n' : ''}from playwright.sync_api import Page, expect
 ${pyLibraryImport(testCase.steps) ? `\n${pyLibraryImport(testCase.steps)}` : ''}
-${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(page: Page) -> None:
+${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}${pyTags(testCase)}def test_${name}(page: Page) -> None:
     """${pyDoc(testCase.title)}"""
 ${body}
 `);
@@ -3869,7 +3922,7 @@ ${body}
   if (config.framework === 'playwright' && config.language === 'java') {
     for (const testCase of testCases) {
       const cls = `${pascalOf(testCase.title)}Test`;
-      const path = free(n => `src/test/java/com/example/tests/${cls}${n}.java`);
+      const path = free(n => inFolder('src/test/java/com/example/tests', folderOf(testCase), `${cls}${n}.java`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
       const usesRole = testCase.steps.some(s => (s.target && parseTarget(s.target).by === 'role') || (s.action === 'dragTo' && parseTarget(s.value ?? '').by === 'role'));
       const steps = dialogsFirst(testCase.steps);
@@ -3901,6 +3954,7 @@ ${body}
         'import org.junit.jupiter.api.BeforeAll;',
         ...(hasNotes(testCase) ? ['import org.junit.jupiter.api.Disabled;'] : []),
         'import org.junit.jupiter.api.DisplayName;',
+        ...(tagsOf(testCase).length ? ['import org.junit.jupiter.api.Tag;'] : []),
         'import org.junit.jupiter.params.ParameterizedTest;',
         'import org.junit.jupiter.params.provider.MethodSource;',
       ];
@@ -3908,7 +3962,7 @@ ${body}
 
 ${imports.join('\n')}
 
-@DisplayName(${dq(testCase.title)})
+${junitTags(testCase)}@DisplayName(${dq(testCase.title)})
 class ${className} {
   private static Playwright playwright;
   private Browser browser;
@@ -3952,8 +4006,8 @@ ${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots
 
   if (config.framework === 'playwright' && config.language === 'csharp') {
     for (const testCase of testCases) {
-      const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
-      const className = path.slice('Tests/'.length, -'.cs'.length);
+      const path = free(n => inFolder('Tests', folderOf(testCase), `${pascalOf(testCase.title)}${n}Tests.cs`));
+      const className = path.slice(path.lastIndexOf('/') + 1, -'.cs'.length);
       const usesUrl = testCase.steps.some(s => ['expectUrl', 'expectTitle', 'waitUrl', 'waitTitle'].includes(s.action));
       const steps = dialogsFirst(testCase.steps);
       const roots = pwRoots(steps, 'cs', '_page');
@@ -3965,7 +4019,7 @@ ${usesUrl ? 'using System.Text.RegularExpressions;\n' : ''}using static Microsof
 namespace QaTests.Tests;
 
 [TestFixtureSource(typeof(Settings), nameof(Settings.Browsers))]
-public class ${className}(string browserName)
+${nunitTags(testCase)}public class ${className}(string browserName)
 {
     private IBrowser _browser = null!;
     private IBrowserContext _context = null!;
@@ -4002,7 +4056,7 @@ ${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), 
   if (config.language === 'java') {
     helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bswitchToFirstTab\s*\(/, snippet: helperExtras.seleniumJava, at: 'class-end' });
     for (const testCase of testCases) {
-      const path = free(n => `src/test/java/com/example/tests/${pascalOf(testCase.title)}${n}Test.java`);
+      const path = free(n => inFolder('src/test/java/com/example/tests', folderOf(testCase), `${pascalOf(testCase.title)}${n}Test.java`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
       const usesAssert = testCase.steps.some(s => s.action.startsWith('expect'));
       add(path, `package com.example.tests;
@@ -4011,11 +4065,11 @@ ${libraryUse(testCase.steps).elements ? 'import com.example.pages.Elements;\n' :
 import com.example.support.DriverFactory;
 import org.junit.jupiter.api.AfterEach;
 ${hasNotes(testCase) ? 'import org.junit.jupiter.api.Disabled;\n' : ''}import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.params.ParameterizedTest;
+${tagsOf(testCase).length ? 'import org.junit.jupiter.api.Tag;\n' : ''}import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 ${usesTarget(testCase) ? 'import org.openqa.selenium.By;\n' : ''}import org.openqa.selenium.WebDriver;
 
-@DisplayName(${dq(testCase.title)})
+${junitTags(testCase)}@DisplayName(${dq(testCase.title)})
 class ${className} {
   private WebDriver driver;
 
@@ -4042,11 +4096,11 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), ste
     helper('pages/steps_page.py', helpers.seleniumPython, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumPython, at: 'file-end' });
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
-      add(free(n => `tests/test_${name}${n ? `_${n}` : ''}.py`), `${hasNotes(testCase) ? 'import pytest\n' : ''}${usesTarget(testCase) ? 'from selenium.webdriver.common.by import By\n' : ''}from selenium.webdriver.remote.webdriver import WebDriver
+      add(free(n => pythonTest(testCase, name, n)), `${hasNotes(testCase) || tagsOf(testCase).length ? 'import pytest\n' : ''}${usesTarget(testCase) ? 'from selenium.webdriver.common.by import By\n' : ''}from selenium.webdriver.remote.webdriver import WebDriver
 
 ${pyLibraryImport(testCase.steps)}from pages.steps_page import StepsPage
 
-${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}def test_${name}(driver: WebDriver, base_url: str) -> None:
+${hasNotes(testCase) ? `\n@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '\n'}${pyTags(testCase)}def test_${name}(driver: WebDriver, base_url: str) -> None:
     """${pyDoc(testCase.title)}"""
     steps = StepsPage(driver, base_url)
 ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '    ')}
@@ -4058,8 +4112,8 @@ ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (
   if (config.language === 'csharp') {
     helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bSwitchToFirstTab\s*\(/, snippet: helperExtras.seleniumCsharp, at: 'class-end' });
     for (const testCase of testCases) {
-      const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
-      const className = path.slice('Tests/'.length, -'.cs'.length);
+      const path = free(n => inFolder('Tests', folderOf(testCase), `${pascalOf(testCase.title)}${n}Tests.cs`));
+      const className = path.slice(path.lastIndexOf('/') + 1, -'.cs'.length);
       add(path, `using NUnit.Framework;
 using OpenQA.Selenium;
 using QaTests.Pages;
@@ -4068,7 +4122,7 @@ using QaTests.Support;
 namespace QaTests.Tests;
 
 [TestFixtureSource(typeof(Settings), nameof(Settings.Browsers))]
-public class ${className}(string browser)
+${nunitTags(testCase)}public class ${className}(string browser)
 {
     private IWebDriver _driver = null!;
 
@@ -4101,10 +4155,10 @@ ${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), step: (
       const imports = ts
         ? `import assert from 'node:assert/strict';\nimport { ${usesTarget(testCase) ? 'By, ' : ''}type WebDriver } from 'selenium-webdriver';\nimport { StepsPage } from '../pages/StepsPage';\nimport { createDriver } from '../support/driverFactory';\nimport { BROWSERS } from '../support/settings';${nodeLibraryImports(true, testCase.steps)}`
         : `const assert = require('node:assert/strict');\n${usesTarget(testCase) ? "const { By } = require('selenium-webdriver');\n" : ''}const { StepsPage } = require('../pages/StepsPage');\nconst { createDriver } = require('../support/driverFactory');\nconst { BROWSERS } = require('../support/settings');${nodeLibraryImports(false, testCase.steps)}`;
-      add(free(n => `tests/${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`), `${imports}
+      add(free(n => inFolder('tests', folderOf(testCase), `${slugOf(testCase.title)}${n ? `-${n}` : ''}.spec.${ext}`)), `${imports}
 
 for (const browser of BROWSERS) {
-  describe(\`${testCase.title.replace(/[`\\]|\$\{/g, m => `\\${m}`)} (\${browser})\`, () => {
+  describe(\`${mochaTitle(testCase).replace(/[`\\]|\$\{/g, m => `\\${m}`)} (\${browser})\`, () => {
     let driver${ts ? ': WebDriver | undefined' : ''};
 
     afterEach(async () => {
@@ -4126,9 +4180,9 @@ ${writeSteps(testCase.steps, { lang: 'js', condition: seCondition('js'), step: (
   // Ruby
   helper('pages/steps_page.rb', helpers.seleniumRuby, { has: /\bdef switch_to_first_tab\b/, snippet: helperExtras.seleniumRuby, at: 'ruby-end' });
   for (const testCase of testCases) {
-    add(free(n => `spec/${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`), `require_relative '../pages/steps_page'
+    add(free(n => inFolder('spec', folderOf(testCase), `${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`)), `require_relative '../pages/steps_page'
 ${libraryUse(testCase.steps).elements ? "require_relative '../pages/elements'\n" : ''}${libraryUse(testCase.steps).methods ? "require_relative '../pages/methods'\n" : ''}
-RSpec.describe ${ruby(testCase.title)} do
+RSpec.describe ${ruby(testCase.title)}${rspecTags(testCase)} do
   Settings::BROWSERS.each do |browser|
     context "in #{browser}" do
       let(:driver) { DriverFactory.create(browser) }
@@ -4217,13 +4271,13 @@ function dataDrivenFiles(config: ProjectConfig, combo: Combo, testCases: TestCas
         ? `import { test, expect } from '@playwright/test';\nimport { readJson } from '../utils/dataReader';`
         : `const { test, expect } = require('@playwright/test');\nconst { readJson } = require('../utils/dataReader');`;
       imports += nodeLibraryImports(ts, testCase.steps);
-      add(free(n => `tests/${slug}${n ? `-${n}` : ''}.data.spec.${ext}`), `${imports}${type}
+      add(free(n => inFolder('tests', folderFor(config.language, testCase.folder), `${slug}${n ? `-${n}` : ''}.data.spec.${ext}`)), `${imports}${type}
 
 // The test runs once for each row in test-data/${fileName}. Add rows there to test more data.
 const rows = readJson${ts ? '<Row[]>' : ''}(${js(fileName)});
 
 for (const [index, row] of rows.entries()) {
-  test(${js(testCase.title)} + (rows.length > 1 ? \` (row \${index + 1})\` : ''), async ({ page }) => {${hasNotes(testCase) ? `\n    test.fixme(true, ${js(needsCodeReason)});` : ''}
+  test(${js(testCase.title)} + (rows.length > 1 ? \` (row \${index + 1})\` : ''),${pwTags(testCase)} async ({ page }) => {${hasNotes(testCase) ? `\n    test.fixme(true, ${js(needsCodeReason)});` : ''}
 ${body}
   });
 }
@@ -4239,7 +4293,7 @@ ${body}
     add(dataFile, JSON.stringify([row], null, 2) + '\n');
     const fileName = dataFile.slice('test-data/'.length);
     // The page object test, with a marker for each value from the row.
-    const marked: TestCase = { title: testCase.title, steps: testCase.steps.map(step => fieldOf.has(step) ? { ...step, value: sentinel(fieldOf.get(step)!) } : step) };
+    const marked: TestCase = { title: testCase.title, steps: testCase.steps.map(step => fieldOf.has(step) ? { ...step, value: sentinel(fieldOf.get(step)!) } : step), tags: testCase.tags, folder: testCase.folder };
     const seen = (path: string) => files.find(f => f.path.toLowerCase() === path.toLowerCase())?.content ?? existing(path);
     const made = testCaseFilesWith({ ...config, pattern: 'pom' }, combo, [marked], seen);
     for (const note of made.notes) {
@@ -4248,7 +4302,7 @@ ${body}
     }
     for (const file of made.files) {
       let content = file.content;
-      const isTest = !/(^|\/)(StepsPage|steps_page)\.\w+$/.test(file.path);
+      const isTest = !/(^|\/)(StepsPage|steps_page|Screenshots|__init__)\.\w+$|\.ini$/.test(file.path);
       if (isTest) {
         for (const field of Object.keys(row)) {
           const access = lang === 'py' ? `row[${dq(field)}]` : lang === 'java' ? `row.get(${dq(field)})` : lang === 'cs' ? `row[${dq(field)}]` : lang === 'rb' ? `row[${ruby(field)}]` : `row[${js(field)}]`;
@@ -4325,6 +4379,17 @@ function keywordsFile(config: ProjectConfig): string {
     case 'csharp': return 'Keywords/Actions.cs';
     case 'ruby': return 'keywords/actions.rb';
     default: return `keywords/actions.${config.language === 'typescript' ? 'ts' : 'js'}`;
+  }
+}
+
+/** The file that reads the tables of keyword-driven tests. */
+function tableReader(config: ProjectConfig): string {
+  switch (config.language) {
+    case 'python': return 'keywords/test_cases.py';
+    case 'java': return 'src/test/java/com/example/keywords/TestCases.java';
+    case 'csharp': return 'Keywords/TestCases.cs';
+    case 'ruby': return 'keywords/test_cases.rb';
+    default: return `keywords/testCases.${config.language === 'typescript' ? 'ts' : 'js'}`;
   }
 }
 
@@ -4434,6 +4499,8 @@ const headerNames: Record<string, string[]> = {
   keyword: ['keyword', 'step type', 'command'],
   target: ['target', 'locator', 'element', 'selector'],
   value: ['value', 'data', 'test data', 'input'],
+  tags: ['tags', 'tag', 'suite', 'suites', 'test suite', 'labels', 'label', 'groups', 'group', 'markers', 'test type'],
+  folder: ['folder', 'feature', 'module', 'area', 'component', 'section', 'epic'],
 };
 
 /**
@@ -4464,6 +4531,8 @@ export function rowsToTestCases(rows: string[][]): { testCases: TestCase[], erro
   const stepsCol = keywordCol >= 0 ? -1 : column('steps');
   const expectedCol = column('expected');
   const valueCol = column('value');
+  const tagsCol = column('tags');
+  const folderCol = column('folder');
   if (titleCol < 0)
     return { testCases: [], errors: [`No title column found. Name one column "Title" (or "Test Case", "Name", "Summary"). Columns found: ${rows[0].join(', ')}.`] };
   if (stepsCol < 0 && keywordCol < 0 && expectedCol < 0)
@@ -4480,6 +4549,19 @@ export function rowsToTestCases(rows: string[][]): { testCases: TestCase[], erro
     if (title && title !== current?.title) {
       current = { title: title.slice(0, 200), steps: [] };
       testCases.push(current);
+    }
+    if (current) {
+      // A name that cannot be a tag or a folder is left out: the steps matter more, and the page has fields for both.
+      if (cell(tagsCol) && !current.tags) {
+        const tags = [...new Set(cell(tagsCol).split(/[,;\n]+|\s+(?=@)/).flatMap(text => readTags([text], '', [])))].slice(0, 10);
+        if (tags.length)
+          current.tags = tags;
+      }
+      if (cell(folderCol) && !current.folder) {
+        const folder = readFolder(cell(folderCol), '', []);
+        if (folder)
+          current.folder = folder;
+      }
     }
     if (!current) {
       errors.push(`Row ${i + 2} has steps but no test case title above it.`);
@@ -4756,12 +4838,20 @@ export interface OwnJavaLayout {
   /** The folder and package of the tests, such as src/test/java/tests and tests. */
   testsDir: string;
   testsPackage: string;
+  /** The folder above, when the project has a folder for each feature: a new one goes next to them. */
+  foldersDir?: string;
   /** The folder and package of the page objects, where StepsPage, Elements and Methods go. */
   pagesDir: string;
   pagesPackage: string;
   /** The class that the tests extend, and how it gives the driver: a field such as driver, or getDriver(). */
   base: { name: string, package: string, driver: string } | null;
 }
+
+/** Where the folder of a test case goes in a project of its own. */
+const homeOf = (dir: string, foldersDir: string | undefined, folder: string | undefined) => folder && foldersDir ? foldersDir : dir;
+/** The package or namespace of a folder there. */
+const packageIn = (name: string, foldersDir: string | undefined, folder: string) =>
+  [folder && foldersDir ? name.split('.').slice(0, -1).join('.') : name, ...folder.split('/')].filter(Boolean).join('.');
 
 /** The marker in files that this tool writes into a project of its own; others are never written over. */
 export const ownFileMarker = 'qa-initializr';
@@ -4817,15 +4907,41 @@ function ownStepsPage(pkg: string): string {
 }
 
 /**
+ * The test cases for a Java project of its own. A folder is a package there, and a test in another
+ * package cannot use a base class or pages that Java hides from it: then the tests stay together.
+ */
+function withoutHiddenPackages(layout: OwnJavaLayout, testCases: TestCase[], existing: (path: string) => string | null, notes: string[]): TestCase[] {
+  if (!testCases.some(c => c.folder))
+    return testCases;
+  let reason = '';
+  if (!layout.testsPackage || !layout.pagesPackage || (layout.foldersDir && !layout.testsPackage.includes('.'))) {
+    reason = 'the tests or the page objects have no package';
+  } else if (layout.base && layout.base.package === layout.testsPackage) {
+    const source = existing(`${layout.testsDir}/${layout.base.name}.java`) ?? '';
+    const driver = layout.base.driver.replace(/\W.*$/, '');
+    if (!new RegExp(`\\bpublic\\s+(?:abstract\\s+)?class\\s+${layout.base.name}\\b`).test(source) || !new RegExp(`\\b(?:public|protected)\\s[^;={}]*\\b${driver}\\b`).test(source))
+      reason = `${layout.base.name} or its ${driver} is not public or protected`;
+  }
+  if (!reason)
+    return testCases;
+  notes.push(`The tests are in ${layout.testsDir} itself, not in folders: ${reason}, so tests in another package could not use it.`);
+  return testCases.map(c => ({ ...c, folder: undefined }));
+}
+
+/** TestNG runs a @BeforeMethod without alwaysRun only when it is in the group itself. */
+const testngGroupsNote = (base: string) => `The tests have TestNG groups. To run one group, the methods in ${base} that open and close the browser need alwaysRun = true, as in @BeforeMethod(alwaysRun = true).`;
+
+/**
  * Test files for a Selenium Java project that this tool did not create: in its own test and page
  * packages, extending its own base test, with its own test runner (TestNG, JUnit 5 or JUnit 4).
  */
 export function ownJavaTestFiles(layout: OwnJavaLayout, config: ProjectConfig, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
-  const testCases = expandData(cases);
+  const folderNotes: string[] = [];
+  const testCases = withoutHiddenPackages(layout, expandData(cases), existing, folderNotes);
   const javaConfig: ProjectConfig = { ...config, framework: 'selenium', language: 'java' };
   return withLibrary(config.elements, config.methods, () => {
     const files: PlannedFile[] = [];
-    const notes: string[] = [];
+    const notes: string[] = [...folderNotes];
     const taken = new Set<string>();
     const ours = (path: string, content: string) => {
       const current = existing(path);
@@ -4861,7 +4977,9 @@ export function ownJavaTestFiles(layout: OwnJavaLayout, config: ProjectConfig, c
     const runner = layout.runner;
     const assertImport = { testng: 'org.testng.Assert.assertTrue', junit5: 'org.junit.jupiter.api.Assertions.assertTrue', junit4: 'org.junit.Assert.assertTrue' }[runner];
     for (const testCase of testCases) {
-      const path = free(n => `${layout.testsDir}/${pascalOf(testCase.title)}${n}Test.java`);
+      const folder = folderFor('java', testCase.folder);
+      const testsPackage = packageIn(layout.testsPackage, layout.foldersDir, folder);
+      const path = free(n => inFolder(homeOf(layout.testsDir, layout.foldersDir, folder), folder, `${pascalOf(testCase.title)}${n}Test.java`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
       const use = libraryUse(testCase.steps);
       const notesToo = hasNotes(testCase);
@@ -4869,32 +4987,32 @@ export function ownJavaTestFiles(layout: OwnJavaLayout, config: ProjectConfig, c
       const base = layout.base;
       const driver = base?.driver ?? 'driver';
       const imports = [
-        ...(use.elements ? [importOf(layout.pagesPackage, 'Elements', layout.testsPackage)] : []),
-        ...(use.methods ? [importOf(layout.pagesPackage, 'Methods', layout.testsPackage)] : []),
-        importOf(layout.pagesPackage, 'StepsPage', layout.testsPackage),
-        ...(base ? [importOf(base.package, base.name, layout.testsPackage)] : []),
+        ...(use.elements ? [importOf(layout.pagesPackage, 'Elements', testsPackage)] : []),
+        ...(use.methods ? [importOf(layout.pagesPackage, 'Methods', testsPackage)] : []),
+        importOf(layout.pagesPackage, 'StepsPage', testsPackage),
+        ...(base ? [importOf(base.package, base.name, testsPackage)] : []),
         ...(usesTarget(testCase) ? ['import org.openqa.selenium.By;\n'] : []),
         ...(base ? [] : ['import org.openqa.selenium.WebDriver;\n', 'import org.openqa.selenium.chrome.ChromeDriver;\n']),
         ...{
           testng: ['import org.testng.annotations.Test;\n', ...(base ? [] : ['import org.testng.annotations.AfterMethod;\n', 'import org.testng.annotations.BeforeMethod;\n'])],
-          junit5: ['import org.junit.jupiter.api.DisplayName;\n', 'import org.junit.jupiter.api.Test;\n', ...(notesToo ? ['import org.junit.jupiter.api.Disabled;\n'] : []), ...(base ? [] : ['import org.junit.jupiter.api.AfterEach;\n', 'import org.junit.jupiter.api.BeforeEach;\n'])],
+          junit5: ['import org.junit.jupiter.api.DisplayName;\n', 'import org.junit.jupiter.api.Test;\n', ...(tagsOf(testCase).length ? ['import org.junit.jupiter.api.Tag;\n'] : []), ...(notesToo ? ['import org.junit.jupiter.api.Disabled;\n'] : []), ...(base ? [] : ['import org.junit.jupiter.api.AfterEach;\n', 'import org.junit.jupiter.api.BeforeEach;\n'])],
           junit4: ['import org.junit.Test;\n', ...(notesToo ? ['import org.junit.Ignore;\n'] : []), ...(base ? [] : ['import org.junit.After;\n', 'import org.junit.Before;\n'])],
         }[runner],
       ].filter(Boolean).sort();
       const own = base ? '' : {
-        testng: '  private WebDriver driver;\n\n  @BeforeMethod\n  public void openBrowser() {\n    driver = new ChromeDriver();\n  }\n\n  @AfterMethod(alwaysRun = true)\n  public void closeBrowser() {\n    if (driver != null)\n      driver.quit();\n  }\n\n',
+        testng: '  private WebDriver driver;\n\n  @BeforeMethod(alwaysRun = true)\n  public void openBrowser() {\n    driver = new ChromeDriver();\n  }\n\n  @AfterMethod(alwaysRun = true)\n  public void closeBrowser() {\n    if (driver != null)\n      driver.quit();\n  }\n\n',
         junit5: '  private WebDriver driver;\n\n  @BeforeEach\n  void openBrowser() {\n    driver = new ChromeDriver();\n  }\n\n  @AfterEach\n  void closeBrowser() {\n    if (driver != null)\n      driver.quit();\n  }\n\n',
         junit4: '  private WebDriver driver;\n\n  @Before\n  public void openBrowser() {\n    driver = new ChromeDriver();\n  }\n\n  @After\n  public void closeBrowser() {\n    if (driver != null)\n      driver.quit();\n  }\n\n',
       }[runner];
       const annotation = {
-        testng: `  @Test(description = ${dq(testCase.title)}${notesToo ? `, enabled = false` : ''})${notesToo ? ` // ${needsCodeReason}` : ''}\n`,
+        testng: `  @Test(description = ${dq(testCase.title)}${testngGroups(testCase)}${notesToo ? `, enabled = false` : ''})${notesToo ? ` // ${needsCodeReason}` : ''}\n`,
         junit5: `${notesToo ? `  @Disabled(${dq(needsCodeReason)})\n` : ''}  @Test\n  @DisplayName(${dq(testCase.title)})\n`,
         junit4: `${notesToo ? `  @Ignore(${dq(needsCodeReason)})\n` : ''}  @Test\n`,
       }[runner];
       const visibility = runner === 'junit5' ? '' : 'public ';
-      files.push({ path, content: `${packageLine(layout.testsPackage)}${usesAssert ? `import static ${assertImport};\n\n` : ''}${imports.join('')}
+      files.push({ path, content: `${packageLine(testsPackage)}${usesAssert ? `import static ${assertImport};\n\n` : ''}${imports.join('')}
 /** ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case. */
-public class ${className}${base ? ` extends ${base.name}` : ''} {
+${runner === 'junit5' ? junitTags(testCase) : ''}public class ${className}${base ? ` extends ${base.name}` : ''} {
 ${own}${annotation}  ${visibility}void ${camelOf(testCase.title)}() {
     StepsPage steps = new StepsPage(${driver});
 ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
@@ -4906,6 +5024,12 @@ ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), ste
     for (const file of files) {
       if (!file.content.includes(ownFileMarker))
         file.content = file.content.replace(/^((?:package [^\n]+\n\n)?)/, `$1// Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.\n`);
+    }
+    if (testCases.some(c => tagsOf(c).length)) {
+      if (runner === 'junit4')
+        notes.push('JUnit 4 has no tags for suites, so the tests are written without them. JUnit 5 and TestNG have them.');
+      else if (runner === 'testng' && layout.base)
+        notes.push(testngGroupsNote(layout.base.name));
     }
     if (!layout.base)
       notes.push('No base test class was found, so each test opens Chrome itself. Change the test to extend your base test, if you have one.');
@@ -4998,11 +5122,13 @@ export function ownPythonTestFiles(layout: import('./layout.ts').OwnPythonLayout
     const style = layout.style;
     for (const testCase of testCases) {
       const name = snakeOf(testCase.title);
-      const file = free(n => join(layout.testsDir, `test_${name}${n}.py`));
+      const folder = folderFor('python', testCase.folder);
+      // The folders may not be packages, where two files cannot have the same name: the name has the folder too.
+      const file = free(n => inFolder(homeOf(layout.testsDir, layout.foldersDir, folder), folder, `test_${folder ? `${folder.replace(/\//g, '_')}_` : ''}${name}${n}.py`));
       const use = libraryUse(testCase.steps);
       const notesToo = hasNotes(testCase);
       const libNames = [...(use.elements ? ['elements'] : []), ...(use.methods ? ['methods'] : [])];
-      const needsPytest = notesToo || style.kind === 'none' || (style.kind === 'class' && style.decorators.length > 0);
+      const needsPytest = notesToo || tagsOf(testCase).length > 0 || style.kind === 'none' || (style.kind === 'class' && style.decorators.length > 0);
       const head = [
         `"""${pyDoc(testCase.title)}. Written by ${ownFileMarker} from a test case."""`,
         ...(needsPytest ? ['import pytest'] : []),
@@ -5013,11 +5139,11 @@ export function ownPythonTestFiles(layout: import('./layout.ts').OwnPythonLayout
         `from ${mod}.steps_page import StepsPage`,
         ...(style.kind === 'class' && style.base ? [`from ${style.base.module} import ${style.base.name}`] : []),
       ];
-      const skip = notesToo ? `@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '';
+      const skip = (notesToo ? `@pytest.mark.skip(reason=${dq(needsCodeReason)})\n` : '') + pyTags(testCase);
       let body: string;
       if (style.kind === 'class') {
         body = `${style.decorators.map(d => `${d}\n`).join('')}class Test${pascalOf(testCase.title)}${style.base ? `(${style.base.name})` : ''}:
-    ${skip ? skip.replace('\n', '\n    ') : ''}def test_${name}(self) -> None:
+    ${skip.replace(/\n/g, '\n    ')}def test_${name}(self) -> None:
         """${pyDoc(testCase.title)}"""
         steps = StepsPage(${style.driver})
 ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (step, scope) => commented(step, seStep('py', step, scope), '#') }, '        ')}
@@ -5033,6 +5159,9 @@ ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), step: (
       }
       files.push({ path: file, content: `${head.join('\n')}\n\n\n${body}` });
     }
+    const tags = [...new Set(testCases.flatMap(tagsOf))];
+    if (tags.length)
+      notes.push(markersNote(tags));
     if (style.kind === 'none')
       notes.push('No driver fixture or test class was found, so each test opens Chrome itself. Change it to use your own fixture, if you have one.');
     return { files, notes };
@@ -5166,7 +5295,8 @@ export function ownCsharpTestFiles(layout: import('./layout.ts').OwnCsharpLayout
     const runner = layout.runner;
     const base = layout.base;
     for (const testCase of testCases) {
-      const path = out.free(n => joinDir(layout.testsDir, `${pascalOf(testCase.title)}${n}Tests.cs`));
+      const folder = folderFor('csharp', testCase.folder);
+      const path = out.free(n => inFolder(homeOf(layout.testsDir, layout.foldersDir, folder), folder, `${pascalOf(testCase.title)}${n}Tests.cs`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.cs'.length);
       const notesToo = hasNotes(testCase);
       const usings = [
@@ -5181,7 +5311,7 @@ export function ownCsharpTestFiles(layout: import('./layout.ts').OwnCsharpLayout
         xunit: '    private readonly IWebDriver driver = new ChromeDriver();\n\n    public void Dispose()\n    {\n        driver.Quit();\n        driver.Dispose();\n    }\n\n',
         mstest: '    private IWebDriver driver = null!;\n\n    [TestInitialize]\n    public void OpenBrowser() => driver = new ChromeDriver();\n\n    [TestCleanup]\n    public void CloseBrowser()\n    {\n        driver?.Quit();\n        driver?.Dispose();\n    }\n\n',
       }[runner];
-      const attributes = [...layout.attributes];
+      const attributes = [...layout.attributes, ...tagsOf(testCase).map(t => ({ nunit: `[Category("${t}")]`, xunit: `[Trait("Category", "${t}")]`, mstest: `[TestCategory("${t}")]` })[runner])];
       if (runner === 'mstest' && !attributes.some(a => /^\[\s*TestClass\b/.test(a)))
         attributes.unshift('[TestClass]');
       const ctor = layout.ctor;
@@ -5204,7 +5334,7 @@ ${explicit}${ownDriver}${testAttribute}
 ${csAssert(steps, runner)}
     }
 }`;
-      out.files.push({ path, content: `${[...new Set(usings)].map(u => `using ${u};`).join('\n')}\n\n${csNamespace(layout.testsNamespace, body)}` });
+      out.files.push({ path, content: `${[...new Set(usings)].map(u => `using ${u};`).join('\n')}\n\n${csNamespace(packageIn(layout.testsNamespace, layout.foldersDir, folder), body)}` });
     }
     if (!base)
       notes.push('No base class with a driver was found, so each test opens Chrome itself. Change the test to extend your base class, if you have one.');
@@ -5299,12 +5429,14 @@ export function ownNodeTestFiles(layout: import('./layout.ts').OwnNodeLayout, co
         content = content.replace(/from '(\.\/[^']+)'/g, "from '$1.js'");
       out.ours(joinDir(layout.pagesDir, file.path.slice(file.path.lastIndexOf('/') + 1)), content);
     }
-    const mod = (file: string) => {
-      const spec = relativeModule(layout.testsDir, file);
-      return extension ? `${spec}.js` : spec;
-    };
     for (const testCase of testCases) {
-      const path = out.free(n => joinDir(layout.testsDir, `${slugOf(testCase.title)}${n ? `-${n}` : ''}${layout.suffix}`));
+      const folder = folderFor(config.language, testCase.folder);
+      const testsDir = homeOf(layout.testsDir, layout.foldersDir, folder);
+      const mod = (file: string) => {
+        const spec = relativeModule(inFolder(testsDir, folder, ''), file);
+        return extension ? `${spec}.js` : spec;
+      };
+      const path = out.free(n => inFolder(testsDir, folder, `${slugOf(testCase.title)}${n ? `-${n}` : ''}${layout.suffix}`));
       const use = libraryUse(testCase.steps);
       const lines: [string, string][] = [
         // [names, module]: names in braces, or "* as x", or a default name.
@@ -5323,7 +5455,7 @@ export function ownNodeTestFiles(layout: import('./layout.ts').OwnNodeLayout, co
       out.files.push({ path, content: `// ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case.
 ${imports.join('\n')}
 
-describe(${quoteFor('js')(testCase.title)}, () => {
+describe(${quoteFor('js')(mochaTitle(testCase))}, () => {
   let driver${typescript ? ': WebDriver | undefined' : ''};
 
   afterEach(async () => {
@@ -5404,16 +5536,18 @@ export function ownRubyTestFiles(layout: import('./layout.ts').OwnRubyLayout, co
     out.ours(joinDir(layout.pagesDir, 'steps_page.rb'), ownRubyStepsPage());
     for (const file of libraryFiles(rbConfig))
       out.ours(joinDir(layout.pagesDir, file.path.slice(file.path.lastIndexOf('/') + 1)), `# Written by ${ownFileMarker}. Change the test cases in Project home, or edit this file by hand.\n${file.content}`);
-    const rel = (name: string) => relativeModule(layout.specDir, joinDir(layout.pagesDir, name));
     for (const testCase of testCases) {
-      const path = out.free(n => joinDir(layout.specDir, `${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`));
+      const folder = folderFor('ruby', testCase.folder);
+      const specDir = homeOf(layout.specDir, layout.foldersDir, folder);
+      const rel = (name: string) => relativeModule(inFolder(specDir, folder, ''), joinDir(layout.pagesDir, name));
+      const path = out.free(n => inFolder(specDir, folder, `${snakeOf(testCase.title)}${n ? `_${n}` : ''}_spec.rb`));
       const use = libraryUse(testCase.steps);
       const driver = layout.driver ?? 'driver';
       const steps = writeSteps(testCase.steps, { lang: 'rb', condition: seCondition('rb'), step: (step, scope) => commented(step, seStep('rb', step, scope), '#') }, '    ');
       out.files.push({ path, content: `# ${comment(testCase.title)}. Written by ${ownFileMarker} from a test case.
 ${layout.requires.map(r => `${r}\n`).join('')}${layout.driver ? '' : "require 'selenium-webdriver'\n"}require_relative '${rel('steps_page')}'
 ${use.elements ? `require_relative '${rel('elements')}'\n` : ''}${use.methods ? `require_relative '${rel('methods')}'\n` : ''}
-RSpec.describe ${quoteFor('rb')(testCase.title)} do
+RSpec.describe ${quoteFor('rb')(testCase.title)}${rspecTags(testCase)} do
 ${layout.driver ? '' : '  let(:driver) { Selenium::WebDriver.for(:chrome) }\n  after { driver.quit }\n'}  let(:steps) { StepsPage.new(${driver}) }
 
   it ${quoteFor('rb')(testCase.title)}${hasNotes(testCase) ? `, skip: ${quoteFor('rb')(needsCodeReason)}` : ''} do
@@ -5438,9 +5572,12 @@ const toolLibrary = (content: string) => content.includes(ownFileMarker) || /The
  * folders of a project of its own and changes them to fit it: `move` gives the new path of a file,
  * and `change` its new content.
  */
+/** The new place of a generated test: in the tests folder of the project, or with its folder next to the project's own. */
+const movedTest = (layout: { testsDir: string, foldersDir?: string }, name: string) => joinDir(homeOf(layout.testsDir, layout.foldersDir, name.includes('/') ? name : ''), name);
+
 function movedTests(config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null,
   move: (path: string) => string, change: (content: string, path: string, library: boolean) => string, marker: string): GeneratedTests {
-  const generated = testCaseFiles({ ...config, pattern: 'pom' }, combo, cases, generatedPath => existing(move(generatedPath)));
+  const generated = testCaseFiles({ ...config, pattern: 'pom' }, combo, cases, generatedPath => existing(move(generatedPath)), true);
   // A project of its own closes its browser in its own way.
   const files = generated.files.filter(f => f.path !== 'Support/Screenshots.cs').map(file => {
     const to = move(file.path);
@@ -5460,15 +5597,19 @@ export function ownPlaywrightJavaFiles(layout: OwnJavaLayout, config: ProjectCon
   if (layout.runner === 'junit4')
     throw new Error('This project runs its tests with JUnit 4. Playwright tests can be added to projects with JUnit 5 or TestNG.');
   const root = 'src/test/java/com/example/';
-  const move = (file: string) => file.startsWith(`${root}tests/`) ? joinDir(layout.testsDir, file.slice(`${root}tests/`.length))
+  const move = (file: string) => file.startsWith(`${root}tests/`) ? movedTest(layout, file.slice(`${root}tests/`.length))
     : file.startsWith(`${root}pages/`) ? joinDir(layout.pagesDir, file.slice(`${root}pages/`.length)) : file;
   const packageLine = (pkg: string) => pkg ? `package ${pkg};` : '';
+  const folderNotes: string[] = [];
+  // The tests open their own browser here, so only the packages matter.
+  const testCases = withoutHiddenPackages({ ...layout, base: null }, cases, existing, folderNotes);
   const testng = layout.runner === 'testng';
-  const result = movedTests(config, combo, cases, existing, move, (content, _path, library) => {
+  const result = movedTests(config, combo, testCases, existing, move, (content, _path, library) => {
+    const folder = /^package com\.example\.tests\.([\w.]+);/m.exec(content)?.[1];
     content = content
       .replace(/^package com\.example\.pages;/m, packageLine(layout.pagesPackage))
-      .replace(/^package com\.example\.tests;/m, packageLine(layout.testsPackage))
-      .replace(/^import com\.example\.pages\.(\w+);\n/gm, (_, name) => layout.pagesPackage && layout.pagesPackage !== layout.testsPackage ? `import ${layout.pagesPackage}.${name};\n` : '')
+      .replace(/^package com\.example\.tests(?:\.[\w.]+)?;/m, packageLine(packageIn(layout.testsPackage, layout.foldersDir, (folder ?? '').replace(/\./g, '/'))))
+      .replace(/^import com\.example\.pages\.(\w+);\n/gm, (_, name) => layout.pagesPackage && (folder || layout.pagesPackage !== layout.testsPackage) ? `import ${layout.pagesPackage}.${name};\n` : '')
       .replace(/^import com\.example\.support\.\w+;\n/gm, '');
     if (library)
       return content;
@@ -5480,33 +5621,35 @@ export function ownPlaywrightJavaFiles(layout: OwnJavaLayout, config: ProjectCon
       .replace('import org.junit.jupiter.params.ParameterizedTest;\nimport org.junit.jupiter.params.provider.MethodSource;\n', 'import org.junit.jupiter.api.Test;\n');
     if (testng) {
       const title = /^@DisplayName\((".*")\)$/m.exec(content)?.[1] ?? '""';
+      const groups = [...content.matchAll(/^@Tag\(("\w+")\)$/gm)].map(m => m[1]);
       content = content
-        .replace(/^import org\.junit\.jupiter\.api\.(AfterAll|AfterEach|BeforeAll|Disabled|DisplayName|Test);\n/gm, '')
+        .replace(/^import org\.junit\.jupiter\.api\.(AfterAll|AfterEach|BeforeAll|Disabled|DisplayName|Tag|Test);\n/gm, '')
+        .replace(/^@Tag\(.*\)\n/gm, '')
         .replace(/^@DisplayName\(.*\)\nclass /m, 'public class ')
         .replace('private static Playwright playwright;', 'private Playwright playwright;')
-        .replace('@BeforeAll\n  static void', '@BeforeClass\n  public void')
+        .replace('@BeforeAll\n  static void', '@BeforeClass(alwaysRun = true)\n  public void')
         .replace('@AfterAll\n  static void', '@AfterClass(alwaysRun = true)\n  public void')
         .replace('@AfterEach\n  void', '@AfterMethod(alwaysRun = true)\n  public void')
-        .replace(/(?:@Disabled\(.*\)\n\s*)?@Test\n(\s*)void /, (m, indent) => `@Test(${m.startsWith('@Disabled') ? 'enabled = false, ' : ''}description = ${title})\n${indent}public void `);
+        .replace(/(?:@Disabled\(.*\)\n\s*)?@Test\n(\s*)void /, (m, indent) => `@Test(${m.startsWith('@Disabled') ? 'enabled = false, ' : ''}description = ${title}${groups.length ? `, groups = {${groups.join(', ')}}` : ''})\n${indent}public void `);
       const imports = ['org.testng.annotations.AfterClass', 'org.testng.annotations.AfterMethod', 'org.testng.annotations.BeforeClass', 'org.testng.annotations.Test'].map(i => `import ${i};\n`).join('');
       const end = content.indexOf('\n', content.lastIndexOf('\nimport ') + 1) + 1;
       content = `${content.slice(0, end)}${imports}${content.slice(end)}`;
     }
     return content;
   }, '//');
-  return { files: result.files, notes: [...result.notes, 'Each test starts Playwright and Chromium itself, and opens the address in the BASE_URL variable for relative paths.'] };
+  return { files: result.files, notes: [...folderNotes, ...result.notes, 'Each test starts Playwright and Chromium itself, and opens the address in the BASE_URL variable for relative paths.'] };
 }
 
 export function ownPlaywrightCsharpFiles(layout: import('./layout.ts').OwnCsharpLayout, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
   if (layout.runner !== 'nunit')
     throw new Error(`This project runs its tests with ${layout.runner === 'xunit' ? 'xUnit' : 'MSTest'}. Playwright tests can be added to C# projects with NUnit.`);
-  const move = (file: string) => file.startsWith('Tests/') ? joinDir(layout.testsDir, file.slice('Tests/'.length))
+  const move = (file: string) => file.startsWith('Tests/') ? movedTest(layout, file.slice('Tests/'.length))
     : file.startsWith('Pages/') ? joinDir(layout.pagesDir, file.slice('Pages/'.length)) : file;
   const namespaceLine = (ns: string) => ns ? `namespace ${ns};` : '';
   const result = movedTests(config, combo, cases, existing, move, (content, _path, library) => {
     content = content
       .replace(/^namespace QaTests\.Pages;/m, namespaceLine(layout.pagesNamespace))
-      .replace(/^namespace QaTests\.Tests;/m, namespaceLine(layout.testsNamespace))
+      .replace(/^namespace QaTests\.Tests(\.[\w.]+)?;/m, (_, folder = '') => namespaceLine(packageIn(layout.testsNamespace, layout.foldersDir, folder.slice(1).replace(/\./g, '/'))))
       .replace(/^using QaTests\.Pages;\n/m, layout.pagesNamespace && layout.pagesNamespace !== layout.testsNamespace ? `using ${layout.pagesNamespace};\n` : '')
       .replace(/^using QaTests\.Support;\n/m, '');
     if (library)
@@ -5514,7 +5657,7 @@ export function ownPlaywrightCsharpFiles(layout: import('./layout.ts').OwnCsharp
     return content
       .replace('        await Screenshots.SaveOnFailureAsync(_context);\n', '')
       .replace(/^using Microsoft\.Playwright;\n/m, 'using System;\nusing System.Threading.Tasks;\nusing Microsoft.Playwright;\n')
-      .replace(/\[TestFixtureSource\(typeof\(Settings\), nameof\(Settings\.Browsers\)\)\]\npublic class (\w+)\(string browserName\)/, 'public class $1')
+      .replace(/\[TestFixtureSource\(typeof\(Settings\), nameof\(Settings\.Browsers\)\)\]\n((?:\[Category\(.*\)\]\n)*)public class (\w+)\(string browserName\)/, '$1public class $2')
       .replace('    private IBrowser _browser = null!;', '    private IPlaywright _playwright = null!;\n    private IBrowser _browser = null!;')
       .replace('_browser = await BrowserFactory.LaunchAsync(PlaywrightSetup.Playwright, browserName);', '_playwright = await Microsoft.Playwright.Playwright.CreateAsync();\n        _browser = await _playwright.Chromium.LaunchAsync();')
       .replace('BaseURL = Settings.BaseUrl', 'BaseURL = Environment.GetEnvironmentVariable("BASE_URL")')
@@ -5526,14 +5669,14 @@ export function ownPlaywrightCsharpFiles(layout: import('./layout.ts').OwnCsharp
 export function ownPlaywrightNodeFiles(layout: import('./layout.ts').OwnPlaywrightNodeLayout, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
   const typescript = config.language === 'typescript';
   const ext = typescript ? 'ts' : 'js';
-  const move = (file: string) => file.startsWith('tests/') ? joinDir(layout.testsDir, file.slice('tests/'.length).replace(new RegExp(`\\.spec\\.${ext}$`), layout.suffix))
+  const move = (file: string) => file.startsWith('tests/') ? movedTest(layout, file.slice('tests/'.length).replace(new RegExp(`\\.spec\\.${ext}$`), layout.suffix))
     : file.startsWith('pages/') ? joinDir(layout.pagesDir, file.slice('pages/'.length)) : file;
   const esmJs = !typescript && layout.esm;
   const extension = typescript ? layout.jsExtension : layout.esm;
   return movedTests(config, combo, cases, existing, move, (content, path, library) => {
     const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
     // Imports of the pages, from where the file is now.
-    content = content.replace(/(['"])\.\.\/pages\/(\w+)\1/g, (_, q, name) => `${q}${relativeModule(dir, joinDir(layout.pagesDir, name))}${q}`);
+    content = content.replace(/(['"])(?:\.\.\/)+pages\/(\w+)\1/g, (_, q, name) => `${q}${relativeModule(dir, joinDir(layout.pagesDir, name))}${q}`);
     if (!library && layout.fixture) {
       const fixture = relativeModule(dir, layout.fixture.module) + (extension ? '.js' : '');
       const names = layout.fixture.expect ? 'test, expect' : 'test';
@@ -5548,7 +5691,7 @@ export function ownPlaywrightNodeFiles(layout: import('./layout.ts').OwnPlaywrig
 }
 
 export function ownPlaywrightPythonFiles(layout: import('./layout.ts').OwnPythonLayout, config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null): GeneratedTests {
-  const move = (file: string) => file.startsWith('tests/') ? joinDir(layout.testsDir, file.slice('tests/'.length))
+  const move = (file: string) => file.startsWith('tests/') ? movedTest(layout, file.slice('tests/'.length))
     : file.startsWith('pages/') ? joinDir(layout.pagesDir, file.slice('pages/'.length)) : file;
   return movedTests(config, combo, cases, existing, move, content => content.replace(/^from pages import /gm, `from ${layout.pagesModule} import `), '#');
 }

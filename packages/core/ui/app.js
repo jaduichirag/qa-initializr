@@ -1462,7 +1462,7 @@ async function openHome(projectOrDir, { quiet = false } = {}) {
   }
   const keepCases = state.home?.project.dir === project.dir ? state.home.card.casesArea : null;
   const keep = state.home?.project.dir === project.dir ? state.home : {};
-  state.home = { project, report: null, env: null, saved: keep.saved ?? null, browser: keep.browser ?? '', headed: keep.headed ?? false, card: { casesArea: keepCases, rerender: renderHome } };
+  state.home = { project, report: null, env: null, saved: keep.saved ?? null, browser: keep.browser ?? '', suite: keep.suite ?? '', headed: keep.headed ?? false, card: { casesArea: keepCases, rerender: renderHome } };
   showHome(true);
   renderHome();
   if (state.workspace?.dir !== project.dir)
@@ -1563,7 +1563,7 @@ async function runFromHome(install, only = null) {
   try {
     const { ok, hint, results } = install
       ? await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0)
-      : await streamCommands('/api/project/test', { projectDir: project.dir, browser, headed, only: only ? { files: only.files, failures: only.failures } : undefined }, commands, 0);
+      : await streamCommands('/api/project/test', { projectDir: project.dir, browser, headed, only: only ? { files: only.files, failures: only.failures, tags: only.tags } : undefined }, commands, 0);
     progress.finish(ok, resultTitle(ok, results), hint);
     setStatus(resultTitle(ok, results), ok ? 'ok' : 'error');
     recordRun(project.dir, { at, ok, results, browser: only?.failures ? '' : browser, headed, install, only: only?.label, seconds: Math.round((Date.now() - at) / 1000) });
@@ -1646,6 +1646,9 @@ function timeAgo(at) {
 
 /** The file of a saved test case that people look at: its test, table or feature file, not its data. */
 const testFileOf = c => c.files.find(f => !/(^|\/)test-data\//.test(f)) ?? c.files[0];
+
+/** The files that run a saved test case, without its data. */
+const runFilesOf = c => c.files.filter(f => !/(^|\/)test-data\//.test(f));
 
 /** Pictures that were loaded, so that drawing the home again does not load them again. */
 const shots = new Map();
@@ -1750,12 +1753,24 @@ function renderHome() {
           el('button', { type: 'button', class: 'ghost small-button', title: 'Back to the setup form, to create another project', onclick: () => showHome(false) }, 'New project')));
 
   const browsers = node ? scan.browsers : [];
+  const suites = home.saved?.suites ?? [];
+  if (home.suite && !suites.includes(home.suite))
+    home.suite = '';
+  updateSuiteLists();
   const runCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-run-title' },
       el('h3', { id: 'home-run-title' }, 'Run the tests'),
       el('p', { class: 'home-ready' },
           el('span', { class: `state ${scan.installed ? 'up-to-date' : 'outdated'}` }, scan.installed ? 'ready' : 'install first'), ' ', scan.installedHint),
       toolsNotice(missingTools),
       el('div', { class: 'home-run-options' },
+          suites.length ? el('label', { class: 'field' }, el('span', {}, 'Suite'),
+              el('select', { id: 'home-suite', onchange: event => {
+                home.suite = event.target.value;
+                renderHome();
+                $('home-suite')?.focus();
+              } },
+                  el('option', { value: '' }, 'All tests'),
+                  suites.map(s => el('option', { value: s, selected: home.suite === s }, s)))) : null,
           browsers.length > 1 ? el('label', { class: 'field' }, el('span', {}, scan.browserKind === 'projects' ? 'Test project' : 'Browser'),
               el('select', { id: 'home-browser', onchange: event => home.browser = event.target.value },
                   el('option', { value: '' }, `All (${browsers.join(', ')})`),
@@ -1764,8 +1779,9 @@ function renderHome() {
               el('input', { type: 'checkbox', id: 'home-headed', checked: !!home.headed, onchange: event => home.headed = event.target.checked }),
               ' Show the browser while the tests run') : null),
       el('div', { class: 'git-actions' },
-          el('button', { type: 'button', class: scan.installed ? 'primary' : 'ghost', disabled: !scan.installed, title: scan.installed ? `Runs ${project.testCommand.line}` : 'Install the packages first', onclick: () => runFromHome(false) }, 'Run tests'),
-          el('button', { type: 'button', class: scan.installed ? 'ghost' : 'primary', onclick: () => runFromHome(true) }, scan.installed ? 'Install again and run' : 'Install and run tests')));
+          el('button', { type: 'button', class: scan.installed ? 'primary' : 'ghost', disabled: !scan.installed, title: !scan.installed ? 'Install the packages first' : home.suite ? `Runs only the tests of the ${home.suite} suite` : `Runs ${project.testCommand.line}`,
+            onclick: () => runFromHome(false, home.suite ? { label: `the ${home.suite} suite`, tags: [home.suite] } : null) }, home.suite ? `Run the ${home.suite} suite` : 'Run tests'),
+          el('button', { type: 'button', class: scan.installed ? 'ghost' : 'primary', onclick: () => runFromHome(true) }, scan.installed ? `Install again and run${home.suite ? ' all tests' : ''}` : 'Install and run tests')));
 
   const failures = last?.results?.failures ?? [];
   const runDisabled = !scan.installed;
@@ -1823,22 +1839,36 @@ function renderHome() {
 
   const saved = home.saved?.cases ?? [];
   const editing = home.card.editing;
+  // By folder, those without one first.
+  const groups = [...Map.groupBy(saved, c => c.folder ?? '')].sort(([a], [b]) => a.localeCompare(b));
+  const folderHead = folder => {
+    if (!groups.some(([name]) => name))
+      return null;
+    if (!folder)
+      return el('h4', { class: 'found-sub' }, 'Without a folder');
+    // A folder runs with the folders in it.
+    const all = saved.filter(c => c.folder === folder || c.folder?.startsWith(`${folder}/`));
+    return el('div', { class: 'home-folder' }, el('h4', { class: 'found-sub' }, folder),
+        el('button', { type: 'button', class: 'link-button small-text', disabled: runDisabled, title: runDisabled ? 'Install the packages first' : `Runs the ${all.length} test${all.length === 1 ? '' : 's'} in ${folder}`, 'aria-label': `Run the folder ${folder}`,
+          onclick: () => runFromHome(false, { label: `the folder ${folder}`, files: [...new Set(all.flatMap(runFilesOf))] }) }, 'Run folder'));
+  };
   const casesCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-cases-title' },
       el('h3', { id: 'home-cases-title' }, 'Test cases'),
       home.saved?.errors.length ? el('p', { class: 'banner-note' }, home.saved.errors.join(' ')) : null,
-      saved.length ? el('ul', { class: 'home-cases' }, saved.map(c => el('li', { class: editing === c.id ? 'editing' : '' },
+      saved.length ? groups.map(([folder, cases]) => [folderHead(folder), el('ul', { class: 'home-cases' }, cases.map(c => el('li', { class: editing === c.id ? 'editing' : '' },
           el('div', { class: 'home-case-text' },
               el('strong', {}, c.title),
               el('span', { class: 'muted small-text' }, ` ${c.steps.length} step${c.steps.length === 1 ? '' : 's'}${c.data ? ` · ${c.data.rows.length} rows of data` : ''}${c.changedByHand.length ? ' · changed by hand' : ''}`),
+              (c.tags ?? []).map(tag => [' ', el('span', { class: 'suite-tag', title: `In the ${tag} suite` }, tag)]),
               el('div', {}, el('button', { type: 'button', class: 'link-button small-text', title: 'Opens the test in the editor', onclick: () => {
                 setWorkspace(project.dir, project.config.projectName, testFileOf(c));
                 selectTab('editor');
               } }, testFileOf(c)))),
           el('div', { class: 'home-case-actions' },
               el('button', { type: 'button', class: 'secondary small-button', disabled: runDisabled, title: runDisabled ? 'Install the packages first' : 'Runs only this test', 'aria-label': `Run ${c.title}`,
-                onclick: () => runFromHome(false, { label: `"${c.title}"`, files: c.files.filter(f => !/(^|\/)test-data\//.test(f)) }) }, 'Run'),
+                onclick: () => runFromHome(false, { label: `"${c.title}"`, files: runFilesOf(c) }) }, 'Run'),
               el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Edit ${c.title}`, onclick: () => editSavedCase(project, home.card, c) }, 'Edit'),
-              el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete ${c.title}`, onclick: () => deleteSavedCase(project, home, c) }, 'Delete')))))
+              el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete ${c.title}`, onclick: () => deleteSavedCase(project, home, c) }, 'Delete')))))])
         : el('p', { class: 'muted small-text' }, 'Test cases that you write here are listed, so you can run, change or delete each one.'),
       el('div', { class: 'git-actions' },
           el('button', { type: 'button', class: 'ghost', onclick: () => toggleProjectCases(project, home.card) }, home.card.casesArea ? (editing ? 'Cancel the changes' : 'Close test cases') : 'Add test cases')),
@@ -1976,7 +2006,7 @@ function blockLayout(steps) {
 /** The test cases that can become code: with a title and at least one step, all steps complete. */
 function cleanTestCases(list, inMethod = false) {
   return list
-    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step, inMethod)) && !blockLayout(tc.steps).problem && !(tc.data && dataProblem(tc)))
+    .filter(tc => tc.title.trim() && tc.steps.length && tc.steps.every(step => !stepProblem(step, inMethod)) && !blockLayout(tc.steps).problem && !(tc.data && dataProblem(tc)) && !suiteProblem(tc))
     .map(tc => ({
       title: tc.title.trim(),
       steps: tc.steps.map(step => {
@@ -1991,7 +2021,43 @@ function cleanTestCases(list, inMethod = false) {
         return out;
       }),
       ...(dataOf(tc) ? { data: dataOf(tc) } : {}),
+      ...(tagsOf(tc).length ? { tags: tagsOf(tc) } : {}),
+      ...((tc.folder ?? '').trim() ? { folder: tc.folder.trim() } : {}),
     }));
+}
+
+/** The suites of a test case, as typed: "smoke, regression" or "@smoke @regression". */
+const tagsOf = tc => [...new Set((tc.tagsText ?? (tc.tags ?? []).join(', ')).split(/[,;\s]+/).map(tag => tag.replace(/^@/, '').toLowerCase().replace(/-/g, '_')).filter(Boolean))];
+
+/** What is wrong with the suites or the folder of a test case, or ''. The server checks them again. */
+function suiteProblem(tc) {
+  const bad = tagsOf(tc).find(tag => !/^[a-z][a-z0-9_]{0,29}$/.test(tag));
+  if (bad)
+    return `The suite "${bad}" needs letters, digits and _, starting with a letter, such as smoke.`;
+  const parts = (tc.folder ?? '').split(/[\\/>]+/).map(part => part.trim()).filter(Boolean);
+  if (parts.length > 3)
+    return 'A folder can be at most 3 levels deep, such as checkout/payment.';
+  const odd = parts.find(part => !/[a-z0-9]/i.test(part) || part.length > 40);
+  return odd ? `The folder "${odd}" needs letters or digits from a to z, with at most 40 characters, such as checkout.` : '';
+}
+
+/** A test case from a file or from the project, with the empty fields that the editor needs. */
+const editable = tc => ({
+  title: tc.title,
+  steps: tc.steps.map(step => ({ target: '', value: '', ...step })),
+  ...(tc.data ? { data: { ...structuredClone(tc.data), columnsText: tc.data.columns.join(', ') } } : {}),
+  ...(tc.tags?.length ? { tagsText: tc.tags.join(', ') } : {}),
+  ...(tc.folder ? { folder: tc.folder } : {}),
+});
+
+/** The suites and folders to pick from: the usual ones, and those of the open project. */
+function updateSuiteLists() {
+  if (!$('suite-names'))
+    document.body.append(el('datalist', { id: 'suite-names' }), el('datalist', { id: 'folder-names' }));
+  const suites = [...new Set(['smoke', 'regression', 'sanity', ...(state.home?.saved?.suites ?? []).map(s => s.toLowerCase())])];
+  const folders = [...new Set((state.home?.saved?.cases ?? []).map(c => c.folder).filter(Boolean))].sort();
+  setChildren($('suite-names'), suites.map(s => el('option', { value: s })), el('option', { value: 'smoke, regression' }));
+  setChildren($('folder-names'), folders.map(f => el('option', { value: f })));
 }
 
 /** The test data of a test case, without empty rows; null without columns or rows. */
@@ -2776,7 +2842,7 @@ function checkTestCases(list) {
     showBanner(`Not finished: ${[...brokenElements.map(e => `the element "${elementRefOf(e) || 'no name'}"`), ...brokenMethods.map(m => `the method "${m.name.trim() || 'no name'}"`)].join(', ')}. Finish what is marked in red, or delete it.`);
     return false;
   }
-  const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem) || blockLayout(tc.steps).problem || (tc.data && dataProblem(tc)));
+  const unfinished = list.filter(tc => !tc.title.trim() || !tc.steps.length || tc.steps.some(stepProblem) || blockLayout(tc.steps).problem || (tc.data && dataProblem(tc)) || suiteProblem(tc));
   if (!unfinished.length)
     return true;
   showBanner(`${unfinished.length === 1 ? 'A test case is' : `${unfinished.length} test cases are`} not finished: ${unfinished.map(tc => `"${tc.title.trim() || 'no title'}"`).join(', ')}. Finish the steps marked in red, or delete them.`);
@@ -2791,6 +2857,7 @@ const newStep = (action = 'click') => ({ action, target: '', value: '' });
  */
 function testCaseEditor(list, onChange, options = {}) {
   const root = el('div', { class: 'tc-editor' });
+  updateSuiteLists();
   // Drawn again when recording starts or stops, while it is on the page.
   const redraw = () => root.isConnected ? render() : caseEditorRedraws.delete(redraw);
   caseEditorRedraws.add(redraw);
@@ -2806,7 +2873,7 @@ function testCaseEditor(list, onChange, options = {}) {
   };
   /** Whether a test case that has some content still has a problem, which its border shows. */
   const unfinished = (tc, index) => (!!titleOf(tc) || tc.steps.some(s => s.target || s.value))
-    && (tc.steps.some(step => stepProblem(step, methods)) || !!blockLayout(tc.steps).problem || (methods && !!methodProblem(tc, index)));
+    && (tc.steps.some(step => stepProblem(step, methods)) || !!blockLayout(tc.steps).problem || (methods ? !!methodProblem(tc, index) : !!suiteProblem(tc)));
   /** Typing does not draw the list again, so the borders and the count are updated in place. */
   const updateState = () => {
     for (const card of root.querySelectorAll('.tc[data-case]'))
@@ -2937,6 +3004,26 @@ function testCaseEditor(list, onChange, options = {}) {
     return row;
   }
 
+  /** The suites that a test case is in, and the folder of its feature. */
+  function suiteFields(tc, caseIndex) {
+    const problem = el('div', { class: 'problem', role: 'status' });
+    const check = () => {
+      problem.textContent = suiteProblem(tc);
+      problem.hidden = !problem.textContent;
+    };
+    const field = (label, key, value, placeholder, names, help) => el('label', { title: help }, el('span', {}, label),
+        el('input', { type: 'text', value, placeholder, list: names, spellcheck: 'false', autocapitalize: 'none', 'aria-label': `${label} of test case ${caseIndex + 1}`, oninput: event => {
+          tc[key] = event.target.value;
+          check();
+          changed();
+        } }));
+    check();
+    return el('div', { class: 'tc-suites' },
+        field('Suites', 'tagsText', tc.tagsText ?? (tc.tags ?? []).join(', '), 'smoke, regression (optional)', 'suite-names', 'Run the tests of one suite together, such as smoke before each release. A test can be in several suites, separated by commas.'),
+        field('Folder', 'folder', tc.folder ?? '', 'checkout (optional)', 'folder-names', 'The feature that the test belongs to. Its files go to a folder with this name. Use / for a folder in a folder, such as checkout/payment.'),
+        problem);
+  }
+
   function caseCard(tc, caseIndex) {
     const layout = blockLayout(tc.steps);
     const headProblem = methods ? methodProblem(tc, caseIndex) : '';
@@ -2998,6 +3085,7 @@ function testCaseEditor(list, onChange, options = {}) {
               changed(true);
             } }, 'Delete')),
         headStatus,
+        methods ? null : suiteFields(tc, caseIndex),
         el('div', { class: 'tc-steps' }, tc.steps.map((step, i) => stepRow(tc, step, i, caseIndex, layout.depths[i]))),
         layout.problem ? el('div', { class: 'problem block-problem', role: 'status' }, layout.problem) : null,
         !methods && tc.data ? dataTable(tc, caseIndex, changed) : null,
@@ -3058,7 +3146,7 @@ function testCaseEditor(list, onChange, options = {}) {
                 showBanner(result.errors.join('\n'));
                 return;
               }
-              list.push(...result.testCases.map(tc => ({ title: tc.title, steps: tc.steps.map(s => ({ target: '', value: '', ...s })) })));
+              list.push(...result.testCases.map(editable));
               changed(true);
               const notes = result.testCases.reduce((n, tc) => n + tc.steps.filter(s => s.action === 'note').length, 0);
               showBanner(result.errors.length ? result.errors.join('\n') : '');
@@ -3174,9 +3262,9 @@ function csvCell(value) {
 
 function downloadTemplate() {
   const rows = [
-    ['Title', 'Steps', 'Expected Result'],
-    ['Log in with a valid password', '1. Open login.html\n2. Enter demo in the Username field\n3. Enter demo123 in the Password field\n4. Click the Log in button', '"You are logged in." is shown'],
-    ['Log in with a wrong password', '1. Open login.html\n2. Enter demo in the Username field\n3. Enter wrong in the Password field\n4. Press Enter', '"Wrong username or password." is shown'],
+    ['Title', 'Folder', 'Suites', 'Steps', 'Expected Result'],
+    ['Log in with a valid password', 'login', 'smoke, regression', '1. Open login.html\n2. Enter demo in the Username field\n3. Enter demo123 in the Password field\n4. Click the Log in button', '"You are logged in." is shown'],
+    ['Log in with a wrong password', 'login', 'regression', '1. Open login.html\n2. Enter demo in the Username field\n3. Enter wrong in the Password field\n4. Press Enter', '"Wrong username or password." is shown'],
   ];
   download('test-cases-template.csv', new Blob(['\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' }));
   setStatus('Saved test-cases-template.csv. Fill it in with Excel, one test case per row, then import it.', 'ok');
@@ -3185,14 +3273,16 @@ function downloadTemplate() {
 function exportCasesCsv(list) {
   // Test data: a column for each data column, such as ${username}, filled on "Data row" rows.
   const dataColumns = [...new Set(list.flatMap(tc => dataOf(tc)?.columns ?? []))];
-  const rows = [['Title', 'Action', 'Target', 'Value', ...dataColumns.map(c => `\${${c}}`)]];
+  const suites = list.some(tc => tagsOf(tc).length || (tc.folder ?? '').trim());
+  const rows = [['Title', ...(suites ? ['Folder', 'Suites'] : []), 'Action', 'Target', 'Value', ...dataColumns.map(c => `\${${c}}`)]];
   const blank = dataColumns.map(() => '');
   for (const tc of list) {
+    const first = [tc.title, ...(suites ? [(tc.folder ?? '').trim(), tagsOf(tc).join(', ')] : [])];
     for (const step of tc.steps)
-      rows.push([tc.title, step.action, step.target ?? '', step.value ?? '', ...blank]);
+      rows.push([...first, step.action, step.target ?? '', step.value ?? '', ...blank]);
     const data = dataOf(tc);
     for (const row of data?.rows ?? [])
-      rows.push([tc.title, 'Data row', '', '', ...dataColumns.map(c => row[data.columns.indexOf(c)] ?? '')]);
+      rows.push([...first, 'Data row', '', '', ...dataColumns.map(c => row[data.columns.indexOf(c)] ?? '')]);
   }
   download('test-cases.csv', new Blob(['\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'], { type: 'text/csv' }));
   setStatus('Saved test-cases.csv. Edit it in Excel and import it again, or keep it with your project.', 'ok');
@@ -3244,7 +3334,7 @@ async function toggleProjectCases(project, card, edit = null) {
     }, 800);
   };
   // The editor needs the empty fields that the file leaves out.
-  const list = edit ? [{ title: edit.title, steps: edit.steps.map(step => ({ target: '', value: '', ...step })), ...(edit.data ? { data: { ...structuredClone(edit.data), columnsText: edit.data.columns.join(', ') } } : {}) }] : [];
+  const list = edit ? [editable(edit)] : [];
   const before = JSON.stringify(cleanTestCases(list));
   card.unsaved = () => edit ? JSON.stringify(cleanTestCases(list)) !== before : list.length > 0;
   const result = el('div');

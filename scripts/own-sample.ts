@@ -124,6 +124,9 @@ testCases.push({
   ],
   data: { columns: ['username'], rows: [['admin'], ['guest']] },
 });
+// Suites and folders, with the same title in two folders.
+for (const folder of ['sign-in', 'sign-in/each user'])
+  testCases.push({ ...testCases.at(-1), folder, tags: ['smoke', 'own_tag'] });
 const result = addTestCases(dir, { ...defaultConfig(combo), projectName: 'own' }, combo, testCases, false, library);
 console.log(result.notes.join('\n'));
 console.log(result.files.map(f => f.path).join('\n'));

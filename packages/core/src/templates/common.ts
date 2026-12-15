@@ -1,3 +1,4 @@
+import { suitesReadme } from '../suites.ts';
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 
 export const demoUser = 'demo';
@@ -177,7 +178,8 @@ ${parts.layout.trim()}
 
 ${parts.pattern ? '' : `- The pages folder has one class for each page of the app (page object model). Tests use these classes and do not use locators directly.
 - The tests folder has the tests.
-`}${samplesOn(config) ? '- \`demo-site/\` has the demo page. Delete it when your tests use your own app.\n' : ''}${parts.pattern ? `\n${parts.pattern}` : ''}${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}
+`}${samplesOn(config) ? '- \`demo-site/\` has the demo page. Delete it when your tests use your own app.\n' : ''}${parts.pattern ? `\n${parts.pattern}` : ''}
+${suitesReadme(config)}${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}
 ## Browsers
 
 ${config.browsers.join(', ')}

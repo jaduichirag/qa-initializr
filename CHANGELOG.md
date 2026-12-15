@@ -4,8 +4,17 @@
 
 ## Unreleased
 
+### Suites and folders
+
+- **Suites**: give a test case tags such as `smoke, regression`, and run one suite with **Suite** in Project home. The tests get the tags of their own framework (Playwright tags, pytest markers, JUnit tags, TestNG groups, NUnit, xUnit and MSTest categories, RSpec and Cucumber tags), so the command line and CI can run a suite too. The list also has tags that you wrote by hand.
+- **Folders**: give a test case a folder such as `checkout/cards`, and its test goes there, in every language and design pattern. Project home lists the test cases by folder, and **Run folder** runs one.
+- Both work in projects of your own, and in CSV files as the columns `Folder` and `Suites`. The README of a new project says how to run a suite.
+- Keyword tables can be in subfolders and have a `tags` row. A keyword-driven project from an older version keeps its tables in one folder without tags, because its reader does not know them; the page says so.
+
 ### Fixed
 
+- **Import CSV or Excel** keeps the data rows of a test case. They were lost before.
+- In your own C# projects, a new test no longer copies the categories of the other tests.
 - The hint after a failed run no longer blames the network when the output only has an error such as `FileNotFoundError` or `ModuleNotFoundError`. When Windows Smart App Control blocked a program, such as Selenium Manager, the hint says so.
 
 ## 0.6.1

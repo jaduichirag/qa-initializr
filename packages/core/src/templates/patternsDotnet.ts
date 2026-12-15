@@ -475,12 +475,15 @@ namespace QaTests.Keywords;
 /// <summary>A test case: its name, from the file name, and its steps.</summary>
 public record TableTestCase(string Name, List<Dictionary<string, string>> Steps)
 {
+    /// <summary>The suites it is in, such as smoke.</summary>
+    public List<string> Tags { get; init; } = [];
+
     public bool HasNotes => Steps.Any(step => step.GetValueOrDefault("keyword") == "note");
 
     public override string ToString() => Name;
 }
 
-/// <summary>Reads test-cases/ (copied to the build output): each CSV file is one test case, and each row one step.</summary>
+/// <summary>Reads test-cases/ and its folders (copied to the build output): each CSV file is one test case, and each row one step.</summary>
 public static class TestCases
 {
     private static readonly string Dir = Path.Combine(AppContext.BaseDirectory, "test-cases");
@@ -489,9 +492,15 @@ public static class TestCases
     {
         if (!Directory.Exists(Dir))
             return [];
-        return Directory.GetFiles(Dir, "*.csv").Order().Select(file => new TableTestCase(
-            Regex.Replace(Path.GetFileNameWithoutExtension(file), "[_-]+", " "),
-            DataReader.ReadCsv(Path.GetFileName(file), Dir).Where(step => step.GetValueOrDefault("keyword", "").Length > 0).ToList())).ToList();
+        return Directory.GetFiles(Dir, "*.csv", SearchOption.AllDirectories).Order().Select(file =>
+        {
+            var name = Path.GetRelativePath(Dir, file).Replace('\\', '/');
+            var rows = DataReader.ReadCsv(name, Dir).Where(row => row.GetValueOrDefault("keyword", "").Length > 0).ToList();
+            // The suites it is in, such as smoke, are in a row with the keyword tags.
+            var tags = rows.Where(row => row["keyword"] == "tags")
+                .SelectMany(row => Regex.Split(row.GetValueOrDefault("value", ""), @"[\s,;]+")).Select(tag => tag.TrimStart('@')).Where(tag => tag.Length > 0).ToList();
+            return new TableTestCase(Regex.Replace(name[..^".csv".Length], "[_-]+", " "), rows.Where(row => row["keyword"] != "tags").ToList()) { Tags = tags };
+        }).ToList();
     }
 }
 `,
@@ -512,7 +521,12 @@ ${fixture(playwright)}
             if (cases.Count == 0)
                 yield return new TestCaseData(new TableTestCase("no test cases", [])).Ignore("There are no test cases in test-cases/ yet.");
             foreach (var testCase in cases)
-                yield return new TestCaseData(testCase).SetArgDisplayNames(testCase.Name);
+            {
+                var data = new TestCaseData(testCase).SetArgDisplayNames(testCase.Name);
+                foreach (var tag in testCase.Tags)
+                    data.SetCategory(tag);
+                yield return data;
+            }
         }
     }
 

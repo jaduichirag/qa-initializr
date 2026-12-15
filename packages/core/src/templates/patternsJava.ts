@@ -523,18 +523,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
 
-/** Reads test-cases/: each CSV file is one test case, and each row one step. */
+/** Reads test-cases/ and its folders: each CSV file is one test case, and each row one step. */
 public final class TestCases {
   private static final Path DIR = Path.of("test-cases");
   /** Set TEST_CASE to run only some test cases, such as: log in, log out. */
   private static final List<String> ONLY = Stream.of(System.getenv().getOrDefault("TEST_CASE", "").split(","))
       .map(String::trim).filter(name -> !name.isEmpty()).toList();
+  /** mvn test -Dtags=smoke,regression runs only the test cases of these suites. */
+  private static final List<String> TAGS = tags(System.getProperty("tags", ""));
 
   private TestCases() {
   }
 
-  /** A test case: its name, from the file name, and its steps. */
-  public record TestCase(String name, List<Map<String, String>> steps) {
+  /** A test case: its name, from the file name, the suites it is in, and its steps. */
+  public record TestCase(String name, List<String> tags, List<Map<String, String>> steps) {
     public boolean hasNotes() {
       return steps.stream().anyMatch(step -> "note".equals(step.get("keyword")));
     }
@@ -548,26 +550,39 @@ public final class TestCases {
   public static List<TestCase> load() {
     if (!Files.isDirectory(DIR))
       return List.of();
-    try (Stream<Path> files = Files.list(DIR)) {
+    try (Stream<Path> files = Files.walk(DIR)) {
       return files.filter(file -> file.toString().endsWith(".csv")).sorted().map(file -> {
-        String fileName = file.getFileName().toString();
-        List<Map<String, String>> steps = DataReader.readCsv(DIR, fileName).stream()
-            .filter(step -> !step.getOrDefault("keyword", "").isEmpty()).toList();
-        return new TestCase(fileName.substring(0, fileName.length() - ".csv".length()).replaceAll("[_-]+", " "), steps);
-      }).filter(testCase -> ONLY.isEmpty() || ONLY.contains(testCase.name())).toList();
+        String fileName = DIR.relativize(file).toString().replace('\\', '/');
+        List<Map<String, String>> rows = DataReader.readCsv(DIR, fileName).stream()
+            .filter(row -> !row.getOrDefault("keyword", "").isEmpty()).toList();
+        // The suites it is in, such as smoke, are in a row with the keyword tags.
+        List<String> tags = rows.stream().filter(row -> "tags".equals(row.get("keyword")))
+            .flatMap(row -> tags(row.getOrDefault("value", "")).stream()).toList();
+        return new TestCase(fileName.substring(0, fileName.length() - ".csv".length()).replaceAll("[_-]+", " "), tags,
+            rows.stream().filter(row -> !"tags".equals(row.get("keyword"))).toList());
+      }).filter(testCase -> ONLY.isEmpty() || ONLY.contains(testCase.name()))
+          .filter(testCase -> TAGS.isEmpty() || testCase.tags().stream().anyMatch(TAGS::contains)).toList();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  private static List<String> tags(String text) {
+    return Stream.of(text.split("[\\s,;]+")).map(tag -> tag.replaceFirst("^@", "")).filter(tag -> !tag.isEmpty()).toList();
   }
 }
 `,
     [`${root}/tests/KeywordTest.java`]: `package com.example.tests;
 
 ${imports([...browserImports(playwright), 'com.example.keywords.Actions', 'com.example.keywords.ObjectRepository', 'com.example.keywords.TestCases', 'com.example.keywords.TestCases.TestCase',
-    'java.util.Map', 'java.util.stream.Stream', 'org.junit.jupiter.params.ParameterizedTest', 'org.junit.jupiter.params.provider.Arguments', 'org.junit.jupiter.params.provider.MethodSource'],
+    'java.util.Map', 'java.util.stream.Stream', 'org.junit.jupiter.api.Tag', 'org.junit.jupiter.params.ParameterizedTest', 'org.junit.jupiter.params.provider.Arguments', 'org.junit.jupiter.params.provider.MethodSource'],
     ['org.junit.jupiter.api.Assumptions.assumeFalse'])}
 
-/** Each CSV file in test-cases/ becomes one test, and each row one step. */
+/**
+ * Each CSV file in test-cases/ becomes one test, and each row one step.
+ * mvn test -Dtags=smoke runs the tables of one suite; the tag here lets -Dgroups=smoke,qa_tables add them to other tests.
+ */
+@Tag("qa_tables")
 class KeywordTest {
 ${browserFields(playwright)}
   static Stream<Arguments> testCases() {
@@ -841,22 +856,36 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import io.cucumber.core.cli.Main;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-/** Runs the scenarios in features/ with Cucumber, once in each browser. */
+/**
+ * Runs the scenarios in features/ with Cucumber, once in each browser.
+ * mvn test -Dtags=smoke runs the scenarios of one suite; the tag here lets -Dgroups=smoke,qa_features add them to other tests.
+ */
+@Tag("qa_features")
 class FeaturesTest {
   @ParameterizedTest(name = "{0}")
   @MethodSource("com.example.support.Settings#browsers")
   void scenarios(String browser) {
     System.setProperty("browser", browser);
     // Scenarios tagged @fixme have notes instead of some steps, so they do not run.
-    List<String> arguments = new ArrayList<>(List.of("--glue", "com.example.steps", "--plugin", "pretty", "--monochrome", "--tags", "not @fixme"));
+    List<String> arguments = new ArrayList<>(List.of("--glue", "com.example.steps", "--plugin", "pretty", "--monochrome", "--tags", "not @fixme" + suites()));
     // FEATURES=features/login.feature runs only that file. Separate more files with commas.
     String features = System.getenv("FEATURES");
     arguments.addAll(List.of((features == null || features.isBlank() ? "features" : features).split(",")));
     byte status = Main.run(arguments.toArray(new String[0]), Thread.currentThread().getContextClassLoader());
     assertEquals(0, status, "Some scenarios failed; see the Cucumber output above.");
+  }
+
+  /** -Dtags=smoke,regression becomes: and (@smoke or @regression). */
+  private static String suites() {
+    String tags = Stream.of(System.getProperty("tags", "").split("[\\\\s,;]+")).filter(tag -> !tag.isEmpty())
+        .map(tag -> tag.startsWith("@") ? tag : "@" + tag).collect(Collectors.joining(" or "));
+    return tags.isEmpty() ? "" : " and (" + tags + ")";
   }
 }
 `,

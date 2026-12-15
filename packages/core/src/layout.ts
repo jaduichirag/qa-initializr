@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { savedCasesFile } from './saved.ts';
+import { folderFor } from './suites.ts';
 import type { OwnJavaLayout } from './testcases.ts';
+import type { ProjectConfig } from './types.ts';
 
 /** What a Java file says about itself. */
 interface JavaFile {
@@ -75,6 +78,35 @@ function mostCommon<T>(values: T[], key: (value: T) => string): T | null {
   return [...counts.values()].sort((a, b) => b.count - a.count)[0]?.value ?? null;
 }
 
+/**
+ * Where the tests of a project are. The folders of the saved test cases, such as tests/sign-in, do not
+ * count: their tests belong to tests. When the project itself has a folder for each feature, such as
+ * tests/login and tests/cart, `foldersDir` is the one above them, for a new folder next to those.
+ */
+function testHome(projectDir: string, language: ProjectConfig['language'], dirs: string[]): { testsDir: string, foldersDir?: string } {
+  const above = new Map<string, string>();
+  try {
+    for (const { folder, files } of JSON.parse(fs.readFileSync(path.join(projectDir, savedCasesFile), 'utf8')).testCases) {
+      const end = `/${folderFor(language, folder)}`;
+      for (const file of files) {
+        const dir = path.posix.dirname(file.path);
+        if (end !== '/' && dir.endsWith(end))
+          above.set(dir, dir.slice(0, -end.length));
+      }
+    }
+  } catch {
+    // No saved test cases, or a file that cannot be read: only the tests themselves count.
+  }
+  const homes = dirs.map(dir => above.get(dir) ?? dir);
+  const testsDir = mostCommon(homes, dir => dir)!;
+  const parent = testsDir.includes('/') ? testsDir.slice(0, testsDir.lastIndexOf('/')) : '';
+  const features = parent !== '' && new Set(homes).size > 1 && homes.every(dir => dir.startsWith(`${parent}/`));
+  return { testsDir, ...(features ? { foldersDir: parent } : {}) };
+}
+
+/** A package or namespace without its last parts, one for each folder between the two. */
+const packageAbove = (name: string, from: string, to: string) => name.split('.').slice(0, Math.max(0, name.split('.').length - (from.split('/').length - to.split('/').length))).join('.');
+
 /** How the base test gives its driver: a field the tests can read, or a getter. */
 function driverOf(source: string): string | null {
   const field = /^\s*(?:(public|protected|private)\s+)?(?:static\s+)?(?:final\s+)?(ThreadLocal\s*<\s*(?:Remote)?WebDriver\s*>|(?:Remote)?WebDriver)\s+(\w+)\s*[;=]/m.exec(source);
@@ -94,7 +126,9 @@ export function readOwnJavaLayout(projectDir: string): OwnJavaLayout | null {
   const tests = files.filter(f => f.isTest);
   if (!tests.length)
     return null;
-  const testHome = mostCommon(tests, f => f.dir)!;
+  const home = testHome(projectDir, 'java', tests.map(t => t.dir));
+  const sample = tests.find(t => t.dir === home.testsDir) ?? tests.find(t => t.dir.startsWith(`${home.testsDir}/`))!;
+  const testsPackage = packageAbove(sample.pkg, sample.dir, home.testsDir);
   const byName = new Map(files.map(f => [f.name, f]));
 
   // The base test: the class that most tests extend, if it is in the project and gives a driver.
@@ -112,8 +146,8 @@ export function readOwnJavaLayout(projectDir: string): OwnJavaLayout | null {
   // Page objects: classes named ...Page that are not tests, else a pages folder next to the tests.
   const pages = files.filter(f => /Page$/.test(f.name) && !f.isTest && f.name !== 'StepsPage');
   const pageHome = mostCommon(pages, f => f.dir);
-  const pagesDir = pageHome?.dir ?? testHome.dir.replace(/\/[^/]+$/, '/pages');
-  const pagesPackage = pageHome ? pageHome.pkg : testHome.pkg.replace(/(^|\.)[^.]+$/, '$1pages').replace(/^\./, '');
+  const pagesDir = pageHome?.dir ?? home.testsDir.replace(/\/[^/]+$/, '/pages');
+  const pagesPackage = pageHome ? pageHome.pkg : testsPackage.replace(/(^|\.)[^.]+$/, '$1pages').replace(/^\./, '');
 
   // The runner: what the tests import.
   const imports = tests.flatMap(t => t.imports);
@@ -121,7 +155,7 @@ export function readOwnJavaLayout(projectDir: string): OwnJavaLayout | null {
     : imports.some(i => i.startsWith('org.junit.jupiter')) ? 'junit5'
     : imports.some(i => i.startsWith('org.junit')) ? 'junit4' : 'testng';
 
-  return { runner, testsDir: testHome.dir, testsPackage: testHome.pkg, pagesDir, pagesPackage, base };
+  return { runner, ...home, testsPackage, pagesDir, pagesPackage, base };
 }
 
 /** Says in words what was found, for Project home. */
@@ -142,6 +176,8 @@ export function describeOwnJavaLayout(layout: OwnJavaLayout): string[] {
 export interface OwnPythonLayout {
   /** The folder of the tests, such as tests. */
   testsDir: string;
+  /** The folder above, when the project has a folder for each feature: a new one goes next to them. */
+  foldersDir?: string;
   /** The folder of the page objects, and how the tests import from it, such as pages. */
   pagesDir: string;
   pagesModule: string;
@@ -212,7 +248,8 @@ export function readOwnPythonLayout(projectDir: string): OwnPythonLayout | null 
   const tests = files.filter(f => /^(test_\w+|\w+_test)$/.test(f.name) && /^\s*def test_\w+/m.test(f.source));
   if (!tests.length)
     return null;
-  const testsDir = mostCommon(tests, f => f.dir)!.dir;
+  const home = testHome(projectDir, 'python', tests.map(t => t.dir));
+  const { testsDir } = home;
 
   // Page objects: files named ..._page or ...page, else a pages folder next to the tests.
   const pageFiles = files.filter(f => /page$/i.test(f.name) && f.name !== 'steps_page' && !tests.includes(f));
@@ -249,7 +286,7 @@ export function readOwnPythonLayout(projectDir: string): OwnPythonLayout | null 
   } else if (fixtures.length === 1 && !fixtures[0].classAttribute) {
     style = { kind: 'fixture', fixture: fixtures[0].name };
   }
-  return { testsDir, pagesDir, pagesModule, style };
+  return { ...home, pagesDir, pagesModule, style };
 }
 
 /** Says in words what was found in a Python project, for Project home. */
@@ -314,6 +351,8 @@ const sibling = (dir: string, name: string) => dir.includes('/') ? `${dir.slice(
 /** How a Selenium C# project of its own is laid out, as read from its files. */
 export interface OwnCsharpLayout {
   testsDir: string;
+  /** The folder above, when the project has a folder for each feature: a new one goes next to them. */
+  foldersDir?: string;
   testsNamespace: string;
   pagesDir: string;
   pagesNamespace: string;
@@ -335,9 +374,12 @@ export function readOwnCsharpLayout(projectDir: string): OwnCsharpLayout | null 
     return null;
   const usings = tests.map(t => t.source).join('\n');
   const runner = /using\s+Xunit\s*;/.test(usings) ? 'xunit' : /using\s+Microsoft\.VisualStudio\.TestTools\.UnitTesting\s*;/.test(usings) ? 'mstest' : 'nunit';
-  const testsDir = mostCommon(tests, t => t.dir)!.dir;
-  const namespaced = mostCommon(tests.filter(t => t.dir === testsDir), t => namespaceOf(t.source));
-  const testsNamespace = namespaced ? namespaceOf(namespaced.source) : '';
+  const home = testHome(projectDir, 'csharp', tests.map(t => t.dir));
+  const { testsDir } = home;
+  // All tests in folders below: the namespace is that of one of them, without its folders.
+  const here = tests.some(t => t.dir === testsDir) ? testsDir : tests.find(t => t.dir.startsWith(`${testsDir}/`))!.dir;
+  const namespaced = mostCommon(tests.filter(t => t.dir === here), t => namespaceOf(t.source));
+  const testsNamespace = namespaced ? packageAbove(namespaceOf(namespaced.source), here, testsDir) : '';
 
   // The test classes: their attributes, base class and constructor.
   const classes = tests.flatMap(t => [...t.source.matchAll(/((?:^[ \t]*\[[^\n]*\][ \t]*\r?\n)*)^[ \t]*(?:public\s+|internal\s+)?(?:sealed\s+|partial\s+)*class\s+(\w+)(?:\s*\(([^)]*)\))?(?:\s*:\s*([\w.]+)(?:\s*\(([^)]*)\))?)?/gm)]
@@ -363,13 +405,15 @@ export function readOwnCsharpLayout(projectDir: string): OwnCsharpLayout | null 
     }
   }
   // Attributes of the test classes that set them up, such as [TestFixture], [Parallelizable] or [Collection("Browser")].
-  const attributes = base ? (common?.attributes ?? []) : (common?.attributes ?? []).filter(a => /^\[\s*(TestFixture|TestClass|Parallelizable|Category|Collection|TestCategory)\b/.test(a) && !/TestFixtureSource/.test(a));
+  // Not their categories: those are the suites of these tests, and a new test has its own.
+  const attributes = (base ? (common?.attributes ?? []) : (common?.attributes ?? []).filter(a => /^\[\s*(TestFixture|TestClass|Parallelizable|Collection)\b/.test(a) && !/TestFixtureSource/.test(a)))
+    .filter(a => !/^\[\s*(Category|TestCategory|Trait)\b/.test(a));
 
   const pageFiles = files.filter(f => /Page$/.test(f.name) && f.name !== 'StepsPage' && !tests.includes(f) && /\bclass\s+\w*Page\b/.test(f.source));
   const pages = mostCommon(pageFiles, f => f.dir);
   const root = testsNamespace.split('.')[0] || 'Tests';
   return {
-    testsDir, testsNamespace: testsNamespace || root,
+    ...home, testsNamespace: testsNamespace || root,
     pagesDir: pages?.dir ?? sibling(testsDir, 'Pages'),
     pagesNamespace: pages ? namespaceOf(pages.source) || root : `${root}.Pages`,
     runner, base, attributes, ctor,
@@ -389,6 +433,8 @@ export function describeOwnCsharpLayout(layout: OwnCsharpLayout): string[] {
 /** How a Selenium JavaScript or TypeScript project of its own is laid out. */
 export interface OwnNodeLayout {
   testsDir: string;
+  /** The folder above, when the project has a folder for each feature: a new one goes next to them. */
+  foldersDir?: string;
   pagesDir: string;
   /** The end of test file names, such as .spec.js or .test.ts. */
   suffix: string;
@@ -406,7 +452,8 @@ export function readOwnNodeLayout(projectDir: string, language: 'javascript' | '
   const tests = files.filter(f => /\.(spec|test)$/.test(f.name) && /\b(it|test)\s*\(/.test(f.source) && /selenium-webdriver|driver/i.test(f.source));
   if (!tests.length)
     return null;
-  const testsDir = mostCommon(tests, t => t.dir)!.dir;
+  const home = testHome(projectDir, language, tests.map(t => t.dir));
+  const { testsDir } = home;
   const suffix = `.${mostCommon(tests, t => t.name.endsWith('.test') ? 'test' : 'spec')!.name.endsWith('.test') ? 'test' : 'spec'}${ext}`;
   let packageType = '';
   try {
@@ -433,7 +480,7 @@ export function readOwnNodeLayout(projectDir: string, language: 'javascript' | '
     if (driver)
       break;
   }
-  return { testsDir, pagesDir, suffix, esm, jsExtension, driver };
+  return { ...home, pagesDir, suffix, esm, jsExtension, driver };
 }
 
 export function describeOwnNodeLayout(layout: OwnNodeLayout): string[] {
@@ -449,6 +496,8 @@ export function describeOwnNodeLayout(layout: OwnNodeLayout): string[] {
 /** How a Selenium Ruby project of its own (RSpec) is laid out. */
 export interface OwnRubyLayout {
   specDir: string;
+  /** The folder above, when the project has a folder for each feature: a new one goes next to them. */
+  foldersDir?: string;
   pagesDir: string;
   /** How the specs reach the driver: a let(:name) or an @variable set by the project; null: the spec makes one. */
   driver: string | null;
@@ -462,7 +511,7 @@ export function readOwnRubyLayout(projectDir: string): OwnRubyLayout | null {
   const specs = files.filter(f => /_spec$/.test(f.name) && /\b(describe|it)\b/.test(f.source));
   if (!specs.length)
     return null;
-  const specDir = mostCommon(specs, s => s.dir)!.dir;
+  const { testsDir: specDir, foldersDir } = testHome(projectDir, 'ruby', specs.map(s => s.dir));
   // The driver: @driver or a let(:driver) that spec_helper or a support file sets up, so a new spec has it too.
   const shared = files.filter(f => !specs.includes(f)).map(f => f.source).join('\n');
   const ivar = mostCommon(specs.flatMap(s => [...s.source.matchAll(/@(\w*driver\w*)\b/gi)].map(m => m[1])), n => n);
@@ -471,7 +520,7 @@ export function readOwnRubyLayout(projectDir: string): OwnRubyLayout | null {
   const requires = [...new Set(specs.flatMap(s => [...s.source.matchAll(/^require\s+['"](spec_helper|rails_helper)['"]/gm)].map(m => `require '${m[1]}'`)))];
   const pageFiles = files.filter(f => /_page$/.test(f.name) && f.name !== 'steps_page' && !specs.includes(f));
   const pagesDir = mostCommon(pageFiles, f => f.dir)?.dir ?? sibling(specDir, 'pages');
-  return { specDir, pagesDir, driver, requires };
+  return { specDir, ...(foldersDir ? { foldersDir } : {}), pagesDir, driver, requires };
 }
 
 export function describeOwnRubyLayout(layout: OwnRubyLayout): string[] {
@@ -487,6 +536,8 @@ export function describeOwnRubyLayout(layout: OwnRubyLayout): string[] {
 /** How a Playwright Test project of its own is laid out: from playwright.config and its tests. */
 export interface OwnPlaywrightNodeLayout {
   testsDir: string;
+  /** The folder above, when the project has a folder for each feature: a new one goes next to them. */
+  foldersDir?: string;
   pagesDir: string;
   /** Such as .spec.ts. */
   suffix: string;
@@ -510,7 +561,8 @@ export function readOwnPlaywrightNodeLayout(projectDir: string, language: 'javas
   const tests = files.filter(f => inside(f.dir) && /\.(spec|test)$/.test(f.name) && /\btest\s*(\.\w+\s*)?\(/.test(f.source));
   if (!tests.length)
     return null;
-  const testsDir = mostCommon(tests, t => t.dir)!.dir;
+  const home = testHome(projectDir, language, tests.map(t => t.dir));
+  const { testsDir } = home;
   const suffix = `.${mostCommon(tests, t => t.name.endsWith('.test') ? 'test' : 'spec')!.name.endsWith('.test') ? 'test' : 'spec'}${ext}`;
   let packageType = '';
   try {
@@ -527,7 +579,7 @@ export function readOwnPlaywrightNodeLayout(projectDir: string, language: 'javas
     .filter(m => m.names.includes('test'))
     .map(m => ({ module: path.posix.normalize(path.posix.join(m.dir, m.spec)).replace(/\.(js|ts|mjs|cjs)$/, ''), expect: m.names.includes('expect') })));
   const fixture = mostCommon(fixtures, f => f.module);
-  return { testsDir, pagesDir, suffix, esm, jsExtension, fixture };
+  return { ...home, pagesDir, suffix, esm, jsExtension, fixture };
 }
 
 export function describeOwnPlaywrightNodeLayout(layout: OwnPlaywrightNodeLayout): string[] {

@@ -26,7 +26,7 @@ export const hashOf = (content: string) => createHash('sha256').update(content.r
 export function isShared(file: string): boolean {
   const name = file.slice(file.lastIndexOf('/') + 1);
   return /^(Elements|Methods|StepsPage|steps_page|elements|methods|common\.steps|screenshots|Screenshots)\.(ts|js|mjs|cjs|mts|cts|py|java|cs|rb)$/.test(name)
-    || file === repository || name === '__init__.py';
+    || file === repository || name === '__init__.py' || file === 'pytest.ini';
 }
 
 /**
@@ -74,7 +74,7 @@ export function parseSaved(text: string, methods: unknown, elements: unknown): {
       .map((f: any) => ({ path: f.path, hash: f.hash }));
     const checked = validateTestCases([entry], lib.methods);
     // A step can call a method that is gone by now. The test case still opens, to fix it there.
-    const testCase = checked.testCases[0] ?? (typeof entry?.title === 'string' && Array.isArray(entry?.steps) ? { title: entry.title, steps: entry.steps, ...(entry.data ? { data: entry.data } : {}) } : null);
+    const testCase = checked.testCases[0] ?? (typeof entry?.title === 'string' && Array.isArray(entry?.steps) ? { title: entry.title, steps: entry.steps, ...(entry.data ? { data: entry.data } : {}), ...(Array.isArray(entry.tags) ? { tags: entry.tags } : {}), ...(typeof entry.folder === 'string' ? { folder: entry.folder } : {}) } : null);
     if (!testCase || !files.length)
       errors.push(`${savedCasesFile}: a test case could not be read.`);
     else

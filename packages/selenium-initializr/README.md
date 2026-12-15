@@ -27,6 +27,7 @@ Every project has a `pages/` folder with a base page and a driver setup for Chro
 - **Extras,** depending on the language: reports, Allure, parallel runs, retries, `.env` config, GitHub Actions and Azure Pipelines files.
 - **Team standards:** export `qa-standard.json`, lock choices and version ranges, and check projects in CI.
 - **Test cases:** write them step by step, import them from CSV or Excel (also exports from Jira Xray, TestRail, Zephyr and Azure Test Plans), or edit the code in the page and run the tests. Each one becomes a test in your language and design pattern.
+- **Suites and folders:** tag test cases as smoke, regression or your own, sort them into folders by feature, and run one suite or folder with a click or from CI.
 - **Pick, record and check:** pick elements from a page of your app in Chrome or Edge, or scan the whole page; record a test case by using the page; check that saved elements are still found after the app changes. Elements and methods (steps with a name) are saved in `qa-library.json`, so every test uses the same ones.
 - **Test data:** run a test case once for each row of a table, such as several users, with `${username}` in its steps.
 - **Results by step:** after a run, each failed test shows a screenshot of the page and, except in JavaScript and TypeScript, the step it stopped at, with a link to the line. Run only the failed tests again, or one of them.

@@ -342,7 +342,7 @@ Before each publish by hand, npm builds both tools and runs the tests. To see ex
 
 The extension goes to the Visual Studio Marketplace (for VS Code) and to Open VSX (for Cursor, Windsurf, VSCodium and Gitpod).
 
-1. Create a publisher at https://marketplace.visualstudio.com/manage, and a personal access token in Azure DevOps with the **Marketplace (Manage)** scope. Put the publisher id in `publisher` in `packages/vscode/package.json` (it is `jaduichirag` now).
+1. Create a publisher at https://marketplace.visualstudio.com/manage, and a personal access token in Azure DevOps with the **Marketplace (Manage)** scope. Put the publisher id in `publisher` in `packages/vscode/package.json` (it is `ChiragPanchal` now).
 2. Raise `version` in `packages/vscode/package.json` and add a line to its `CHANGELOG.md`.
 3. Publish:
 

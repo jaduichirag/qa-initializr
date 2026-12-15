@@ -26,6 +26,7 @@ const record = (name: string, result?: unknown) => (...args: unknown[]) => {
 const commands = new Map<string, (...args: unknown[]) => unknown>();
 let receive: (data: unknown) => Promise<void> = async () => {};
 const posted: unknown[] = [];
+const views = new Map<string, { getChildren: () => unknown[] }>();
 let panel: { webview: { html: string } } | null = null;
 const status = { text: '', tooltip: '', command: undefined as unknown, show() {}, dispose() {} };
 const uri = (fsPath: string) => ({ fsPath, toString: () => fsPath });
@@ -69,6 +70,10 @@ const vscode = {
   Uri: { file: uri, parse: (value: string) => uri(value) },
   window: {
     createStatusBarItem: () => status,
+    registerTreeDataProvider: (id: string, provider: { getChildren: () => unknown[] }) => {
+      views.set(id, provider);
+      return { dispose() {} };
+    },
     createWebviewPanel: () => {
       panel = {
         webview: {
@@ -141,6 +146,21 @@ describe('VS Code extension in a stand-in VS Code', () => {
     assert.match(page.headers.get('content-security-policy')!, /frame-ancestors 'self' vscode-webview: vscode-file:/);
     const catalog = await (await fetch(new URL('/api/catalog', url), { headers: { 'x-qa-token': url.searchParams.get('token')! } })).json();
     assert.equal(catalog.parentDir, workspace);
+  });
+
+  it('has a sidebar with a button for each main command', () => {
+    const { contributes } = JSON.parse(fs.readFileSync(path.join(here, '../package.json'), 'utf8'));
+    const [container] = contributes.viewsContainers.activitybar;
+    assert.ok(fs.existsSync(path.join(here, '..', container.icon)));
+    const [view] = contributes.views[container.id];
+    // VS Code shows the buttons only while the view is empty.
+    assert.deepEqual(views.get(view.id)!.getChildren(), []);
+    const [welcome] = contributes.viewsWelcome;
+    assert.equal(welcome.view, view.id);
+    const buttons = [...welcome.contents.matchAll(/^\[.+\]\(command:(.+)\)$/gm)].map(m => m[1]);
+    assert.deepEqual(buttons, ['newProject', 'projectHome', 'openProject', 'checkStandard'].map(c => `qaInitializr.${c}`));
+    for (const command of buttons)
+      assert.ok(commands.has(command) && contributes.commands.some((c: { command: string }) => c.command === command), command);
   });
 
   it('sends later requests once the page is ready', async () => {

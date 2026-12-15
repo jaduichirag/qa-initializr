@@ -25,7 +25,7 @@ Both tools share the code in `packages/core`, and they use the same config file 
 
 Install [**QA Initializr** from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=ChiragPanchal.qa-initializr), or run `code --install-extension ChiragPanchal.qa-initializr`.
 
-The extension (`packages/vscode`) shows the same page in a VS Code tab, for both frameworks. Its commands (Command Palette, type **QA Initializr**):
+The extension (`packages/vscode`) shows the same page in a VS Code tab, for both frameworks. Click its icon in the Activity Bar for the main actions. All its commands (Command Palette, type **QA Initializr**):
 
 - **New Test Project**: the setup form, creating the project in your workspace folder. When it is created, VS Code offers to open it in a new window or add it to the workspace.
 - **Open Project Home**: the [Project home](#project-home) of the project in your workspace (or the folder you right-click in the Explorer).

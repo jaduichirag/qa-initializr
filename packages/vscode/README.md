@@ -8,9 +8,13 @@ It is the same tool as [`npx playwright-initializr`](https://www.npmjs.com/packa
 
 *The install is sped up in this recording.*
 
+## Start
+
+Click the **QA Initializr** icon (a tick in a square) in the Activity Bar, the column of icons at the side of VS Code, then **New Test Project** or **Open Project Home**.
+
 ## Commands
 
-Open the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on a Mac) and type **QA Initializr**:
+The same and more are in the Command Palette (Ctrl+Shift+P, or Cmd+Shift+P on a Mac). Type **QA Initializr**:
 
 - **New Test Project**: choose Playwright or Selenium; TypeScript, JavaScript, Python, Java, C# or Ruby (Ruby with Selenium only); and a design pattern (Page Object Model, data-driven, keyword-driven, hybrid or BDD). Write test cases in a table, see every file before it is created, then create the project in your workspace folder. VS Code offers to open it.
 - **Open Project Home**: the home of the test project in your workspace. Run the tests (in one browser, or with the browser shown), see how many passed and failed, each error with a screenshot of the page, run only the failed tests again, open the HTML report, set the base URL of your app, add test cases, and update packages.

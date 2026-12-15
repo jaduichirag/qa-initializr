@@ -2,7 +2,7 @@
   "name": "qa-initializr",
   "displayName": "QA Initializr",
   "description": "Create Playwright and Selenium test projects, run their tests and see the results, add test cases, check projects against a team standard and update packages, without leaving VS Code",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "ChiragPanchal",
   "license": "MIT",
   "author": "Chirag Panchal",
@@ -78,6 +78,31 @@
         "command": "qaInitializr.stop",
         "title": "Stop the Server",
         "category": "QA Initializr"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "qaInitializr",
+          "title": "QA Initializr",
+          "icon": "media/sidebar.svg"
+        }
+      ]
+    },
+    "views": {
+      "qaInitializr": [
+        {
+          "id": "qaInitializr.start",
+          "name": "Start",
+          "icon": "media/sidebar.svg",
+          "contextualTitle": "QA Initializr"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "qaInitializr.start",
+        "contents": "Create a Playwright or Selenium test project.\n[New Test Project](command:qaInitializr.newProject)\nRun the tests of the project in your folder, see the results and add test cases.\n[Open Project Home](command:qaInitializr.projectHome)\nGet a test project from GitHub, Azure Repos, GitLab or Bitbucket, or open a folder.\n[Open from Git or a Folder](command:qaInitializr.openProject)\nCompare a project's packages with your team's versions.\n[Check Against the Team Standard](command:qaInitializr.checkStandard)"
       }
     ],
     "menus": {

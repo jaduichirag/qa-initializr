@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- **QA Initializr in the sidebar**: click its icon in the Activity Bar for buttons that create a test project, open the project home, get a project from Git or a folder, and check it against the team standard.
+
 ## 0.3.0
 
 - **Change a saved test case**: test cases that you write in the page are listed in the project home. **Edit** opens one in the step editor again, and **Delete** removes it with its files. Test cases added with older versions are not listed.

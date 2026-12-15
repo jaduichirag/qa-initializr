@@ -35,6 +35,8 @@ export function activate(context: vscode.ExtensionContext) {
   status.show();
   context.subscriptions.push(
       status,
+      // The sidebar has no list: while it is empty, VS Code shows the buttons of viewsWelcome in package.json.
+      vscode.window.registerTreeDataProvider('qaInitializr.start', { getChildren: () => [], getTreeItem: (item: vscode.TreeItem) => item }),
       vscode.commands.registerCommand('qaInitializr.newProject', (folder?: vscode.Uri) =>
         show({ type: 'new-project', parentDir: folder?.fsPath ?? workspaceDir() ?? os.homedir() })),
       vscode.commands.registerCommand('qaInitializr.projectHome', async (folder?: vscode.Uri | string) => {

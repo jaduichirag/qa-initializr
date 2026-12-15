@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- **Change a saved test case**: test cases that you write in the page are listed in the project home. **Edit** opens one in the step editor again, and **Delete** removes it with its files. Test cases added with older versions are not listed.
+- **Run one test**, or **only the tests that failed** in the last run. In Java keyword-driven projects, all keyword tables run again when one failed.
+- **The screenshot of a failed test** is next to its error. New projects save one in every language.
+- The last run lists the failed scenarios of newer Cucumber versions with their errors.
+- In C# projects, **Run tests** builds first when a test changed.
+- When a run fails, the hint no longer blames the network for errors such as `FileNotFoundError`, and it says when Windows Smart App Control blocked a program.
+
 ## 0.2.1
 
 - The README shows a demo of the extension.

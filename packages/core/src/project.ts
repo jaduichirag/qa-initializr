@@ -88,7 +88,7 @@ export function failureHint(command: PlannedCommand, output: string, platform: s
       : 'A file path is too long. Create the project in a shorter folder.';
   if (/Executable doesn't exist at .*ms-playwright|Please run the following command to download new browsers/i.test(output))
     return 'The Playwright browsers are not downloaded. Run "npx playwright install" (or "playwright install" for Python, Java and C#) and try again.';
-  if (/was blocked by your organization's Device Guard policy|blocked by (Smart App Control|App Control)|This app has been blocked/i.test(output))
+  if (/was blocked by your organization's Device Guard policy|blocked by (Smart App Control|App Control)|This app has been blocked|Application Control policy has blocked|(WinError |error=)4551\b/i.test(output))
     return 'Windows blocked a program that this step needs (Smart App Control or a Device Guard policy). In Windows Security, check App & browser control and Protection history, or ask your IT team, then try again.';
   const blocked = /browserType\.launch: spawn (UNKNOWN|EPERM|EACCES)|Unable to obtain browser driver|selenium-manager[^\n]*(UNKNOWN|EPERM|EACCES|Access is denied)|SessionNotCreated/i.test(output);
   // Playwright checks the libraries a browser needs before it starts it.
@@ -106,7 +106,9 @@ export function failureHint(command: PlannedCommand, output: string, platform: s
     hints.push(passedSome(output) ? 'The tests passed in the other browsers. Then run the tests again.' : 'Then run the tests again.');
     return hints.join(' ');
   }
-  if (/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|getaddrinfo|Could not resolve host|Could not transfer artifact|Unable to load the service index|Connection timed out|network is unreachable/i.test(output))
+  // Error codes are upper case: in any case, ENOTFOUND would also be in FileNotFoundError.
+  if (/\b(ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED)\b/.test(output)
+    || /getaddrinfo|Could not resolve host|Could not transfer artifact|Unable to load the service index|Connection timed out|network is unreachable/i.test(output))
     return 'A download failed because the network could not be reached. Check the internet connection or the proxy settings (HTTPS_PROXY), and try again.';
   return undefined;
 }

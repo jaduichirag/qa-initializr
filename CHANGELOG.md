@@ -2,6 +2,12 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
+## Unreleased
+
+### Fixed
+
+- The hint after a failed run no longer blames the network when the output only has an error such as `FileNotFoundError` or `ModuleNotFoundError`. When Windows Smart App Control blocked a program, such as Selenium Manager, the hint says so.
+
 ## 0.6.1
 
 The first 0.6 version on npm; 0.6.0 was not published.

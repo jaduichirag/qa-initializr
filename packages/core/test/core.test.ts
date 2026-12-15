@@ -1122,6 +1122,8 @@ describe('failure hints', () => {
       ['python', 'Could not start python: spawn python ENOENT', 'linux', /Python 3 is not installed/],
       ['dotnet', 'bash: dotnet: command not found', 'linux', /\.NET SDK/],
       ['npm', 'npm error code ENOTFOUND\nnpm error network request failed', 'linux', /network could not be reached/],
+      ['python', "raise FileNotFoundError('shell not found')\nOSError: [WinError 4551] An Application Control policy has blocked this file", 'win32', /Windows blocked a program/],
+      ['mvn', 'java.io.IOException: Cannot run program "selenium-manager.exe": CreateProcess error=4551', 'win32', /Windows blocked a program/],
       ['pip', 'OSError: [Errno 2] ... ENAMETOOLONG', 'win32', /shorter folder/],
       ['python.exe', `ERROR: Could not install packages due to an OSError: [Errno 2] No such file or directory: 'C:\\\\${'a'.repeat(250)}\\\\Button.story.tsx'`, 'win32', /shorter folder/],
       ['npm', "'C:\\x\\playwright.exe' was blocked by your organization's Device Guard policy.", 'win32', /Device Guard/],
@@ -1138,6 +1140,7 @@ describe('failure hints', () => {
     assert.doesNotMatch(failureHint(cmd('npx'), 'Error: browserType.launch: spawn UNKNOWN\n  1 failed', 'win32') ?? '', /other browsers/);
   });
   it('say nothing when the cause is not clear', () => {
+    assert.equal(failureHint(cmd('python'), "ModuleNotFoundError: No module named 'pages'\nFileNotFoundError: users.json", 'linux'), undefined);
     assert.equal(failureHint(cmd('npm'), '  1 failed\n    expect(received).toBe(expected)', 'win32'), undefined);
     assert.equal(failureHint(cmd('python'), "[Errno 2] No such file or directory: 'C:\\\\tests\\\\requirements.txt'", 'win32'), undefined);
     // Another tool's name in the output is not this tool missing.

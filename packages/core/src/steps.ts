@@ -24,6 +24,9 @@ const testStep = /^\s*await test\.step\((['"`])((?:\\.|(?!\1).)*)\1/;
 /** Comments that are not steps: notes the generator writes, and code that people comment out. */
 const notStep = /^(?:TODO|NOTE|Written by|The |This |A |An |Steps? |-+|=+|\w+\(|.*[;{}]$)/;
 
+/** Code that runs the steps of tables and feature files, or that tests share. Its comments are not steps. */
+const runsSteps = /(?:^|\/)(?:(?:keywords|steps|step_definitions|pages|support|utils)\/|(?:test_)?(?:keywords?|features?|hybrid)(?:Tests?|[._](?:spec|test))?\.\w+$)/i;
+
 /** Finds files by name in the project, once per run. */
 function finder(projectDir: string): (file: string) => string | null {
   let byName: Map<string, string[]> | null = null;
@@ -130,6 +133,8 @@ export function addFailedSteps(projectDir: string, output: string, results: Test
             if (strict && !named(match[1]))
               continue;
             const file = find(match[1]);
+            if (file && runsSteps.test(path.relative(projectDir, file).replace(/\\/g, '/')))
+              continue;
             const source = file ? read(file) : null;
             if (!file || source === null)
               continue;

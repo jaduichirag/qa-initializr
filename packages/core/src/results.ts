@@ -7,8 +7,11 @@ export interface TestResults {
   failed: number;
   skipped: number;
   flaky: number;
-  /** The failed tests, with the first line of their error when the output has it (the first 50). */
-  failures: Array<{ name: string, message: string, step?: import('./steps.ts').FailedStep }>;
+  /**
+   * The failed tests, with the first line of their error when the output has it (the first 50), and
+   * the screenshot of the page when the test failed, as a path in the project.
+   */
+  failures: Array<{ name: string, message: string, step?: import('./steps.ts').FailedStep, screenshot?: string }>;
   /** How long the run took, as the runner says it, such as "3.1s". */
   duration: string | null;
 }
@@ -38,8 +41,11 @@ function playwright(text: string): Partial<TestResults> {
   const failures: TestResults['failures'] = [];
   // "  1) [chromium] › tests/login.spec.ts:5:7 › Login › logs in ─────" then the error a few lines down.
   // A long title has no ─ line after it, so the header is found by its file:line:column ›.
+  // The list at the end has the names only. The headers add the test.step that failed to them.
+  const names = [...text.matchAll(/^\s+((?:\[[^\]\n]+\] › )?[^\n]*?:\d+:\d+ › [^\n]+?)\s*─*\s*$/gm)].map(m => m[1].trim()).filter(name => !/^\d+\) /.test(name));
   for (const match of text.matchAll(/^\s*\d+\) ((?:\[[^\]\n]+\] › )?[^\n]*?:\d+:\d+ › [^\n]+?)\s*─*\s*$([\s\S]*?)(?=^\s*\d+\) |^\s*\d+ (?:passed|failed|flaky|skipped)|$(?![\s\S]))/gm)) {
-    const name = match[1].trim();
+    const header = match[1].trim();
+    const name = names.filter(n => header === n || header.startsWith(`${n} › `)).sort((a, b) => b.length - a.length)[0] ?? header;
     if (failures.some(f => f.name === name))
       continue;
     failures.push({ name, message: firstLine(/^\s*(Error:.*|TimeoutError:.*|.*expect\(.*)$/m.exec(match[2])?.[1]) });
@@ -51,7 +57,8 @@ function playwright(text: string): Partial<TestResults> {
 function pytest(text: string): Partial<TestResults> {
   const summary = lastMatch(text, /^=+ (.*?) in ([\d.]+s)(?: \([^)]*\))? =+$/gm);
   const count = (word: string) => Number(new RegExp(`(\\d+) ${word}`).exec(summary?.[1] ?? '')?.[1] ?? 0);
-  const failures = [...text.matchAll(/^(?:FAILED|ERROR) (\S+)(?: - (.*))?$/gm)].map(m => ({ name: m[1], message: firstLine(m[2]) }));
+  // The part in brackets can have spaces: tests/test_keywords.py::test_keywords[chromium-log in].
+  const failures = [...text.matchAll(/^(?:FAILED|ERROR) ([^\s[]+(?:\[.*?\])?)(?: - (.*))?$/gm)].map(m => ({ name: m[1], message: firstLine(m[2]) }));
   return { passed: count('passed'), failed: count('failed') + count('errors?'), skipped: count('skipped') + count('xfailed') + count('deselected'), flaky: count('rerun'), failures, duration: summary?.[2] ?? null };
 }
 
@@ -65,7 +72,20 @@ function maven(text: string): Partial<TestResults> {
     for (const line of block[1].matchAll(/^\[ERROR\]\s+(?:Run \d+: )?([\w$.]+(?:\.[\w$]+)+)(?::\d+)?\s*(.*)$/gm))
       failures.push({ name: line[1], message: firstLine(line[2]) });
   }
-  return { passed: Math.max(0, run - failed - errors - skipped), failed: failed + errors, skipped, flaky: 0, failures,
+  const result = { passed: Math.max(0, run - failed - errors - skipped), failed: failed + errors, skipped, flaky: 0, failures };
+  // FeaturesTest is one test in each browser. Its scenarios say more, so they are counted instead.
+  const runs = [...text.matchAll(/^\d+ scenarios? \([^)]*\)/gm)].map(m => cucumber(m[0]));
+  const failedRuns = failures.filter(f => /(^|\.)FeaturesTest\.scenarios$/.test(f.name)).length;
+  if (runs.length && failedRuns <= runs.length) {
+    const sum = (key: 'passed' | 'failed' | 'skipped') => runs.reduce((total, r) => total + (r[key] ?? 0), 0);
+    result.passed = Math.max(0, result.passed - (runs.length - failedRuns)) + sum('passed');
+    result.failed = Math.max(0, result.failed - failedRuns) + sum('failed');
+    result.skipped += sum('skipped');
+    const scenarios = failedScenarios(text);
+    if (scenarios.length)
+      result.failures = [...failures.filter(f => !/(^|\.)FeaturesTest\.scenarios$/.test(f.name)), ...scenarios];
+  }
+  return { ...result,
     duration: lastMatch(text, /Total time:\s+(.+)$/gm)?.[1].trim() ?? null };
 }
 
@@ -99,13 +119,30 @@ function rspec(text: string): Partial<TestResults> {
     duration: /Finished in ([\d.]+ \w+)/.exec(text)?.[1] ?? null };
 }
 
+/**
+ * The scenarios that failed, from cucumber-js and Cucumber for Java:
+ * "1) Logs in # features/login.feature:3", or "1) Scenario: Logs in # ..." in older versions.
+ * Then come the step that failed and its error.
+ */
+function failedScenarios(text: string): TestResults['failures'] {
+  const failures: TestResults['failures'] = [];
+  for (const section of text.matchAll(/^(?:Failures|(?:Failed|Undefined|Ambiguous) scenarios):\s*$([\s\S]*?)(?=^\S[^\n]*scenarios:\s*$|^\d+ scenarios? \(|$(?![\s\S]))/gm)) {
+    for (const m of section[1].matchAll(/^\s*\d+\) (?:Scenario: )?(.+?)(?: \(attempt \d+[^)]*\))? # (\S.*?:\d+)[ \t]*$(?:\n[ \t]+[^\n]* # [^\n]*\n[ \t]+([^\n]+)$)?/gm)) {
+      const file = m[2].replace(/\\/g, '/').replace(/^file:.*?\/(?=features\/)/, '');
+      // Older versions list all the steps with a mark here, not the error.
+      failures.push({ name: `${m[1]} (${file})`, message: /^[✔✖?-] /.test(m[3] ?? '') ? '' : firstLine(m[3]) });
+    }
+  }
+  return failures;
+}
+
 /** Cucumber, which BDD projects in JavaScript, TypeScript and Ruby run: "5 scenarios (4 passed, 1 failed)". */
 function cucumber(text: string): Partial<TestResults> {
   const summary = lastMatch(text, /^(\d+) scenarios? \(([^)]*)\)/gm);
   const count = (...words: string[]) => words.reduce((sum, word) => sum + Number(new RegExp(`(\\d+) ${word}`).exec(summary?.[2] ?? '')?.[1] ?? 0), 0);
-  // cucumber-js: "1) Scenario: Logs in # features/login.feature:3"; Ruby: "cucumber features/login.feature:3 # Scenario: Logs in".
+  // Ruby: "cucumber features/login.feature:3 # Scenario: Logs in".
   const failures = [
-    ...[...text.matchAll(/^\s*\d+\) Scenario: (.+?) # (\S+)/gm)].map(m => ({ name: `${m[1]} (${m[2]})`, message: '' })),
+    ...failedScenarios(text),
     ...[...text.matchAll(/^cucumber (\S+) # Scenario: (.+)$/gm)].map(m => ({ name: `${m[2]} (${m[1]})`, message: '' })),
   ];
   return { passed: count('passed'), failed: count('failed', 'undefined', 'ambiguous'), skipped: count('skipped', 'pending'), flaky: 0, failures,

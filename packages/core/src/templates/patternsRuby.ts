@@ -382,7 +382,8 @@ Before do
   @actions = Actions.new(@driver)
 end
 
-After do
+After do |scenario|
+  FailureScreenshots.save(@driver, scenario.name) if @driver && scenario.failed?
   @driver&.quit
 end
 `,

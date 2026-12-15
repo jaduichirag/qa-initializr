@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import * as layouts from './layout.ts';
+import { changedFiles, changeSaved, filesByCase, parseSaved, savedCasesFile, savedContent, toSaved, type SavedCase, type Writer } from './saved.ts';
 import { libraryComment, libraryFileName, missingSupport, ownCsharpTestFiles, ownJavaTestFiles, ownNodeTestFiles, ownPlaywrightCsharpFiles, ownPlaywrightJavaFiles, ownPlaywrightNodeFiles, ownPlaywrightPythonFiles, ownPythonTestFiles, ownRubyTestFiles, testCaseFiles, validateLibrary, validateTestCases, type GeneratedTests, type NamedElement, type TestCase, type TestMethod } from './testcases.ts';
 import type { Combo, ProjectConfig } from './types.ts';
 
@@ -112,12 +113,6 @@ export interface AddedTestCases {
   notes: string[];
 }
 
-/**
- * Writes test cases into a project on disk as test files in its language and design pattern.
- * Existing files are kept: new files get a free name, and shared files are merged.
- * With `dryRun`, nothing is written.
- */
-
 /** The named elements and methods saved in a project, or none. */
 export function readLibrary(projectDir: string): { elements: NamedElement[], methods: TestMethod[], errors: string[] } {
   const file = projectFile(projectDir, libraryFileName);
@@ -213,6 +208,54 @@ function ownProject(projectDir: string, config: ProjectConfig, missing: boolean)
 const playwrightLines = <L>(describe: (layout: L) => string[]) => (layout: L) =>
   [...describe(layout).filter(line => !/driver/i.test(line)).map(line => line.replace('StepsPage, Elements and Methods', 'Elements and Methods'))];
 
+/** Reads a text file of the project, or null when it is not there. */
+function reader(projectDir: string): (relative: string) => string | null {
+  return relative => {
+    try {
+      const file = projectFile(projectDir, relative);
+      return fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, 'utf8') : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** How this project gets its tests: in the layout of this tool, or in its own. */
+function testWriter(projectDir: string, config: ProjectConfig, combo: Combo, library: { elements?: unknown, methods?: unknown }): { write: Writer, layout: string[] } {
+  const lib = validateLibrary(library.elements, library.methods);
+  if (lib.errors.length)
+    throw new WorkspaceError(lib.errors.join('\n'));
+  const missing = missingSupport(config, reader(projectDir));
+  const full = { ...config, elements: lib.elements, methods: lib.methods };
+  // A Selenium project of its own: the tests follow its folders, base class or driver, and runner.
+  const own = ownProject(projectDir, config, missing.length > 0);
+  if (!own && missing.length)
+    throw new WorkspaceError(`The generated tests need files that this project does not have: ${missing.join(', ')}. They are in projects that this tool creates. Copy the test steps into your own tests instead, or create a new project with these test cases.`);
+  return {
+    layout: own?.lines ?? [],
+    write: (cases, existing) => {
+      try {
+        return own ? own.write(full, combo, cases, existing) : testCaseFiles(full, combo, cases, existing);
+      } catch (error) {
+        throw new WorkspaceError((error as Error).message);
+      }
+    },
+  };
+}
+
+function writeFiles(projectDir: string, files: Array<{ path: string, content: string }>): void {
+  for (const f of files) {
+    const full = projectFile(projectDir, f.path);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, f.content);
+  }
+}
+
+/**
+ * Writes test cases into a project on disk as test files in its language and design pattern.
+ * Existing files are kept: new files get a free name, and shared files are merged.
+ * With `dryRun`, nothing is written.
+ */
 export function addTestCases(projectDir: string, config: ProjectConfig, combo: Combo, input: unknown, dryRun: boolean, library: { elements?: unknown, methods?: unknown } = {}): AddedTestCases {
   const lib = validateLibrary(library.elements, library.methods);
   const { testCases, errors } = validateTestCases(input, lib.methods);
@@ -221,39 +264,77 @@ export function addTestCases(projectDir: string, config: ProjectConfig, combo: C
     throw new WorkspaceError(errors.join('\n'));
   if (!testCases.length)
     throw new WorkspaceError('Write or import at least one test case.');
-  const existing = (relative: string) => {
-    try {
-      const file = projectFile(projectDir, relative);
-      return fs.existsSync(file) && fs.statSync(file).isFile() ? fs.readFileSync(file, 'utf8') : null;
-    } catch {
-      return null;
-    }
-  };
-  const missing = missingSupport(config, existing);
-  // A Selenium project of its own: the tests follow its folders, base class or driver, and runner.
-  const own = ownProject(projectDir, config, missing.length > 0);
-  if (own) {
-    let generated;
-    try {
-      generated = own.write({ ...config, elements: lib.elements, methods: lib.methods }, combo, testCases, existing);
-    } catch (error) {
-      throw new WorkspaceError((error as Error).message);
-    }
-    return write(generated, own.lines);
+  const existing = reader(projectDir);
+  const { write, layout } = testWriter(projectDir, config, combo, library);
+  const generated = write(testCases, existing);
+  const files = generated.files.map(f => ({ ...f, merged: existing(f.path) !== null }));
+  const notes = [...layout, ...generated.notes];
+  if (!dryRun) {
+    // Which files are whose, before they are there.
+    const added = toSaved(testCases, filesByCase(write, testCases, existing), files);
+    writeFiles(projectDir, files);
+    const before = readSaved(projectDir);
+    if (before.errors.length)
+      notes.push(`The new test cases cannot be changed in Project home, because ${savedCasesFile} has a problem: ${before.errors.join(' ')}`);
+    else
+      writeFiles(projectDir, [{ path: savedCasesFile, content: savedContent([...before.cases, ...added]) }]);
   }
-  if (missing.length)
-    throw new WorkspaceError(`The generated tests need files that this project does not have: ${missing.join(', ')}. They are in projects that this tool creates. Copy the test steps into your own tests instead, or create a new project with these test cases.`);
-  return write(testCaseFiles({ ...config, elements: lib.elements, methods: lib.methods }, combo, testCases, existing), []);
+  return { files, notes };
+}
 
-  function write(generated: { files: Array<{ path: string, content: string }>, notes: string[] }, layout: string[]): AddedTestCases {
-    const files = generated.files.map(f => ({ ...f, merged: existing(f.path) !== null }));
-    if (!dryRun) {
-      for (const f of files) {
-        const full = projectFile(projectDir, f.path);
-        fs.mkdirSync(path.dirname(full), { recursive: true });
-        fs.writeFileSync(full, f.content);
-      }
-    }
-    return { files, notes: [...layout, ...generated.notes] };
+function readSaved(projectDir: string, library: { elements?: unknown, methods?: unknown } = readLibrary(projectDir)): { cases: SavedCase[], errors: string[] } {
+  const text = reader(projectDir)(savedCasesFile);
+  return text === null ? { cases: [], errors: [] } : parseSaved(text, library.methods, library.elements);
+}
+
+/** The test cases of a project that were written in the page. */
+export function listSavedCases(projectDir: string) {
+  const existing = reader(projectDir);
+  const { cases, errors } = readSaved(projectDir);
+  return {
+    errors,
+    // A test case whose files were all deleted is not in the project anymore.
+    cases: cases.filter(c => c.files.some(f => existing(f.path) !== null)).map(c => ({
+      id: c.files[0].path,
+      title: c.title,
+      steps: c.steps,
+      ...(c.data ? { data: c.data } : {}),
+      files: c.files.map(f => f.path),
+      changedByHand: changedFiles(c, existing),
+    })),
+  };
+}
+
+/**
+ * Writes a saved test case again after it was changed in the page, or removes it and its files
+ * when `input` is null. When its files were changed by hand, nothing is written without `force`.
+ */
+export function changeTestCase(projectDir: string, config: ProjectConfig, combo: Combo, id: unknown, input: unknown, options: { dryRun?: boolean, force?: boolean, elements?: unknown, methods?: unknown }) {
+  const library = options.elements || options.methods ? { elements: options.elements, methods: options.methods } : readLibrary(projectDir);
+  const { cases, errors } = readSaved(projectDir, library);
+  if (errors.length)
+    throw new WorkspaceError(errors.join('\n'));
+  const index = cases.findIndex(c => c.files[0].path === id);
+  if (index < 0)
+    throw new WorkspaceError('This test case is not in the project anymore. Open the project again.');
+  let next = null;
+  if (input !== null) {
+    const checked = validateTestCases([input], validateLibrary(library.elements, library.methods).methods);
+    if (checked.errors.length)
+      throw new WorkspaceError(checked.errors.join('\n').replace(/Test case 1\b/g, 'The test case'));
+    next = checked.testCases[0];
   }
+  const existing = reader(projectDir);
+  const { write } = testWriter(projectDir, config, combo, library);
+  const own = new Set(cases[index].files.map(f => f.path));
+  const otherTables = listProjectFiles(projectDir).files.filter(f => /^test-cases\/.*\.csv$/.test(f.path) && !own.has(f.path)).map(f => existing(f.path) ?? '').join('\n');
+  const change = changeSaved(write, cases, index, next, existing, otherTables);
+  const result = { files: change.files, removed: change.removed, changedByHand: change.changedByHand, notes: change.notes, written: false, id: null as string | null };
+  if (options.dryRun || (change.changedByHand.length && !options.force))
+    return result;
+  writeFiles(projectDir, change.files);
+  for (const file of change.removed)
+    fs.rmSync(projectFile(projectDir, file));
+  writeFiles(projectDir, [{ path: savedCasesFile, content: savedContent(change.cases) }]);
+  return { ...result, written: true, id: next ? change.cases[index].files[0].path : null };
 }

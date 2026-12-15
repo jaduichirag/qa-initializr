@@ -1,3 +1,4 @@
+import { dotnetScreenshots } from './templates/failureScreenshots.ts';
 import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
 
 // ---------- The model ----------
@@ -3945,6 +3946,10 @@ ${writeSteps(steps, { lang: 'java', condition: pwCondition('java', 'page', roots
     return { files, notes };
   }
 
+  // The tests in C# save a screenshot when they fail; projects from older versions get the code for it.
+  if (config.language === 'csharp')
+    helper('Support/Screenshots.cs', dotnetScreenshots(config.framework === 'playwright'));
+
   if (config.framework === 'playwright' && config.language === 'csharp') {
     for (const testCase of testCases) {
       const path = free(n => `Tests/${pascalOf(testCase.title)}${n}Tests.cs`);
@@ -3977,6 +3982,7 @@ public class ${className}(string browserName)
     [TearDown]
     public async Task CloseAsync()
     {
+        await Screenshots.SaveOnFailureAsync(_context);
         await _context.CloseAsync();
         await _browser.CloseAsync();
     }
@@ -4072,6 +4078,7 @@ public class ${className}(string browser)
     [TearDown]
     public void Quit()
     {
+        Screenshots.SaveOnFailure(_driver);
         _driver.Quit();
         _driver.Dispose();
     }
@@ -5434,7 +5441,8 @@ const toolLibrary = (content: string) => content.includes(ownFileMarker) || /The
 function movedTests(config: ProjectConfig, combo: Combo, cases: TestCase[], existing: (path: string) => string | null,
   move: (path: string) => string, change: (content: string, path: string, library: boolean) => string, marker: string): GeneratedTests {
   const generated = testCaseFiles({ ...config, pattern: 'pom' }, combo, cases, generatedPath => existing(move(generatedPath)));
-  const files = generated.files.map(file => {
+  // A project of its own closes its browser in its own way.
+  const files = generated.files.filter(f => f.path !== 'Support/Screenshots.cs').map(file => {
     const to = move(file.path);
     const library = /(^|\/)(Elements|Methods|elements|methods)\.\w+$/.test(file.path);
     const current = existing(to);
@@ -5504,6 +5512,7 @@ export function ownPlaywrightCsharpFiles(layout: import('./layout.ts').OwnCsharp
     if (library)
       return content;
     return content
+      .replace('        await Screenshots.SaveOnFailureAsync(_context);\n', '')
       .replace(/^using Microsoft\.Playwright;\n/m, 'using System;\nusing System.Threading.Tasks;\nusing Microsoft.Playwright;\n')
       .replace(/\[TestFixtureSource\(typeof\(Settings\), nameof\(Settings\.Browsers\)\)\]\npublic class (\w+)\(string browserName\)/, 'public class $1')
       .replace('    private IBrowser _browser = null!;', '    private IPlaywright _playwright = null!;\n    private IBrowser _browser = null!;')

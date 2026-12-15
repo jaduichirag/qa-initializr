@@ -1,4 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { javaScreenshots } from './failureScreenshots.ts';
 import { javaPattern } from './patternsJava.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
@@ -158,6 +159,10 @@ public final class DriverFactory {
   }
 
   public static WebDriver create(String browser) {
+    return FailureScreenshots.watch(start(browser));
+  }
+
+  private static WebDriver start(String browser) {
     boolean headless = Settings.headless();
     switch (browser) {
       case "chrome": {
@@ -326,7 +331,7 @@ public final class BrowserFactory {
       case "webkit" -> playwright.webkit();
       default -> throw new IllegalArgumentException("Unknown browser: " + name);
     };
-    return type.launch(new BrowserType.LaunchOptions().setHeadless(Settings.headless()));
+    return FailureScreenshots.watch(type.launch(new BrowserType.LaunchOptions().setHeadless(Settings.headless())));
   }
 }
 `;
@@ -471,17 +476,20 @@ export function javaFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const pattern = javaPattern(config);
   for (const [path, content] of Object.entries(pattern.files))
     add(path, content);
-  if (has(config, 'parallel')) {
-    add('src/test/resources/junit-platform.properties', `# Run test classes at the same time. Each test creates its own browser.
+  for (const [path, content] of Object.entries(javaScreenshots(config)))
+    add(path, content);
+  add('src/test/resources/junit-platform.properties', `# Finds FailureScreenshots, which saves a screenshot when a test fails.
+junit.jupiter.extensions.autodetection.enabled=true
+${has(config, 'parallel') ? `# Run test classes at the same time. Each test creates its own browser.
 junit.jupiter.execution.parallel.enabled=true
 junit.jupiter.execution.parallel.mode.default=same_thread
 junit.jupiter.execution.parallel.mode.classes.default=concurrent
-`);
-  }
+` : ''}`);
   add('demo-site/login.html', demoLoginPage());
   if (has(config, 'dotenv'))
     add('.env.example', envExample(config));
   add('.gitignore', `target/
+test-results/
 .idea/
 *.iml
 .env

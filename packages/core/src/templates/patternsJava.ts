@@ -526,6 +526,9 @@ import java.util.stream.Stream;
 /** Reads test-cases/: each CSV file is one test case, and each row one step. */
 public final class TestCases {
   private static final Path DIR = Path.of("test-cases");
+  /** Set TEST_CASE to run only some test cases, such as: log in, log out. */
+  private static final List<String> ONLY = Stream.of(System.getenv().getOrDefault("TEST_CASE", "").split(","))
+      .map(String::trim).filter(name -> !name.isEmpty()).toList();
 
   private TestCases() {
   }
@@ -551,7 +554,7 @@ public final class TestCases {
         List<Map<String, String>> steps = DataReader.readCsv(DIR, fileName).stream()
             .filter(step -> !step.getOrDefault("keyword", "").isEmpty()).toList();
         return new TestCase(fileName.substring(0, fileName.length() - ".csv".length()).replaceAll("[_-]+", " "), steps);
-      }).toList();
+      }).filter(testCase -> ONLY.isEmpty() || ONLY.contains(testCase.name())).toList();
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -796,8 +799,10 @@ public final class World {
 `,
     [`${root}/steps/Hooks.java`]: `package com.example.steps;
 
+import com.example.support.FailureScreenshots;
 import io.cucumber.java.After;
 import io.cucumber.java.Before;
+import io.cucumber.java.Scenario;
 
 /** Opens a browser before each scenario and closes it after. */
 public class Hooks {
@@ -807,7 +812,9 @@ public class Hooks {
   }
 
   @After
-  public void closeBrowser() {
+  public void closeBrowser(Scenario scenario) {
+    if (scenario.isFailed())
+      FailureScreenshots.save(scenario.getName());
     World.close();
   }
 }
@@ -832,6 +839,8 @@ ${steps}
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.cucumber.core.cli.Main;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -842,8 +851,11 @@ class FeaturesTest {
   void scenarios(String browser) {
     System.setProperty("browser", browser);
     // Scenarios tagged @fixme have notes instead of some steps, so they do not run.
-    byte status = Main.run(new String[] {"--glue", "com.example.steps", "--plugin", "pretty", "--monochrome", "--tags", "not @fixme", "features"},
-        Thread.currentThread().getContextClassLoader());
+    List<String> arguments = new ArrayList<>(List.of("--glue", "com.example.steps", "--plugin", "pretty", "--monochrome", "--tags", "not @fixme"));
+    // FEATURES=features/login.feature runs only that file. Separate more files with commas.
+    String features = System.getenv("FEATURES");
+    arguments.addAll(List.of((features == null || features.isBlank() ? "features" : features).split(",")));
+    byte status = Main.run(arguments.toArray(new String[0]), Thread.currentThread().getContextClassLoader());
     assertEquals(0, status, "Some scenarios failed; see the Cucumber output above.");
   }
 }

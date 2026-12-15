@@ -1,4 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { dotnetScreenshots } from './failureScreenshots.ts';
 import { dotnetDataFolders, dotnetPattern } from './patternsDotnet.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
@@ -179,6 +180,7 @@ public class LoginTests(string browserName)
     [TearDown]
     public async Task CloseAsync()
     {
+        await Screenshots.SaveOnFailureAsync(_context);
         await _context.CloseAsync();
         await _browser.CloseAsync();
     }
@@ -333,6 +335,7 @@ public class LoginTests(string browser)
     [TearDown]
     public void Quit()
     {
+        Screenshots.SaveOnFailure(_driver);
         _driver.Quit();
         _driver.Dispose();
     }
@@ -360,6 +363,7 @@ export function dotnetFiles(config: ProjectConfig, combo: Combo): PlannedFile[] 
   const folders = dotnetDataFolders.filter(folder => Object.keys(pattern.files).some(path => path.startsWith(folder + '/')));
   add(`${config.projectName}.csproj`, csproj(config, folders));
   add('Support/Settings.cs', settings(config));
+  add('Support/Screenshots.cs', dotnetScreenshots(playwright));
   if (playwright) {
     add('PlaywrightSetup.cs', playwrightSetup);
     add('Support/BrowserFactory.cs', playwrightBrowserFactory);
@@ -389,6 +393,7 @@ export function dotnetFiles(config: ProjectConfig, combo: Combo): PlannedFile[] 
   add('.gitignore', `bin/
 obj/
 TestResults/
+test-results/
 .vs/
 .env
 `);

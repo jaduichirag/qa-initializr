@@ -1433,9 +1433,8 @@ state.runs = {};
 
 function recordRun(dir, run) {
   const list = state.runs[dir] ?? [];
-  // Keep it small: the last 15 runs, with at most 20 failures each.
-  list.unshift({ ...run, results: run.results ? { ...run.results, failures: run.results.failures.slice(0, 20) } : null });
-  state.runs[dir] = list.slice(0, 15);
+  // Keep it small: the last 15 runs. Only the last one shows its failures, to run them again.
+  state.runs[dir] = [run, ...list.map(old => old.results ? { ...old, results: { ...old.results, failures: [] } } : old)].slice(0, 15);
   saveDraftSoon();
   host.post('run-finished', { dir, ok: run.ok, results: run.results });
 }
@@ -1463,7 +1462,7 @@ async function openHome(projectOrDir, { quiet = false } = {}) {
   }
   const keepCases = state.home?.project.dir === project.dir ? state.home.card.casesArea : null;
   const keep = state.home?.project.dir === project.dir ? state.home : {};
-  state.home = { project, report: null, env: null, browser: keep.browser ?? '', headed: keep.headed ?? false, card: { casesArea: keepCases, rerender: renderHome } };
+  state.home = { project, report: null, env: null, saved: keep.saved ?? null, browser: keep.browser ?? '', headed: keep.headed ?? false, card: { casesArea: keepCases, rerender: renderHome } };
   showHome(true);
   renderHome();
   if (state.workspace?.dir !== project.dir)
@@ -1484,8 +1483,18 @@ async function loadHomeExtras() {
     home.report = null;
   }
   home.env = await readEnv(home.project);
+  await loadSavedCases(home);
   if (state.home === home)
     renderHome();
+}
+
+/** The test cases that were written in the page, to change them or run one of them. */
+async function loadSavedCases(home) {
+  try {
+    home.saved = await (await api('/api/project/saved', { projectDir: home.project.dir })).json();
+  } catch {
+    home.saved = null;
+  }
 }
 
 /** Reads BASE_URL from .env, or from .env.example when there is no .env yet. */
@@ -1533,8 +1542,11 @@ async function saveBaseUrl(input, button) {
   }
 }
 
-/** Runs the tests from the home, with the browser and "show the browser" choices. */
-async function runFromHome(install) {
+/**
+ * Runs the tests from the home, with the browser and "show the browser" choices. `only` picks
+ * some of them: { label, files } for the tests in those files, or { label, failures } for failed ones.
+ */
+async function runFromHome(install, only = null) {
   if (stillRunning())
     return;
   const { project } = state.home;
@@ -1544,17 +1556,17 @@ async function runFromHome(install) {
   selectTab('output');
   $('output').textContent = '';
   const commands = install ? [...project.setupCommands, project.testCommand] : [project.testCommand];
-  progress.start(`${install ? 'Installing and testing' : 'Testing'} ${project.config.projectName}${browser ? ` in ${browser}` : ''}`,
-      commands.map(c => c === project.testCommand ? { label: 'Running the tests', hint: c.line } : stepLabel(c)));
+  progress.start(`${install ? 'Installing and testing' : 'Testing'} ${only ? only.label : project.config.projectName}${browser && !only?.failures ? ` in ${browser}` : ''}`,
+      commands.map(c => c === project.testCommand ? { label: only ? 'Running the chosen tests' : 'Running the tests', hint: c.line } : stepLabel(c)));
   progress.reach(0);
   const at = Date.now();
   try {
     const { ok, hint, results } = install
       ? await streamCommands('/api/import/run', { projectDir: project.dir, runTests: true }, commands, 0)
-      : await streamCommands('/api/project/test', { projectDir: project.dir, browser, headed }, commands, 0);
+      : await streamCommands('/api/project/test', { projectDir: project.dir, browser, headed, only: only ? { files: only.files, failures: only.failures } : undefined }, commands, 0);
     progress.finish(ok, resultTitle(ok, results), hint);
     setStatus(resultTitle(ok, results), ok ? 'ok' : 'error');
-    recordRun(project.dir, { at, ok, results, browser, headed, install, seconds: Math.round((Date.now() - at) / 1000) });
+    recordRun(project.dir, { at, ok, results, browser: only?.failures ? '' : browser, headed, install, only: only?.label, seconds: Math.round((Date.now() - at) / 1000) });
   } catch (error) {
     progress.finish(false, 'Could not run the tests');
     showBanner(error.message);
@@ -1632,6 +1644,82 @@ function timeAgo(at) {
   return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+/** The file of a saved test case that people look at: its test, table or feature file, not its data. */
+const testFileOf = c => c.files.find(f => !/(^|\/)test-data\//.test(f)) ?? c.files[0];
+
+/** Pictures that were loaded, so that drawing the home again does not load them again. */
+const shots = new Map();
+
+/** The page when the test failed: a small picture that opens large. */
+function failureShot(project, failure, at) {
+  const box = el('div', { class: 'failure-shot' });
+  const key = `${project.dir}|${failure.screenshot}|${at}`;
+  const show = url => {
+    const label = `The page when ${failure.name} failed`;
+    setChildren(box, el('button', { type: 'button', title: 'Show it large', 'aria-label': `Show the screenshot: ${label}`, onclick: () => {
+      const dialog = el('dialog', { class: 'shot-dialog', 'aria-label': label },
+          el('form', { method: 'dialog' }, el('span', {}, failure.name), el('button', { class: 'ghost small-button' }, 'Close')),
+          el('img', { src: url, alt: label }));
+      dialog.addEventListener('close', () => dialog.remove());
+      // A click next to the picture closes it.
+      dialog.addEventListener('click', event => event.target === dialog && dialog.close());
+      document.body.append(dialog);
+      dialog.showModal();
+    } }, el('img', { src: url, alt: label })));
+  };
+  if (shots.has(key)) {
+    show(shots.get(key));
+    return box;
+  }
+  api('/api/project/screenshot', { projectDir: project.dir, path: failure.screenshot }).then(r => r.blob()).then(blob => {
+    // Only the pictures of one run are kept.
+    for (const [old, url] of shots) {
+      if (!old.endsWith(`|${at}`)) {
+        URL.revokeObjectURL(url);
+        shots.delete(old);
+      }
+    }
+    shots.set(key, URL.createObjectURL(blob));
+    show(shots.get(key));
+  }).catch(() => setChildren(box, el('span', { class: 'muted small-text' }, 'The screenshot is not there anymore.')));
+  return box;
+}
+
+/** Opens a saved test case in the editor of the home. */
+async function editSavedCase(project, card, saved) {
+  if (card.casesArea) {
+    if (card.editing === saved.id)
+      return;
+    if (card.unsaved?.() && !(await askDialog('The test case that is open has changes that are not in the project. Leave them?', { okLabel: 'Leave them' })))
+      return;
+    await toggleProjectCases(project, card);
+  }
+  await toggleProjectCases(project, card, saved);
+}
+
+async function deleteSavedCase(project, home, saved) {
+  const hand = saved.changedByHand.length ? ` You changed ${saved.changedByHand.join(', ')} by hand; those changes go too.` : '';
+  if (!(await askDialog(`Delete the test case "${saved.title}" and its files (${saved.files.join(', ')}) from the project?${hand}`, { okLabel: 'Delete' })))
+    return;
+  try {
+    const result = await (await api('/api/project/saved/change', { projectDir: project.dir, id: saved.id, testCase: null, force: hand !== '' })).json();
+    if (!result.written) {
+      showBanner(`Nothing was deleted: ${result.changedByHand.join(', ')} changed just now. Try again.`);
+    } else {
+      showBanner('');
+      setStatus(`Deleted "${saved.title}" and ${result.removed.length} file${result.removed.length === 1 ? '' : 's'}.`, 'ok');
+      if (home.card.editing === saved.id)
+        await toggleProjectCases(project, home.card);
+    }
+  } catch (error) {
+    showBanner(error.message);
+  }
+  await loadSavedCases(home);
+  renderHome();
+  if (state.workspace?.dir === project.dir)
+    loadWorkspaceFiles();
+}
+
 function renderHome() {
   const home = state.home;
   if (!home)
@@ -1679,23 +1767,31 @@ function renderHome() {
           el('button', { type: 'button', class: scan.installed ? 'primary' : 'ghost', disabled: !scan.installed, title: scan.installed ? `Runs ${project.testCommand.line}` : 'Install the packages first', onclick: () => runFromHome(false) }, 'Run tests'),
           el('button', { type: 'button', class: scan.installed ? 'ghost' : 'primary', onclick: () => runFromHome(true) }, scan.installed ? 'Install again and run' : 'Install and run tests')));
 
+  const failures = last?.results?.failures ?? [];
+  const runDisabled = !scan.installed;
   const resultsCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-results-title' },
       el('h3', { id: 'home-results-title' }, 'Last run'),
       last ? el('div', { class: `home-result ${last.ok ? 'ok' : 'failed'}` },
           el('span', { class: 'home-result-icon', 'aria-hidden': 'true' }, last.ok ? '✓' : '✕'),
           el('div', {},
               el('strong', {}, resultTitle(last.ok, last.results)),
-              el('p', { class: 'muted small-text' }, `${timeAgo(last.at)}${last.browser ? ` · ${last.browser}` : ''}${last.headed ? ' · browser shown' : ''}${last.install ? ' · with install' : ''}`)))
+              el('p', { class: 'muted small-text' }, `${timeAgo(last.at)}${last.only ? ` · only ${last.only}` : ''}${last.browser ? ` · ${last.browser}` : ''}${last.headed ? ' · browser shown' : ''}${last.install ? ' · with install' : ''}`)))
         : el('p', { class: 'muted small-text' }, 'No run yet in this tab. Click Run tests to see the results here.'),
-      last?.results?.failures.length ? el('div', { class: 'home-failures' },
-          el('h4', { class: 'found-sub' }, `Failed (${last.results.failed || last.results.failures.length})`),
-          el('ul', {}, last.results.failures.map(f => el('li', {}, el('code', {}, f.name),
+      failures.length ? el('div', { class: 'home-failures' },
+          el('div', { class: 'home-failures-head' },
+              el('h4', { class: 'found-sub' }, `Failed (${last.results.failed || failures.length})`),
+              el('button', { type: 'button', class: 'secondary small-button', disabled: runDisabled, title: 'Runs only the tests that failed in the last run', onclick: () => runFromHome(false, { label: failures.length === 1 ? 'the failed test' : 'the failed tests', failures: failures.map(f => f.name) }) },
+                  failures.length === 1 ? 'Run the failed test again' : `Run the ${failures.length} failed tests again`)),
+          last.results.failed > failures.length ? el('p', { class: 'muted small-text' }, `The first ${failures.length} are listed.`) : null,
+          el('ul', {}, failures.map(f => el('li', {}, el('code', {}, f.name),
               f.step ? el('div', { class: 'failed-step' }, `Failed at step ${f.step.number}: ${f.step.text} `,
                   el('button', { type: 'button', class: 'link-button', title: `Opens ${f.step.file} in the editor`, onclick: () => {
                     setWorkspace(project.dir, project.config.projectName, f.step.file);
                     selectTab('editor');
                   } }, `${f.step.file} line ${f.step.line}`)) : null,
-              f.message ? el('span', { class: 'muted' }, f.message) : null)))) : null,
+              f.message ? el('span', { class: 'muted' }, f.message) : null,
+              failures.length > 1 ? el('div', {}, el('button', { type: 'button', class: 'link-button', disabled: runDisabled, 'aria-label': `Run ${f.name} again`, onclick: () => runFromHome(false, { label: 'one failed test', failures: [f.name] }) }, 'Run only this test')) : null,
+              f.screenshot ? failureShot(project, f, last.at) : null)))) : null,
       el('div', { class: 'git-actions' },
           home.report ? el('button', { type: 'button', class: 'secondary', title: `Updated ${timeAgo(home.report.updatedAt)}`, onclick: () => openUrl(home.report.url) }, `Open the ${home.report.label}`) : null,
           last ? el('button', { type: 'button', class: 'ghost', onclick: () => selectTab('output') }, 'Show the output') : null),
@@ -1704,7 +1800,7 @@ function renderHome() {
           el('summary', {}, `Earlier runs (${runs.length - 1})`),
           el('ul', { class: 'home-history' }, runs.slice(1).map(run => el('li', {},
               el('span', { class: `state ${run.ok ? 'up-to-date' : 'missing'}` }, run.ok ? 'passed' : 'failed'), ' ',
-              resultTitle(run.ok, run.results), el('span', { class: 'muted' }, ` · ${timeAgo(run.at)}${run.browser ? ` · ${run.browser}` : ''}`))))) : null);
+              resultTitle(run.ok, run.results), el('span', { class: 'muted' }, ` · ${timeAgo(run.at)}${run.only ? ` · only ${run.only}` : ''}${run.browser ? ` · ${run.browser}` : ''}`))))) : null);
 
   const envCard = home.env || scan.baseUrl ? el('section', { class: 'home-card', 'aria-labelledby': 'home-app-title' },
       el('h3', { id: 'home-app-title' }, 'Your app'),
@@ -1725,10 +1821,32 @@ function renderHome() {
         ];
       })() : el('p', { class: 'small-text' }, 'The tests open ', el('code', {}, scan.baseUrl), el('span', { class: 'muted' }, `, set in ${scan.baseUrlFile}.`))) : null;
 
+  const saved = home.saved?.cases ?? [];
+  const editing = home.card.editing;
+  const casesCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-cases-title' },
+      el('h3', { id: 'home-cases-title' }, 'Test cases'),
+      home.saved?.errors.length ? el('p', { class: 'banner-note' }, home.saved.errors.join(' ')) : null,
+      saved.length ? el('ul', { class: 'home-cases' }, saved.map(c => el('li', { class: editing === c.id ? 'editing' : '' },
+          el('div', { class: 'home-case-text' },
+              el('strong', {}, c.title),
+              el('span', { class: 'muted small-text' }, ` ${c.steps.length} step${c.steps.length === 1 ? '' : 's'}${c.data ? ` · ${c.data.rows.length} rows of data` : ''}${c.changedByHand.length ? ' · changed by hand' : ''}`),
+              el('div', {}, el('button', { type: 'button', class: 'link-button small-text', title: 'Opens the test in the editor', onclick: () => {
+                setWorkspace(project.dir, project.config.projectName, testFileOf(c));
+                selectTab('editor');
+              } }, testFileOf(c)))),
+          el('div', { class: 'home-case-actions' },
+              el('button', { type: 'button', class: 'secondary small-button', disabled: runDisabled, title: runDisabled ? 'Install the packages first' : 'Runs only this test', 'aria-label': `Run ${c.title}`,
+                onclick: () => runFromHome(false, { label: `"${c.title}"`, files: c.files.filter(f => !/(^|\/)test-data\//.test(f)) }) }, 'Run'),
+              el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Edit ${c.title}`, onclick: () => editSavedCase(project, home.card, c) }, 'Edit'),
+              el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete ${c.title}`, onclick: () => deleteSavedCase(project, home, c) }, 'Delete')))))
+        : el('p', { class: 'muted small-text' }, 'Test cases that you write here are listed, so you can run, change or delete each one.'),
+      el('div', { class: 'git-actions' },
+          el('button', { type: 'button', class: 'ghost', onclick: () => toggleProjectCases(project, home.card) }, home.card.casesArea ? (editing ? 'Cancel the changes' : 'Close test cases') : 'Add test cases')),
+      home.card.casesArea ?? null);
+
   const nextCard = el('section', { class: 'home-card', 'aria-labelledby': 'home-next-title' },
       el('h3', { id: 'home-next-title' }, 'Next steps'),
       el('div', { class: 'home-next' },
-          el('button', { type: 'button', class: 'ghost', onclick: () => toggleProjectCases(project, home.card) }, home.card.casesArea ? 'Close test cases' : 'Add test cases'),
           el('button', { type: 'button', class: 'ghost', onclick: () => {
             setWorkspace(project.dir, project.config.projectName);
             selectTab('editor');
@@ -1738,8 +1856,7 @@ function renderHome() {
             const button = el('button', { type: 'button', class: 'ghost', title: 'To run the project in your own terminal', onclick: () => copyCommands(button) }, 'Copy the commands');
             return button;
           })(),
-          el('button', { type: 'button', class: 'ghost', title: 'Load these choices into the setup form, for example to export them as a team standard', onclick: () => useInForm(project) }, 'Use as a team standard')),
-      home.card.casesArea ?? null);
+          el('button', { type: 'button', class: 'ghost', title: 'Load these choices into the setup form, for example to export them as a team standard', onclick: () => useInForm(project) }, 'Use as a team standard')));
 
   const aboutCard = el('details', { class: 'home-card home-about' },
       el('summary', {}, el('h3', {}, 'What is in this project')),
@@ -1748,7 +1865,7 @@ function renderHome() {
       packageTable(project),
       project.notes.length ? el('ul', { class: 'muted small-text' }, project.notes.map(n => el('li', {}, n))) : null);
 
-  setChildren($('home-panel'), head, runCard, resultsCard, envCard, nextCard, aboutCard,
+  setChildren($('home-panel'), head, runCard, resultsCard, casesCard, envCard, nextCard, aboutCard,
       el('p', { class: 'trust' }, 'Running the tests runs this project\'s code on your computer. Do it only for projects you trust.'));
 }
 
@@ -2694,7 +2811,7 @@ function testCaseEditor(list, onChange, options = {}) {
   const updateState = () => {
     for (const card of root.querySelectorAll('.tc[data-case]'))
       card.classList.toggle('invalid', !!list[card.dataset.case] && unfinished(list[card.dataset.case], Number(card.dataset.case)));
-    const count = root.querySelector('.tc-count');
+    const count = root.querySelector('.tc-toolbar .tc-count');
     if (count)
       count.textContent = summary(list);
   };
@@ -2870,11 +2987,11 @@ function testCaseEditor(list, onChange, options = {}) {
               },
             }) : null,
             el('span', { class: 'tc-count' }, `${tc.steps.length} step${tc.steps.length === 1 ? '' : 's'}`),
-            el('button', { type: 'button', class: 'ghost small-button', title: `Make a copy of this ${what}`, onclick: () => {
+            options.single ? null : el('button', { type: 'button', class: 'ghost small-button', title: `Make a copy of this ${what}`, onclick: () => {
               list.splice(caseIndex + 1, 0, methods ? { ...structuredClone(tc), name: `${tc.name} copy` } : { ...structuredClone(tc), title: `${tc.title} (copy)` });
               changed(true);
             } }, 'Copy'),
-            el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete ${what} ${caseIndex + 1}`, onclick: async () => {
+            options.single ? null : el('button', { type: 'button', class: 'ghost small-button', 'aria-label': `Delete ${what} ${caseIndex + 1}`, onclick: async () => {
               if ((titleOf(tc) || tc.steps.some(s => s.target || s.value)) && !(await askDialog(`Delete the ${what} "${titleOf(tc) || 'no name'}"?`, { okLabel: 'Delete' })))
                 return;
               list.splice(caseIndex, 1);
@@ -2933,7 +3050,8 @@ function testCaseEditor(list, onChange, options = {}) {
       focusLater('.tc:last-child .tc-head input');
     };
     setChildren(root,
-        el('div', { class: 'tc-toolbar' },
+        // One saved test case is open: there is nothing to add or import.
+        options.single ? null : el('div', { class: 'tc-toolbar' },
             el('button', { type: 'button', class: 'secondary small-button', onclick: addCase }, '+ Test case'),
             el('button', { type: 'button', class: 'ghost small-button', title: 'Read test cases from a CSV or Excel file, as written by hand or exported from Jira Xray, TestRail, Zephyr or Azure Test Plans', onclick: () => pickTestCaseFile(result => {
               if (result.errors.length && !result.testCases.length) {
@@ -3081,9 +3199,12 @@ function exportCasesCsv(list) {
 }
 
 /** The test case editor of an opened project: its named elements and methods, then test cases to write or import, preview, and add. */
-async function toggleProjectCases(project, card) {
+/** Opens or closes the test case editor of a project: for new test cases, or for a saved one (`edit`). */
+async function toggleProjectCases(project, card, edit = null) {
   if (card.casesArea) {
     card.casesArea = null;
+    card.editing = null;
+    card.unsaved = null;
     if (libOwner === project.dir) {
       libOwner = null;
       recordInto = null;
@@ -3122,16 +3243,58 @@ async function toggleProjectCases(project, card) {
       }
     }, 800);
   };
-  const list = [];
+  // The editor needs the empty fields that the file leaves out.
+  const list = edit ? [{ title: edit.title, steps: edit.steps.map(step => ({ target: '', value: '', ...step })), ...(edit.data ? { data: { ...structuredClone(edit.data), columnsText: edit.data.columns.join(', ') } } : {}) }] : [];
+  const before = JSON.stringify(cleanTestCases(list));
+  card.unsaved = () => edit ? JSON.stringify(cleanTestCases(list)) !== before : list.length > 0;
   const result = el('div');
-  const addButton = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => addCases(false) }, 'Add to the project');
-  const previewButton = el('button', { type: 'button', class: 'ghost', disabled: true, onclick: () => addCases(true) }, 'Show the files first');
+  const addButton = el('button', { type: 'button', class: 'primary', disabled: true, onclick: () => edit ? saveCase(false) : addCases(false) }, edit ? 'Save the changes' : 'Add to the project');
+  const previewButton = el('button', { type: 'button', class: 'ghost', disabled: true, onclick: () => edit ? saveCase(true) : addCases(true) }, 'Show the files first');
   const update = () => {
     const ready = cleanTestCases(list).length > 0;
     addButton.disabled = !ready;
     previewButton.disabled = !ready;
     result.replaceChildren();
   };
+  /** Writes the test of a saved test case again. Changes by hand in it are only replaced after a question. */
+  async function saveCase(dryRun) {
+    if (!checkTestCases(list))
+      return;
+    setBusy(true);
+    try {
+      const send = async force => (await api('/api/project/saved/change', { projectDir: project.dir, id: edit.id, testCase: cleanTestCases(list)[0], elements: readyElements(), methods: readyMethods(), dryRun, force })).json();
+      let response = await send(false);
+      showBanner('');
+      if (!dryRun && !response.written) {
+        if (!(await askDialog(`You changed ${response.changedByHand.join(' and ')} by hand. Saving writes the test again from its steps, and those changes are lost. Save anyway?`, { okLabel: 'Replace my changes' })))
+          return;
+        response = await send(true);
+      }
+      if (dryRun) {
+        setChildren(result,
+            el('p', { class: 'small-text' }, 'Saving writes these files:'),
+            el('ul', { class: 'tc-files' }, response.files.map(f => el('li', {}, el('code', {}, f.path), f.merged ? ' (written again)' : ' (new)')),
+                response.removed.map(f => el('li', {}, el('code', {}, f), ' (deleted, the test has a new name)'))),
+            response.changedByHand.length ? el('p', { class: 'small-text' }, `You changed ${response.changedByHand.join(' and ')} by hand. Saving replaces those changes.`) : null,
+            response.notes.length ? el('ul', {}, response.notes.map(n => el('li', {}, n))) : null);
+        return;
+      }
+      setStatus(`Saved "${list[0].title.trim()}". Click Run next to it to try it.`, 'ok');
+      await toggleProjectCases(project, card);
+      if (state.home?.project.dir === project.dir) {
+        await loadSavedCases(state.home);
+        renderHome();
+      }
+      if (state.workspace?.dir === project.dir)
+        loadWorkspaceFiles();
+      if (response.notes.length)
+        showBanner(response.notes.join('\n'));
+    } catch (error) {
+      showBanner(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   async function addCases(dryRun) {
     if (!checkTestCases(list))
       return;
@@ -3158,6 +3321,10 @@ async function toggleProjectCases(project, card) {
         setStatus(`Added ${response.files.length} file${response.files.length === 1 ? '' : 's'} to ${project.dir}.`, 'ok');
         if (state.workspace?.dir === project.dir)
           loadWorkspaceFiles();
+        if (state.home?.project.dir === project.dir) {
+          await loadSavedCases(state.home);
+          renderHome();
+        }
       }
     } catch (error) {
       showBanner(error.message);
@@ -3167,21 +3334,21 @@ async function toggleProjectCases(project, card) {
   }
   // Set before the editor draws its cards, which have Record here buttons.
   recordInto = { list, render: () => editor.render(), changed: update };
-  const editor = testCaseEditor(list, update, { compact: true });
+  const editor = testCaseEditor(list, update, { compact: true, single: !!edit });
+  const library = [...libraryEditors(() => editor, saveLibrary), saveState];
+  const steps = [editor, el('div', { class: 'git-actions' }, addButton, previewButton), result];
   card.casesArea = el('div', { class: 'tc-area' },
-      el('h3', {}, 'Add test cases'),
-      el('p', { class: 'muted small-text' }, 'Name the elements of each page once (pick them from the page, or scan it), and the steps you repeat as methods. They are saved in qa-library.json in the project. Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared ones such as Elements, Methods and locators.json.'),
-      saved.layout ? (saved.layout.length
+      el('h3', {}, edit ? `Edit "${edit.title}"` : 'Add test cases'),
+      el('p', { class: 'muted small-text' }, edit ? 'Saving writes the files of this test case again. A new title gives them a new name. Rows that you added to its data file stay.' : 'Name the elements of each page once (pick them from the page, or scan it), and the steps you repeat as methods. They are saved in qa-library.json in the project. Each test case becomes a new test file next to the existing tests, in the language and design pattern of this project. Existing files are not changed, except shared ones such as Elements, Methods and locators.json.'),
+      saved.layout && !edit ? (saved.layout.length
         ? el('div', { class: 'own-layout' }, el('p', {}, el('strong', {}, 'Your own project. '), 'New tests follow its layout:'), el('ul', {}, saved.layout.map(line => el('li', {}, line))))
         : el('p', { class: 'banner-note' }, 'This project was not created by this tool, and no tests were found that show where new tests go. Add one test of your own first, then open the project again. Named elements and methods are still saved here.')) : null,
-      ...libraryEditors(() => editor, saveLibrary),
-      saveState,
-      el('h4', {}, 'Test cases'),
-      editor,
-      el('div', { class: 'git-actions' }, addButton, previewButton),
-      result);
+      // The steps come first when one test case is changed; its elements and methods are below.
+      ...(edit ? [...steps, ...library] : [...library, el('h4', {}, 'Test cases'), ...steps]));
+  card.editing = edit?.id ?? null;
+  update();
   card.rerender();
-  card.casesArea.querySelector('.tc-toolbar button')?.focus();
+  card.casesArea.querySelector(edit ? '.tc-head input' : '.tc-toolbar button')?.focus();
 }
 
 // ---------- Editor ----------

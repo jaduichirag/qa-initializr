@@ -12,11 +12,13 @@ import type { Combo, Framework, ProjectConfig, ProjectPlan } from './types.ts';
 import { getVersions, isValidRange, satisfies } from './versions.ts';
 import { FolderError, listFolders, makeFolder } from './folders.ts';
 import { parseResults, runnerOf, type TestResults } from './results.ts';
+import { addScreenshots, readScreenshot } from './screenshots.ts';
+import { selectTests } from './select.ts';
 import { onPath, scanProject } from './scan.ts';
 import { spawn } from 'node:child_process';
 import { readTestCaseFile, stepActions } from './testcases.ts';
 import { addFailedSteps } from './steps.ts';
-import { addTestCases, listProjectFiles, ownLayoutOf, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
+import { addTestCases, changeTestCase, listProjectFiles, listSavedCases, ownLayoutOf, readLibrary, saveLibrary, readProjectFile, WorkspaceError, writeProjectFile } from './workspace.ts';
 import { createZip } from './zip.ts';
 import { installJavaTools, missingJavaTools, useInstalledTools } from './tools.ts';
 import { browserName, Picker } from './picker.ts';
@@ -83,6 +85,11 @@ class HttpError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/** The texts of a list that the page sent, at most 100. */
+function textList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0 && v.length < 2000).slice(0, 100) : [];
 }
 
 function sendJson(res: http.ServerResponse, status: number, body: unknown) {
@@ -191,7 +198,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     if (runner) {
       job.results = parseResults(job.output, runner);
       if (job.results?.failures.length)
-        job.results = addFailedSteps(dir, job.output, job.results);
+        job.results = addScreenshots(dir, job.output, addFailedSteps(dir, job.output, job.results), job.startedAt);
       if (job.results)
         write(`\n[qa-initializr] results ${JSON.stringify(job.results)}\n`);
     }
@@ -393,30 +400,42 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
    * a visible browser. Generated projects read HEADLESS; Playwright Test and pytest-playwright
    * take --headed.
    */
-  function testRun(project: { combo: Combo, plan: ProjectPlan }, body: Record<string, any>) {
-    const base = project.plan.testCommand;
-    const args = [...base.args];
-    const env: Record<string, string> = {};
+  function testRun(project: { dir: string, config: ProjectConfig, combo: Combo, plan: ProjectPlan }, body: Record<string, any>) {
+    const only = { files: textList(body.only?.files), failures: textList(body.only?.failures) };
+    const asked = only.files.length + only.failures.length > 0;
+    for (const file of only.files)
+      readProjectFile(project.dir, file);
+    const selected = asked ? selectTests(project.combo, project.dir, project.plan.testCommand, only) : null;
+    if (asked && !selected)
+      throw new HttpError(400, 'These tests cannot be run on their own in this project. Run all the tests instead.');
+    const base = selected?.command ?? project.plan.testCommand;
+    // Changed tests need a build in C#. "dotnet test" makes one when something changed.
+    const args = base.args.filter(arg => arg !== '--no-build');
+    const env: Record<string, string> = { ...selected?.env };
     const extra: string[] = [];
     const headed = body.headed === true;
     const browser = typeof body.browser === 'string' && /^[A-Za-z0-9._-]{1,40}$/.test(body.browser) ? body.browser : '';
     const node = project.combo.framework === 'playwright' && ['typescript', 'javascript'].includes(project.combo.language);
     if (node) {
-      if (browser)
+      // Failed tests run again in the browsers they failed in.
+      if (browser && !only.failures.length)
         extra.push(`--project=${browser}`);
       if (headed)
         extra.push('--headed');
       // "npm test" passes what comes after "--" to playwright test.
       if (extra.length)
-        args.push(...(base.command === 'npm' ? ['--', ...extra] : extra));
+        args.push(...(base.command === 'npm' && !args.includes('--') ? ['--', ...extra] : extra));
     } else if (project.combo.framework === 'playwright' && project.combo.language === 'python') {
       if (headed)
         args.push('--headed');
+      // New projects have this in pytest.ini; older ones get the screenshots here.
+      if (project.config.packages['pytest-playwright'])
+        args.push('--screenshot=only-on-failure');
     }
     if (headed)
       env.HEADLESS = 'false';
-    const label = [browser && ` in ${browser}`, headed && ', browser shown'].filter(Boolean).join('');
-    return { command: { ...base, args }, env, label };
+    const label = [only.failures.length ? ' (failed tests)' : only.files.length ? ` (${only.files.map(f => path.basename(f)).join(', ')})` : '', browser && ` in ${browser}`, headed && ', browser shown'].filter(Boolean).join('');
+    return { command: { ...base, args }, env, label, asked };
   }
 
   /** Opens the project folder in the file manager, or in VS Code. Only for known projects. */
@@ -517,6 +536,23 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
         sendJson(res, 200, result);
         return;
       }
+      if (pathname === '/api/project/saved') {
+        sendJson(res, 200, listSavedCases(project.dir));
+        return;
+      }
+      if (pathname === '/api/project/saved/change') {
+        sendJson(res, 200, changeTestCase(project.dir, project.config, project.combo, body.id, body.testCase ?? null,
+            { dryRun: body.dryRun === true, force: body.force === true, elements: body.elements, methods: body.methods }));
+        return;
+      }
+      if (pathname === '/api/project/screenshot') {
+        const image = readScreenshot(project.dir, body.path);
+        if (!image)
+          throw new HttpError(404, 'The screenshot is not there anymore. The next run writes new ones.');
+        res.writeHead(200, { 'content-type': image.type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+        res.end(image.bytes);
+        return;
+      }
       if (pathname === '/api/project/library') {
         sendJson(res, 200, { ...readLibrary(project.dir), layout: ownLayoutOf(project.dir, project.config) });
         return;
@@ -541,14 +577,24 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       }
       if (pathname === '/api/project/test') {
         // Only the test command: the packages were installed when the project was set up.
-        const { command, env, label } = testRun(project, body);
+        const { command, env, label, asked } = testRun(project, body);
         await streamJob(res, project.dir, `Testing ${path.basename(project.dir)}${label}`, async write => {
           const reason = notReadyReason(project.config, project.dir);
           if (reason) {
             write(`Hint: ${reason}\n`);
             return false;
           }
-          return runSetup({ ...project.plan, setupCommands: [], testCommand: command }, project.dir, true, write, env);
+          let output = '';
+          const ok = await runSetup({ ...project.plan, setupCommands: [], testCommand: command }, project.dir, true, text => {
+            output = (output + text).slice(-200_000);
+            write(text);
+          }, env);
+          // Mocha and Cucumber end without an error when no test has the name.
+          if (ok && asked && !parseResults(output, runnerOf(project.combo))) {
+            write('Hint: No test ran. The test may have another name now. Run all the tests instead.\n');
+            return false;
+          }
+          return ok;
         }, runnerOf(project.combo));
         return;
       }
@@ -723,7 +769,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       // Only this page itself and the VS Code extension's webview (inside VS Code's own window) may show it in a frame.
-      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self' vscode-webview: vscode-file:",
+      'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self' vscode-webview: vscode-file:",
     });
     res.end(fs.readFileSync(file));
   }

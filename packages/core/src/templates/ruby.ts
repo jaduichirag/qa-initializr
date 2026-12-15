@@ -1,4 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { rubyScreenshots } from './failureScreenshots.ts';
 import { rubyPattern } from './patternsRuby.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
@@ -59,9 +60,16 @@ ${samplesOn(config) ? `  # The app under test. Set BASE_URL to test your own app
 end
 `);
 
-  add('support/driver_factory.rb', `# Creates browsers. Selenium Manager downloads the right driver, so no driver setup is needed.
+  add('support/failure_screenshots.rb', rubyScreenshots);
+  add('support/driver_factory.rb', `require_relative 'failure_screenshots'
+
+# Creates browsers. Selenium Manager downloads the right driver, so no driver setup is needed.
 module DriverFactory
   def self.create(browser)
+    start(browser).extend(FailureScreenshots::OnQuit)
+  end
+
+  def self.start(browser)
     headless = Settings.headless?
     case browser
     when 'chrome'
@@ -80,6 +88,7 @@ module DriverFactory
       raise ArgumentError, "Unknown browser: #{browser}"
     end
   end
+  private_class_method :start
 end
 `);
 
@@ -178,6 +187,7 @@ end
   add('.gitignore', `.bundle/
 vendor/
 reports/
+test-results/
 .env
 `);
   if (has(config, 'github-actions')) {

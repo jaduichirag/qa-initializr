@@ -36,6 +36,48 @@ Running 4 tests using 2 workers
     assert.equal(parseResults('\x1b[32m  3 passed\x1b[39m (2.0s)\n', 'playwright')!.passed, 3);
   });
 
+  const failed = (feature: string) => `
+Failed scenarios:
+  1) Bad login # ${feature}:3
+       Then I see "x" # steps
+           TimeoutError: waiting for x
+           Wait timed out
+
+5 scenarios (4 passed, 1 failed)
+24 steps (23 passed, 1 failed)
+0m 36.211s (0m 36.176s executing your code)
+`;
+
+  it('reads the failed scenarios of newer Cucumber versions', () => {
+    assert.deepEqual(parseResults(failed('features\\bad.feature'), 'mocha')!.failures, [{ name: 'Bad login (features/bad.feature:3)', message: 'TimeoutError: waiting for x' }]);
+  });
+
+  it('counts the scenarios of a Java project instead of the test that runs them', () => {
+    const java = (tests: string) => `${failed('file:///C:/My%20work/p/features/bad.feature')}
+[ERROR] Failures: 
+[ERROR]   FeaturesTest.scenarios:18 Some scenarios failed
+[INFO] 
+[ERROR] ${tests}
+`;
+    const one = parseResults(java('Tests run: 1, Failures: 1, Errors: 0, Skipped: 0'), 'maven')!;
+    assert.deepEqual([one.passed, one.failed, one.failures], [4, 1, [{ name: 'Bad login (features/bad.feature:3)', message: 'TimeoutError: waiting for x' }]]);
+    // A second browser where all passed, and one more test.
+    const more = parseResults(`5 scenarios (5 passed)\n${java('Tests run: 3, Failures: 1, Errors: 0, Skipped: 0')}`, 'maven')!;
+    assert.deepEqual([more.passed, more.failed], [10, 1]);
+  });
+
+  it('leaves the step that failed out of the name of a Playwright test', () => {
+    const output = `
+  1) [chromium] › tests\\bad.spec.ts:3:1 › Bad login › Click "Not there" ─────
+
+    Error: no
+
+  1 failed
+    [chromium] › tests\\bad.spec.ts:3:1 › Bad login ─────────────
+`;
+    assert.deepEqual(parseResults(output, 'playwright')!.failures, [{ name: '[chromium] › tests\\bad.spec.ts:3:1 › Bad login', message: 'Error: no' }]);
+  });
+
   it('reads pytest', () => {
     const output = `
 FAILED tests/test_login.py::test_login[chromium] - AssertionError: assert 'a' == 'b'
@@ -48,6 +90,8 @@ ERROR tests/test_cart.py::test_add - fixture 'shop' not found
     assert.equal(r.failures[0].message, "AssertionError: assert 'a' == 'b'");
     assert.equal(r.failures.length, 2);
     assert.equal(parseResults('==== 5 passed in 1.00s ====', 'pytest')!.passed, 5);
+    assert.deepEqual(parseResults('FAILED tests/t.py::test_k[chrome-log in] - KeyError: [x]\nFAILED tests/t.py::test_k[a] - b] - c\n=== 2 failed in 1.00s ===', 'pytest')!.failures,
+        [{ name: 'tests/t.py::test_k[chrome-log in]', message: 'KeyError: [x]' }, { name: 'tests/t.py::test_k[a]', message: 'b] - c' }]);
   });
 
   it('reads Maven Surefire', () => {

@@ -421,7 +421,7 @@ ${ts ? "    // Runs the TypeScript steps without a build step.\n    requireModul
     [`steps/actions.${ext}`]: actions(ts),
     [`pages/StepsPage.${ext}`]: ts ? helpers.seleniumTs : helpers.seleniumJs,
     [`steps/world.${ext}`]: `${imports([['{ After, Before, setDefaultTimeout, setWorldConstructor, World }', '@cucumber/cucumber'], ...(ts ? [['type { WebDriver }', 'selenium-webdriver'] as [string, string]] : []),
-      ['{ createDriver }', '../support/driverFactory'], ['{ BROWSERS }', '../support/settings'], ['{ Actions }', './actions']])}
+      ['{ createDriver }', '../support/driverFactory'], ['{ saveScreenshot }', '../support/failureScreenshots'], ['{ BROWSERS }', '../support/settings'], ['{ Actions }', './actions']])}
 
 /** What the steps of a scenario share: its browser and the keywords. */
 ${ts ? 'export ' : ''}class TestWorld extends World {
@@ -438,7 +438,9 @@ Before(async function (${t('this: TestWorld')}) {
   this.actions = new Actions(this.driver);
 });
 
-After(async function (${t('this: TestWorld')}) {
+After(async function (${t('this: TestWorld, ')}{ pickle, result }) {
+  if (this.driver && result?.status === 'FAILED')
+    await saveScreenshot(this.driver, pickle.name);
   await this.driver?.quit();
 });
 ${exports(['TestWorld'])}`,

@@ -373,6 +373,7 @@ function fixture(playwright: boolean): string {
     [TearDown]
     public async Task CloseAsync()
     {
+        await Screenshots.SaveOnFailureAsync(_context);
         await _context.CloseAsync();
         await _browser.CloseAsync();
     }
@@ -384,6 +385,7 @@ function fixture(playwright: boolean): string {
     [TearDown]
     public void Quit()
     {
+        Screenshots.SaveOnFailure(_driver);
         _driver.Quit();
         _driver.Dispose();
     }
@@ -695,7 +697,7 @@ namespace QaTests.Steps;
 
 /// <summary>Opens a browser before each scenario and closes it after.</summary>
 [Binding]
-public class Hooks(World world, IUnitTestRuntimeProvider runtime)
+public class Hooks(World world, ScenarioContext scenario, IUnitTestRuntimeProvider runtime)
 {
     /// <summary>The browser: the BROWSER environment variable, or the first of Settings.Browsers.</summary>
     private static string BrowserName =>
@@ -720,12 +722,16 @@ public class Hooks(World world, IUnitTestRuntimeProvider runtime)
     [AfterScenario]
     public ${playwright ? `async Task CloseAsync()
     {
+        if (scenario.TestError is not null)
+            await Screenshots.SaveAsync(world.Context, scenario.ScenarioInfo.Title);
         if (world.Context is not null)
             await world.Context.CloseAsync();
         if (world.Browser is not null)
             await world.Browser.CloseAsync();
     }` : `void Quit()
     {
+        if (scenario.TestError is not null)
+            Screenshots.Save(world.Driver, scenario.ScenarioInfo.Title);
         world.Driver?.Quit();
         world.Driver?.Dispose();
     }`}

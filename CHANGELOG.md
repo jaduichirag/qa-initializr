@@ -4,6 +4,22 @@
 
 ## Unreleased
 
+### Project home
+
+- **Change a saved test case**: test cases that you write in the page are listed in Project home, and **Edit** opens one in the step editor again. Saving writes its files again; a new title renames them. If you changed a file by hand, the page asks before it replaces it, and rows you added to a data file stay. **Delete** removes a test case with its files. The test cases are in `qa-testcases.json` in the project. Test cases added with older versions are not in that file, so they are not listed.
+- **Run one test**, or **only the tests that failed** in the last run, in every language.
+- **The screenshot of a failed test** is next to its error. Click it to see it large.
+
+### New projects
+
+- A failed test saves a screenshot of the page in every language, in `test-results/`. It was only in Playwright JavaScript and TypeScript before.
+
+### Fixed
+
+- In C# projects, **Run tests** builds first when a test changed.
+- **Last run** lists the failed scenarios of newer Cucumber versions with their errors. It showed only the count. Java BDD projects count their scenarios, not the one test that runs them.
+- The names of failed Playwright tests have no step in them anymore, and names of pytest tests with spaces in their data are complete.
+- *Failed at step* does not show comments of the code that runs keywords and BDD steps anymore.
 - `--test` now runs your own test cases when the sample tests are off. It used to only install the project.
 - On Windows, when Python packages can't be installed because the folder path is too long, the tool now says so.
 - The setup page: no stray "null" above the test cases, the "ready" count and the red border of a test case change while you type, and a long folder path no longer makes the page scroll sideways.

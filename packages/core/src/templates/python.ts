@@ -1,11 +1,12 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { pythonScreenshots } from './failureScreenshots.ts';
 import { pythonPattern } from './patternsPython.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
 function addopts(config: ProjectConfig): string[] {
   const opts: string[] = [];
   if (config.framework === 'playwright')
-    opts.push(...config.browsers.map(b => `--browser ${b}`));
+    opts.push(...config.browsers.map(b => `--browser ${b}`), '--screenshot=only-on-failure');
   if (has(config, 'html-report'))
     opts.push('--html=reports/report.html --self-contained-html');
   if (has(config, 'parallel'))
@@ -45,9 +46,12 @@ def login_page(page: Page) -> LoginPage:
 
 function seleniumConftest(config: ProjectConfig): string {
   return `import os
-${samplesOn(config) ? 'from pathlib import Path\n' : ''}
+import re
+from pathlib import Path
+
 import pytest
 ${has(config, 'dotenv') ? 'from dotenv import load_dotenv\n' : ''}from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.remote.webdriver import WebDriver
 ${samplesOn(config) ? '\nfrom pages.login_page import LoginPage\n' : ''}${has(config, 'dotenv') ? '\nload_dotenv()\n' : ''}
 # Each test runs once in each of these browsers.
@@ -87,6 +91,8 @@ def driver(request):
     driver = _create_driver(request.param)
     yield driver
     driver.quit()
+
+${pythonScreenshots.trimEnd()}
 ${samplesOn(config) ? `
 
 @pytest.fixture

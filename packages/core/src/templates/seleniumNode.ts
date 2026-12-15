@@ -1,4 +1,5 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
+import { nodeScreenshots } from './failureScreenshots.ts';
 import { seleniumNodePattern } from './patternsSeleniumNode.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 
@@ -29,7 +30,9 @@ export function seleniumNodeFiles(config: ProjectConfig, combo: Combo): PlannedF
   add('.mocharc.cjs', `// Settings for Mocha. See https://mochajs.org/#configuring-mocha-nodejs
 module.exports = {
   spec: 'tests/**/*.spec.${ext}',
-${ts ? `  extension: ['ts'],\n  // Runs the TypeScript tests without a build step.\n  'node-option': ['import=tsx'],\n` : ''}  // Browsers take a few seconds to start.
+${ts ? `  extension: ['ts'],\n  // Runs the TypeScript tests without a build step.\n  'node-option': ['import=tsx'],\n` : ''}  // Saves a screenshot when a test fails.
+  require: ['./support/failureScreenshots.${ext}'],
+  // Browsers take a few seconds to start.
   timeout: 60000,
 ${has(config, 'retries') ? '  // Retry a failed test twice in CI.\n  retries: process.env.CI ? 2 : 0,\n' : ''}};
 `);
@@ -51,6 +54,7 @@ ${has(config, 'retries') ? '  // Retry a failed test twice in CI.\n  retries: pr
   }
 
   const dotenv = has(config, 'dotenv');
+  add(`support/failureScreenshots.${ext}`, nodeScreenshots(ts));
   if (ts) {
     add('support/settings.ts', `import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -81,10 +85,15 @@ export function headless(): boolean {
 import * as chrome from 'selenium-webdriver/chrome';
 import * as edge from 'selenium-webdriver/edge';
 import * as firefox from 'selenium-webdriver/firefox';
+import { screenshotOnFailure } from './failureScreenshots';
 import { headless } from './settings';
 
 /** Creates a browser. Selenium Manager downloads the right driver, so no driver setup is needed. */
 export async function createDriver(name: string): Promise<WebDriver> {
+  return screenshotOnFailure(await start(name));
+}
+
+async function start(name: string): Promise<WebDriver> {
   const hide = headless();
   switch (name) {
     case 'chrome': {
@@ -207,6 +216,7 @@ module.exports = { BROWSERS, baseUrl, headless };
 const chrome = require('selenium-webdriver/chrome');
 const edge = require('selenium-webdriver/edge');
 const firefox = require('selenium-webdriver/firefox');
+const { screenshotOnFailure } = require('./failureScreenshots');
 const { headless } = require('./settings');
 
 /**
@@ -215,6 +225,11 @@ const { headless } = require('./settings');
  * @returns {Promise<import('selenium-webdriver').WebDriver>}
  */
 async function createDriver(name) {
+  return screenshotOnFailure(await start(name));
+}
+
+/** @param {string} name */
+async function start(name) {
   const hide = headless();
   switch (name) {
     case 'chrome': {
@@ -363,6 +378,7 @@ for (const browser of BROWSERS) {
   if (dotenv)
     add('.env.example', envExample(config));
   add('.gitignore', `node_modules/
+test-results/
 .env
 `);
   if (has(config, 'github-actions')) {

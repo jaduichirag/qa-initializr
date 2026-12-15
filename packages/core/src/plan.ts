@@ -4,6 +4,7 @@ import { playwrightNodeFiles } from './templates/playwrightNode.ts';
 import { pythonFiles } from './templates/python.ts';
 import { rubyFiles } from './templates/ruby.ts';
 import { seleniumNodeFiles } from './templates/seleniumNode.ts';
+import { filesByCase, savedCasesFile, savedContent, toSaved, type Writer } from './saved.ts';
 import { libraryComment, libraryFileName, testCaseFiles } from './testcases.ts';
 import type { Combo, Platform, PlannedCommand, ProjectConfig, ProjectPlan } from './types.ts';
 
@@ -33,7 +34,10 @@ export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platfor
   // Test cases become tests next to the template files. Shared files, such as the
   // keyword-driven locators.json, are merged into the template's version.
   const byPath = new Map(plan.files.map(f => [f.path.toLowerCase(), f]));
-  const generated = testCaseFiles(config, combo, config.testCases, path => byPath.get(path.toLowerCase())?.content ?? null);
+  const existing = (path: string) => byPath.get(path.toLowerCase())?.content ?? null;
+  const write: Writer = (cases, seen) => testCaseFiles(config, combo, cases, seen);
+  const generated = write(config.testCases, existing);
+  const saved = toSaved(config.testCases, filesByCase(write, config.testCases, existing), generated.files);
   for (const file of generated.files) {
     const same = byPath.get(file.path.toLowerCase());
     if (same)
@@ -41,6 +45,8 @@ export function buildPlan(config: ProjectConfig, combo: Combo, platform: Platfor
     else
       plan.files.push(file);
   }
+  // To change them later in Project home.
+  plan.files.push({ path: savedCasesFile, content: savedContent(saved) });
   // An emptied folder no longer needs its placeholder.
   plan.files = plan.files.filter(f => !f.path.endsWith('/.gitkeep') || !plan.files.some(o => o !== f && o.path.startsWith(f.path.slice(0, -'.gitkeep'.length))));
   return plan;
@@ -108,5 +114,6 @@ export function hasTests(config: ProjectConfig): boolean {
 
 /** Shows a command the way a user would type it. */
 export function commandLine(c: PlannedCommand): string {
-  return [c.command, ...c.args].join(' ');
+  // Filters such as "log in$|log out$" need quotes. No argument has a quote in it.
+  return [c.command, ...c.args].map(arg => /[\s|&<>^();,$*]/.test(arg) ? `"${arg}"` : arg).join(' ');
 }

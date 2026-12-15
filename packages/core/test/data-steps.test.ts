@@ -48,7 +48,8 @@ describe('test data', () => {
     for (const combo of combos) {
       const config = { ...defaultConfig(combo), projectName: 'd', testCases: validateTestCases([login]).testCases };
       const plan = buildPlan(config, combo);
-      const all = plan.files.map(f => f.content).join('\n');
+      // qa-testcases.json has the test case as it was written, with its columns.
+      const all = plan.files.filter(f => f.path !== 'qa-testcases.json').map(f => f.content).join('\n');
       assert.ok(all.includes('guest') && all.includes('g1') && all.includes('admin'), combo.id);
       assert.ok(!all.includes('${username}'), `${combo.id}: no \${username} is left`);
     }
@@ -130,6 +131,13 @@ org.openqa.selenium.TimeoutException: Expected condition failed
 `;
       const m = addFailedSteps(dir, maven, parseResults(maven, 'maven')!);
       assert.deepEqual(m.failures[0].step, { text: 'Click Log in button', number: 3, file: 'src/test/java/com/example/tests/LogInTest.java', line: 12 });
+
+      // The comments of the code that runs the rows of a table are not steps.
+      fs.writeFileSync(path.join(dir, 'src/test/java/com/example/tests/KeywordTest.java'), 'class KeywordTest {\n  void runs() {\n    // dragTo drops on another element.\n    actions.run();\n  }\n}\n');
+      const table = '[ERROR] Errors:\n[ERROR]   KeywordTest.runs:4 Timeout\n\tat com.example.tests.KeywordTest.runs(KeywordTest.java:4)\n[INFO]\n[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0\n';
+      const run = parseResults(table, 'maven')!;
+      assert.equal(run.failures.length, 1);
+      assert.equal(addFailedSteps(dir, table, run).failures[0].step, undefined);
 
       const pytest = `tests/test_log_in.py F
 =================================== FAILURES ===================================

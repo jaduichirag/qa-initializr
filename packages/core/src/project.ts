@@ -61,6 +61,11 @@ const toolNames: Record<string, string> = {
   npm: 'Node.js', npx: 'Node.js', node: 'Node.js',
 };
 
+/** pip says "No such file" for a path over the 260 characters of Windows. It writes each backslash twice. */
+function longPathMissing(output: string): boolean {
+  return [...output.matchAll(/No such file or directory: '([^'\n]+)'/g)].some(m => m[1].replace(/\\\\/g, '\\').length >= 259);
+}
+
 /** Whether some tests passed, as Playwright and Mocha report it, such as "3 passed" or "3 passing". */
 function passedSome(output: string): boolean {
   return /^\s*[1-9]\d* (passed|passing)\b/m.test(output);
@@ -77,7 +82,7 @@ export function failureHint(command: PlannedCommand, output: string, platform: s
     return `${toolNames[tool]} is not installed, or it is not on the PATH. Click Install Java and Maven to set them up (or run the tool with --install-java), or install them yourself, open a new terminal, and try again.`;
   if (toolMissing.test(output))
     return `${toolNames[tool] ?? tool} is not installed, or it is not on the PATH. Install it, open a new terminal, and try again.`;
-  if (/ENAMETOOLONG|filename or extension is too long|path too long|File name too long/i.test(output))
+  if (/ENAMETOOLONG|filename or extension is too long|path too long|File name too long/i.test(output) || (platform === 'win32' && longPathMissing(output)))
     return platform === 'win32'
       ? 'A file path is too long for Windows. Create the project in a shorter folder, such as C:\\tests, or turn on long paths in Windows.'
       : 'A file path is too long. Create the project in a shorter folder.';

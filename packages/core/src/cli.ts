@@ -10,7 +10,7 @@ import { loadConfigSource } from './source.ts';
 import { checkAgainstStandard, defaultConfig, schemaUrl, validateConfig } from './config.ts';
 import { cloneRepo, detectProject, detectProjects, importedPlan, latestConfig, localProjectDir, looksLikeUrl, packageReport, parseGitUrl } from './import.ts';
 import { scanProject, type ProjectScan } from './scan.ts';
-import { buildPlan, commandLine } from './plan.ts';
+import { buildPlan, commandLine, hasTests } from './plan.ts';
 import { ProjectError, runSetup, writeProject } from './project.ts';
 import { startServer } from './server.ts';
 import type { Framework, ProjectConfig } from './types.ts';
@@ -192,9 +192,9 @@ export async function runCli(o: CliOptions, argv = process.argv.slice(2)): Promi
     }
     console.log(`Created ${projectDir} (${plan.files.length} files).`);
     if (values.install || values.test) {
-      const runTests = !!values.test && config.samples;
-      if (values.test && !config.samples)
-        console.log('This project has no sample tests ("samples": false), so --test only installs it.');
+      const runTests = !!values.test && hasTests(config);
+      if (values.test && !runTests)
+        console.log('This project has no tests yet (no samples and no test cases), so --test only installs it.');
       const ok = await runSetup(plan, projectDir, runTests, text => process.stdout.write(text));
       return ok ? 0 : 1;
     }

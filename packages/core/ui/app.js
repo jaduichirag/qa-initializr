@@ -2683,7 +2683,20 @@ function testCaseEditor(list, onChange, options = {}) {
   const changed = (structure = false) => {
     if (structure)
       render();
+    else
+      updateState();
     onChange();
+  };
+  /** Whether a test case that has some content still has a problem, which its border shows. */
+  const unfinished = (tc, index) => (!!titleOf(tc) || tc.steps.some(s => s.target || s.value))
+    && (tc.steps.some(step => stepProblem(step, methods)) || !!blockLayout(tc.steps).problem || (methods && !!methodProblem(tc, index)));
+  /** Typing does not draw the list again, so the borders and the count are updated in place. */
+  const updateState = () => {
+    for (const card of root.querySelectorAll('.tc[data-case]'))
+      card.classList.toggle('invalid', !!list[card.dataset.case] && unfinished(list[card.dataset.case], Number(card.dataset.case)));
+    const count = root.querySelector('.tc-count');
+    if (count)
+      count.textContent = summary(list);
   };
   // The list is rendered again on each change, so the focus moves to the new element.
   const focusLater = selector => root.querySelector(selector)?.focus();
@@ -2810,7 +2823,6 @@ function testCaseEditor(list, onChange, options = {}) {
   function caseCard(tc, caseIndex) {
     const layout = blockLayout(tc.steps);
     const headProblem = methods ? methodProblem(tc, caseIndex) : '';
-    const broken = tc.steps.some(step => stepProblem(step, methods)) || !!layout.problem || !!headProblem;
     /** Adds a block with one empty step in it and its End, after the last step. */
     const addBlock = opener => {
       tc.steps.push(opener, newStep(), newStep('end'));
@@ -2824,7 +2836,7 @@ function testCaseEditor(list, onChange, options = {}) {
       headStatus.textContent = message;
       headStatus.hidden = !message;
     };
-    return el('div', { class: `tc${broken && (titleOf(tc) || tc.steps.some(s => s.target || s.value)) ? ' invalid' : ''}${methods ? ' method' : ''}`, 'data-case': String(caseIndex) },
+    return el('div', { class: `tc${unfinished(tc, caseIndex) ? ' invalid' : ''}${methods ? ' method' : ''}`, 'data-case': String(caseIndex) },
         el('div', { class: 'tc-head' },
             el('input', {
               type: 'text',
@@ -2937,7 +2949,7 @@ function testCaseEditor(list, onChange, options = {}) {
             el('button', { type: 'button', class: 'ghost small-button', title: 'A CSV file to fill in with Excel, then import', onclick: downloadTemplate }, 'Template'),
             list.length ? el('button', { type: 'button', class: 'ghost small-button', title: 'Save the test cases as a CSV file that you can edit in Excel and import again', onclick: () => exportCasesCsv(list) }, 'Save as CSV') : null,
             el('span', { class: 'spacer' }),
-            list.length ? el('span', { class: 'muted small-text' }, summary(list)) : null),
+            list.length ? el('span', { class: 'muted small-text tc-count' }, summary(list)) : null),
         list.length
           ? el('div', { class: 'tc-list' }, list.map(caseCard))
           : el('div', { class: 'tc-empty' }, 'No test cases yet. Click ', el('strong', {}, '+ Test case'), ' to write one, or import a file with columns such as Title, Steps and Expected Result.'),
@@ -2971,7 +2983,7 @@ function renderTestCases() {
     refresh();
   });
   const count = lib.elements.length + lib.methods.length;
-  $('testcases').replaceChildren(
+  setChildren($('testcases'),
       count ? el('p', { class: 'muted small-text' }, `This config has ${lib.elements.length} named elements and ${lib.methods.length} methods, which its test cases can use. To change them, create the project, then open Add test cases in Project home.`) : null,
       testCaseEditorForm);
 }

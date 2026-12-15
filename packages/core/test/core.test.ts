@@ -8,7 +8,7 @@ import { inflateRawSync } from 'node:zlib';
 import { allPackages, combos } from '../src/catalog.ts';
 import { checkProject, installHint, updateProject } from '../src/check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from '../src/config.ts';
-import { buildPlan } from '../src/plan.ts';
+import { buildPlan, hasTests } from '../src/plan.ts';
 import { failureHint, ProjectError, writeProject } from '../src/project.ts';
 import { startServer, loadToken } from '../src/server.ts';
 import { versionFromSpec } from '../src/manifest.ts';
@@ -586,6 +586,12 @@ describe('project folder', () => {
 });
 
 describe('samples', () => {
+  it('has tests to run with samples or with test cases of its own', () => {
+    const config = defaultConfig(combos[0], 'p');
+    assert.equal(hasTests({ ...config, samples: true }), true);
+    assert.equal(hasTests({ ...config, samples: false }), false);
+    assert.equal(hasTests({ ...config, samples: false, testCases: [{ title: 'T', steps: [{ action: 'open', value: '/' }] }] }), true);
+  });
   it('makes an empty framework by default, and keeps samples for older configs', () => {
     const combo = combos.find(c => c.id === 'playwright-typescript')!;
     assert.equal(defaultConfig(combo).samples, false);
@@ -1117,6 +1123,7 @@ describe('failure hints', () => {
       ['dotnet', 'bash: dotnet: command not found', 'linux', /\.NET SDK/],
       ['npm', 'npm error code ENOTFOUND\nnpm error network request failed', 'linux', /network could not be reached/],
       ['pip', 'OSError: [Errno 2] ... ENAMETOOLONG', 'win32', /shorter folder/],
+      ['python.exe', `ERROR: Could not install packages due to an OSError: [Errno 2] No such file or directory: 'C:\\\\${'a'.repeat(250)}\\\\Button.story.tsx'`, 'win32', /shorter folder/],
       ['npm', "'C:\\x\\playwright.exe' was blocked by your organization's Device Guard policy.", 'win32', /Device Guard/],
     ];
     for (const [command, output, platform, expected] of cases)
@@ -1132,6 +1139,7 @@ describe('failure hints', () => {
   });
   it('say nothing when the cause is not clear', () => {
     assert.equal(failureHint(cmd('npm'), '  1 failed\n    expect(received).toBe(expected)', 'win32'), undefined);
+    assert.equal(failureHint(cmd('python'), "[Errno 2] No such file or directory: 'C:\\\\tests\\\\requirements.txt'", 'win32'), undefined);
     // Another tool's name in the output is not this tool missing.
     assert.equal(failureHint(cmd('npm'), "'mvn' is not recognized", 'win32'), undefined);
   });

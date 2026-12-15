@@ -6,7 +6,7 @@ import { allPackages, combos as allCombos, findCombo, patternInfo, patternOrder 
 import { updateProject } from './check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from './config.ts';
 import { cloneRepo, detectProject, detectProjects, ImportError, importedPlan, latestConfig, localProjectDir, packageReport, parseGitUrl, type DetectedProject } from './import.ts';
-import { buildPlan, commandLine } from './plan.ts';
+import { buildPlan, commandLine, hasTests } from './plan.ts';
 import { notReadyReason, ProjectError, runSetup, writeProject } from './project.ts';
 import type { Combo, Framework, ProjectConfig, ProjectPlan } from './types.ts';
 import { getVersions, isValidRange, satisfies } from './versions.ts';
@@ -342,8 +342,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       if (!createdProjects.has(projectDir))
         throw new HttpError(400, 'Create the project first.');
       // An empty framework without test cases has no tests to run.
-      const hasTests = config.samples || !!config.testCases?.length;
-      const runTests = body.runTests === true && hasTests;
+      const runTests = body.runTests === true && hasTests(config);
       await streamJob(res, projectDir, `${runTests ? 'Installing and testing' : 'Installing'} ${path.basename(projectDir)}`,
           write => runSetup(plan, projectDir, runTests, write), runTests ? runnerOf(combo) : undefined);
       return;

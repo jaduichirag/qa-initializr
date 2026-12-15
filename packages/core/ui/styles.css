@@ -25,6 +25,8 @@ body {
   margin: 0;
   display: grid;
   grid-template-rows: auto auto 1fr auto;
+  /* A long folder path in the bar at the bottom may not make the page wider than the screen. */
+  grid-template-columns: minmax(0, 1fr);
   background: var(--bg);
   color: var(--text);
   font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

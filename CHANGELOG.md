@@ -2,6 +2,12 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
+## Unreleased
+
+- `--test` now runs your own test cases when the sample tests are off. It used to only install the project.
+- On Windows, when Python packages can't be installed because the folder path is too long, the tool now says so.
+- The setup page: no stray "null" above the test cases, the "ready" count and the red border of a test case change while you type, and a long folder path no longer makes the page scroll sideways.
+
 ## 0.5.1
 
 ### Fixed

@@ -101,6 +101,11 @@ function buildTemplatePlan(config: ProjectConfig, combo: Combo, platform: Platfo
   };
 }
 
+/** Whether the new project has tests to run: the samples, or test cases of its own. An empty framework has none. */
+export function hasTests(config: ProjectConfig): boolean {
+  return config.samples || !!config.testCases?.length;
+}
+
 /** Shows a command the way a user would type it. */
 export function commandLine(c: PlannedCommand): string {
   return [c.command, ...c.args].join(' ');

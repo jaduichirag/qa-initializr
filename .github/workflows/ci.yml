@@ -8,6 +8,16 @@ on:
 permissions:
   contents: read
 
+# A new push stops the run of the one before it, so the runs don't compete for runners and downloads.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Maven Central answers 429 (Too Many Requests) when many jobs download at once. Maven tries again
+  # 3 times by default, for 30 seconds. With 8 times it keeps trying for 3 minutes.
+  MAVEN_ARGS: -Daether.transport.http.retryHandler.count=8
+
 jobs:
   unit:
     runs-on: ubuntu-latest
@@ -20,6 +30,62 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  # Downloads the Maven packages of the generated projects once, for the Java jobs on Linux. When a download
+  # fails nothing is saved, and the Java jobs download what they need themselves.
+  maven-cache:
+    needs: unit
+    runs-on: ubuntu-latest
+    name: Maven packages
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
+          restore-keys: maven-${{ runner.os }}-
+      - uses: actions/setup-node@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Download the packages
+        id: download
+        if: steps.cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          for tool in playwright selenium; do
+            cli="node packages/$tool-initializr/dist/cli.js"
+            for pattern in pom data-driven keyword-driven hybrid bdd; do
+              dir="$RUNNER_TEMP/maven/$tool-$pattern"
+              mkdir -p "$dir"
+              $cli --example java \
+                | PATTERN=$pattern node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.pattern=process.env.PATTERN;console.log(JSON.stringify(c))})" > "$dir.json"
+              $cli --config "$dir.json" --out "$dir" --install
+              # Downloads what Maven needs to run tests. A failed test doesn't matter here, the other jobs check them.
+              (cd "$dir"/* && mvn -q -B test -Dmaven.test.failure.ignore=true)
+            done
+          done
+          for language in java playwright-java; do
+            node scripts/own-sample.ts $language "own-$language"
+            (cd "own-$language" && mvn -q -B test-compile)
+          done
+      - uses: actions/cache/save@v4
+        if: steps.download.outcome == 'success'
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
 
   # Checks a real project against a team standard, then fixes it with --update.
   check-and-update:
@@ -61,7 +127,7 @@ jobs:
 
   # Creates each project with the built tool and runs its sample tests.
   generated:
-    needs: unit
+    needs: [unit, maven-cache]
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +163,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/cache/restore@v4
+        if: matrix.project.language == 'java' && runner.os == 'Linux'
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
+          restore-keys: maven-${{ runner.os }}-
       - uses: actions/setup-dotnet@v4
         if: matrix.project.language == 'csharp'
         with:
@@ -125,7 +197,7 @@ jobs:
   # Creates a project of each design pattern in each language and runs its tests, with the test cases
   # of the fixtures added in the pattern. Then creates the same pattern without samples and compiles it.
   patterns:
-    needs: unit
+    needs: [unit, maven-cache]
     strategy:
       fail-fast: false
       matrix:
@@ -169,6 +241,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/cache/restore@v4
+        if: matrix.project.language == 'java' && runner.os == 'Linux'
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
+          restore-keys: maven-${{ runner.os }}-
       - uses: actions/setup-dotnet@v4
         if: matrix.project.language == 'csharp'
         with:
@@ -210,7 +288,7 @@ jobs:
           if $bdd && [ -f cucumber.cjs ]; then npx cucumber-js --dry-run; fi
 
   empty-framework:
-    needs: unit
+    needs: [unit, maven-cache]
     strategy:
       fail-fast: false
       matrix:
@@ -242,6 +320,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/cache/restore@v4
+        if: matrix.project.language == 'java' && runner.os == 'Linux'
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
+          restore-keys: maven-${{ runner.os }}-
       - uses: actions/setup-dotnet@v4
         if: matrix.project.language == 'csharp'
         with:
@@ -274,7 +358,7 @@ jobs:
   # Adds test cases to a Selenium or Playwright project that the tool did not create, in each language, the
   # way Project home does, then compiles the project or loads its tests.
   own-project:
-    needs: unit
+    needs: [unit, maven-cache]
     strategy:
       fail-fast: false
       matrix:
@@ -297,6 +381,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/cache/restore@v4
+        if: endsWith(matrix.language, 'java') && runner.os == 'Linux'
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
+          restore-keys: maven-${{ runner.os }}-
       - uses: actions/setup-dotnet@v4
         if: endsWith(matrix.language, 'csharp')
         with:

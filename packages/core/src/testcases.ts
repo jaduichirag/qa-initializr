@@ -1,4 +1,5 @@
 import { dotnetScreenshots } from './templates/failureScreenshots.ts';
+import { contextFromSession, sessionFileOf } from './templates/options.ts';
 import { fitFolder, folderFor, inFolder, readFolder, readTags, registerMarkers } from './suites.ts';
 import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
 
@@ -3948,7 +3949,11 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
       }
     }
   };
-  const add = (path: string, content: string) => files.push({ path, content: fitFolder(config.language, path, content) });
+  // With a saved login, Playwright tests in Java and C# get their browser context from it.
+  const session = own ? null : sessionFileOf(config);
+  const savedLogin = session !== null && existing(session) !== null;
+  const add = (path: string, content: string) =>
+    files.push({ path, content: fitFolder(config.language, path, savedLogin ? contextFromSession(config.language, content) : content) });
   /** The folder of a test case, as code files and as tables and feature files write it. */
   const folderOf = (testCase: TestCase) => folderFor(config.language, testCase.folder);
   /** Steps that a helper file from an older version may not have: waits, newer actions and checks, If, Save text. */

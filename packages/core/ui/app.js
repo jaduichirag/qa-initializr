@@ -395,11 +395,18 @@ function renderPackages() {
     if (!combo.packages.some(p => p.name === pkg.name))
       rows.push(packageRow(pkg, true, true, null, pattern.label));
   }
-  for (const extra of combo.extras) {
-    for (const pkg of extra.packages) {
-      const on = state.config.extras.includes(extra.id);
-      rows.push(packageRow(pkg, on, false, extra));
+  const shown = new Set([...combo.packages, ...patternPackages()].map(p => p.name));
+  // The packages of a feature come and go with its switch under Features.
+  const features = combo.extras.filter(e => e.feature && state.config.extras.includes(e.id));
+  for (const extra of features) {
+    for (const pkg of extra.packages.filter(p => !shown.has(p.name))) {
+      shown.add(pkg.name);
+      rows.push(packageRow(pkg, true, true, null, extra.label));
     }
+  }
+  for (const extra of combo.extras.filter(e => !e.feature)) {
+    for (const pkg of extra.packages.filter(p => !shown.has(p.name)))
+      rows.push(packageRow(pkg, state.config.extras.includes(extra.id), false, extra));
   }
   $('packages').replaceChildren(...rows);
 }
@@ -421,7 +428,7 @@ function packageRow(pkg, on, required, extra, requiredBy) {
 }
 
 function renderFeatures() {
-  const features = state.combo.extras.filter(e => !e.packages.length);
+  const features = state.combo.extras.filter(e => e.feature || !e.packages.length);
   $('features').replaceChildren(...features.map(extra => el('label', { class: 'toggle' },
       switchControl(state.config.extras.includes(extra.id), isLocked('extras'), extra.label, () => toggleExtra(extra.id)),
       el('span', {}, el('strong', {}, extra.label), el('small', {}, extra.description)))));

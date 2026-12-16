@@ -2,6 +2,8 @@ import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 import { dotnetScreenshots } from './failureScreenshots.ts';
 import { dotnetDataFolders, dotnetPattern } from './patternsDotnet.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { applyOptions } from './options.ts';
+import { applyPipelines } from './pipelines.ts';
 
 export const targetFramework = 'net10.0';
 
@@ -424,6 +426,8 @@ test-results/
 `));
   }
   const factory = playwright ? 'BrowserFactory.cs' : 'DriverFactory.cs';
+  applyOptions(config, files);
+  applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs the .NET 10 SDK.', 'dotnet build'],

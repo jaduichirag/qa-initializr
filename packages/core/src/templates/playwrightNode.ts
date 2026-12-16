@@ -1,5 +1,7 @@
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 import { azurePipeline, baseUrlNote, demoLoginPage, envExample, fileCollector, githubWorkflow, has, layoutFromFiles, projectReadme, samplesOn, yourAppUrl } from './common.ts';
+import { applyOptions } from './options.ts';
+import { applyPipelines } from './pipelines.ts';
 import { playwrightNodePattern } from './playwrightNodePatterns.ts';
 
 const deviceNames: Record<string, string> = {
@@ -147,6 +149,8 @@ ${bdd ? '.features-gen/\n' : ''}.env
 `));
   }
 
+  applyOptions(config, files);
+  applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['npm install', `npx playwright install ${config.browsers.join(' ')}`],

@@ -80,7 +80,7 @@ export function readFolder(raw: unknown, where: string, errors: string[]): strin
 const pascal = (name: string) => wordsOf(name).map(w => w[0].toUpperCase() + w.slice(1)).join('');
 
 /** Names that the generated C# tests use: a namespace with the same name would hide them. */
-const csharpNames = new Set(['Settings', 'Screenshots', 'BrowserFactory', 'DriverFactory', 'PlaywrightSetup', 'Playwright', 'Elements', 'Methods', 'StepsPage', 'DataReader',
+const csharpNames = new Set(['Settings', 'Screenshots', 'BrowserFactory', 'DriverFactory', 'PlaywrightSetup', 'Playwright', 'Elements', 'Methods', 'StepsPage', 'DataReader', 'SavedSession', 'RemoteBrowser', 'ApiClient',
   'System', 'Microsoft', 'OpenQA', 'Reqnroll', 'NUnit', 'Test', 'Category', 'Ignore', 'Description', 'Trait', 'Fact', 'Assert', 'Expect', 'Regex', 'By', 'Keys', 'Task', 'Dictionary', 'Exception', 'Environment']);
 const javaWords = new Set(['abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char', 'class', 'const', 'continue', 'default', 'do', 'double', 'else', 'enum', 'extends',
   'final', 'finally', 'float', 'for', 'goto', 'if', 'implements', 'import', 'instanceof', 'int', 'interface', 'long', 'native', 'new', 'null', 'package', 'private', 'protected', 'public',

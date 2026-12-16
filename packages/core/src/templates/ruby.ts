@@ -2,11 +2,13 @@ import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 import { rubyScreenshots } from './failureScreenshots.ts';
 import { rubyPattern } from './patternsRuby.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { applyOptions, junitOn } from './options.ts';
+import { applyPipelines } from './pipelines.ts';
 
 export function rubyFiles(config: ProjectConfig, combo: Combo): PlannedFile[] {
   const { files, add, finish } = fileCollector(config);
   const dotenv = has(config, 'dotenv');
-  const junit = has(config, 'junit-report');
+  const junit = has(config, 'junit-report') || junitOn(config);
   const bdd = config.pattern === 'bdd';
   const run = bdd ? 'bundle exec cucumber' : 'bundle exec rspec';
 
@@ -221,6 +223,8 @@ ${junit ? `  - task: PublishTestResults@2
       testResultsFiles: ${bdd ? "'reports/*.xml'" : 'reports/rspec.xml'}
 ` : ''}`));
   }
+  applyOptions(config, files);
+  applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs Ruby 3.2 or newer.', 'bundle install'],

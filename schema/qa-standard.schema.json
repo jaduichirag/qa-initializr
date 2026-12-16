@@ -164,6 +164,7 @@
           "@types/node",
           "@types/selenium-webdriver",
           "DotNetEnv",
+          "JunitXml.TestLogger",
           "Microsoft.NET.Test.Sdk",
           "Microsoft.Playwright",
           "NUnit",
@@ -194,6 +195,7 @@
           "pytest-rerunfailures",
           "pytest-xdist",
           "python-dotenv",
+          "requests",
           "rspec",
           "rspec_junit_formatter",
           "selenium",
@@ -213,13 +215,19 @@
       "items": {
         "enum": [
           "allure",
+          "api-tests",
           "azure-pipelines",
+          "docker",
           "dotenv",
           "github-actions",
+          "gitlab-ci",
           "html-report",
+          "jenkins",
           "junit-report",
           "parallel",
-          "retries"
+          "remote-browsers",
+          "retries",
+          "saved-login"
         ]
       }
     },

@@ -33,7 +33,7 @@ All five patterns are available in every language.
 
 - **Live versions** from npm, PyPI, Maven Central and NuGet, with the newest chosen by default.
 - **Empty framework or samples:** start blank, or add a demo site and sample tests that pass right away.
-- **Extras,** depending on the language: reports, Allure, parallel runs, retries, `.env` config, GitHub Actions and Azure Pipelines files.
+- **Extras,** depending on the language: reports, Allure, parallel runs, retries, `.env` config, a saved login, API tests, remote browsers, Docker, and files for GitHub Actions, Azure Pipelines, Jenkins and GitLab CI.
 - **Team standards:** export `qa-standard.json`, lock choices and version ranges, and check projects in CI.
 - **Test cases:** write them step by step, import them from CSV or Excel (also exports from Jira Xray, TestRail, Zephyr and Azure Test Plans), or edit the code in the page and run the tests. Each one becomes a test in your language and design pattern.
 - **Suites and folders:** tag test cases as smoke, regression or your own, sort them into folders by feature, and run one suite or folder with a click or from CI.

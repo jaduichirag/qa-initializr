@@ -1,4 +1,6 @@
 import { suitesReadme } from '../suites.ts';
+import { optionsEnv, optionsReadme } from './options.ts';
+import { pipelinesReadme } from './pipelines.ts';
 import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 
 export const demoUser = 'demo';
@@ -55,14 +57,14 @@ export function has(config: ProjectConfig, extra: string): boolean {
   return config.extras.includes(extra);
 }
 
-export function envExample(config?: ProjectConfig): string {
-  return config && !samplesOn(config) ? `# Copy this file to .env and change the values.
+export function envExample(config: ProjectConfig): string {
+  return (!samplesOn(config) ? `# Copy this file to .env and change the values.
 # The address of your app.
 BASE_URL=${yourAppUrl}
 ` : `# Copy this file to .env and change the values.
 # Leave BASE_URL empty to test the demo login page in demo-site/.
 BASE_URL=
-`;
+`) + optionsEnv(config);
 }
 
 /** Whether the project gets the demo site and the sample tests. */
@@ -125,7 +127,7 @@ interface ReadmeParts {
 export function layoutFromFiles(paths: string[]): string {
   const root: Record<string, any> = {};
   for (const path of paths) {
-    if (/^\.|README\.md$|\.gitignore$|azure-pipelines\.yml$/.test(path))
+    if (/^\.|README\.md$|\.gitignore$|azure-pipelines\.yml$|^(Jenkinsfile|Dockerfile|compose\.yaml)$/.test(path))
       continue;
     let node = root;
     // A .gitkeep file only keeps an empty folder; show the folder.
@@ -179,7 +181,7 @@ ${parts.layout.trim()}
 ${parts.pattern ? '' : `- The pages folder has one class for each page of the app (page object model). Tests use these classes and do not use locators directly.
 - The tests folder has the tests.
 `}${samplesOn(config) ? '- \`demo-site/\` has the demo page. Delete it when your tests use your own app.\n' : ''}${parts.pattern ? `\n${parts.pattern}` : ''}
-${suitesReadme(config)}${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}
+${suitesReadme(config)}${extras.length ? `\n## Extras\n\n${extras.map(e => `- **${e.label}:** ${e.description}`).join('\n')}\n` : ''}${optionsReadme(config)}${pipelinesReadme(config)}
 ## Browsers
 
 ${config.browsers.join(', ')}

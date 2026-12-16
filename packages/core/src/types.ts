@@ -22,6 +22,8 @@ export interface ExtraDef {
   /** Packages that the extra adds. Some extras only add files. */
   packages: PackageDef[];
   defaultOn: boolean;
+  /** Shown with the features also when it has packages, as the packages are only a part of it. */
+  feature?: boolean;
 }
 
 export type PatternId = 'pom' | 'data-driven' | 'keyword-driven' | 'hybrid' | 'bdd';

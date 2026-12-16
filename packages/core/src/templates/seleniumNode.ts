@@ -2,6 +2,8 @@ import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 import { nodeScreenshots } from './failureScreenshots.ts';
 import { seleniumNodePattern } from './patternsSeleniumNode.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { applyOptions } from './options.ts';
+import { applyPipelines } from './pipelines.ts';
 
 function npmPackageName(projectName: string): string {
   return projectName.toLowerCase().replace(/^[._]+/, '') || 'tests';
@@ -399,6 +401,8 @@ test-results/
     displayName: Run tests
 `));
   }
+  applyOptions(config, files);
+  applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['npm install'],

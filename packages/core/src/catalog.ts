@@ -57,6 +57,19 @@ const seleniumNodePatterns = () => allPatterns(
   [pkg('npm', 'csv-parse', '7.0.3', 'Reads CSV files of test data or keywords', true)],
   [pkg('npm', '@cucumber/cucumber', '13.3.0', 'Runs Gherkin feature files', true)]);
 
+/** Extras that every combination has. The packages are those that an extra needs in that language. */
+const commonExtras = (needs: { junit?: PackageDef[], api?: PackageDef[], selenium?: boolean } = {}): ExtraDef[] => [
+  { id: 'saved-login', label: 'Saved login', description: 'Log in once in each run, and start every test logged in.', packages: [], defaultOn: false, feature: true },
+  { id: 'api-tests', label: 'API tests', description: 'Call the API of your app: to test it, or to make the data that a test needs.', packages: needs.api ?? [], defaultOn: false, feature: true },
+  { id: 'remote-browsers', label: 'Remote browsers', description: needs.selenium
+    ? 'Run the browsers on Selenium Grid or a service such as BrowserStack, with REMOTE_URL.'
+    : 'Run the browsers on a Playwright server or a service such as BrowserStack, with REMOTE_URL.', packages: [], defaultOn: false, feature: true },
+  { id: 'docker', label: 'Docker', description: 'Run the tests in containers, with docker compose and nothing else to install.', packages: [], defaultOn: false, feature: true },
+  ...ciExtras,
+  { id: 'jenkins', label: 'Jenkins', description: 'A Jenkinsfile that runs the tests and shows their results.', packages: needs.junit ?? [], defaultOn: false, feature: true },
+  { id: 'gitlab-ci', label: 'GitLab CI', description: 'A .gitlab-ci.yml file that runs the tests on every push.', packages: needs.junit ?? [], defaultOn: false, feature: true },
+];
+
 const ciExtras: ExtraDef[] = [
   { id: 'github-actions', label: 'GitHub Actions', description: 'A workflow that runs the tests on every push and pull request.', packages: [], defaultOn: true },
   { id: 'azure-pipelines', label: 'Azure Pipelines', description: 'An azure-pipelines.yml file that runs the tests in Azure DevOps.', packages: [], defaultOn: false },
@@ -66,40 +79,40 @@ const playwrightNodeExtras = (): ExtraDef[] => [
   { id: 'retries', label: 'Retries in CI', description: 'Retry a failed test twice when it runs in CI.', packages: [], defaultOn: true },
   { id: 'allure', label: 'Allure report', description: 'Write results for an Allure report.', packages: [pkg('npm', 'allure-playwright', '3.16.0', 'Allure reporter for Playwright Test')], defaultOn: false },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('npm', 'dotenv', '18.0.10', 'Loads a .env file')], defaultOn: true },
-  ...ciExtras,
+  ...commonExtras(),
 ];
 
-const pythonExtras = (): ExtraDef[] => [
+const pythonExtras = (selenium: boolean): ExtraDef[] => [
   { id: 'html-report', label: 'HTML report', description: 'Write a single-file HTML report.', packages: [pkg('pypi', 'pytest-html', '4.2.0', 'HTML report for pytest')], defaultOn: true },
   { id: 'parallel', label: 'Parallel runs', description: 'Run tests on several CPU cores with -n auto.', packages: [pkg('pypi', 'pytest-xdist', '3.8.0', 'Parallel test runs for pytest')], defaultOn: false },
   { id: 'retries', label: 'Retries', description: 'Rerun a failed test with --reruns 2.', packages: [pkg('pypi', 'pytest-rerunfailures', '16.7', 'Reruns failed tests')], defaultOn: false },
   { id: 'allure', label: 'Allure report', description: 'Write results for an Allure report.', packages: [pkg('pypi', 'allure-pytest', '2.16.2', 'Allure plugin for pytest')], defaultOn: false },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('pypi', 'python-dotenv', '1.2.4', 'Loads a .env file')], defaultOn: true },
-  ...ciExtras,
+  ...commonExtras({ selenium, api: [pkg('pypi', 'requests', '2.34.2', 'Calls the API of the app')] }),
 ];
 
-const javaExtras = (): ExtraDef[] => [
+const javaExtras = (selenium: boolean): ExtraDef[] => [
   { id: 'parallel', label: 'Parallel runs', description: 'Run test classes at the same time with JUnit.', packages: [], defaultOn: false },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('maven', 'io.github.cdimascio:dotenv-java', '3.2.0', 'Loads a .env file')], defaultOn: true },
-  ...ciExtras,
+  ...commonExtras({ selenium, api: [pkg('maven', 'com.fasterxml.jackson.core:jackson-databind', '2.23.1', 'Reads the JSON answers of the API')] }),
 ];
 
-const csharpExtras = (): ExtraDef[] => [
+const csharpExtras = (selenium: boolean): ExtraDef[] => [
   { id: 'parallel', label: 'Parallel runs', description: 'Run test fixtures at the same time with NUnit.', packages: [], defaultOn: false },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('nuget', 'DotNetEnv', '3.2.0', 'Loads a .env file')], defaultOn: true },
-  ...ciExtras,
+  ...commonExtras({ selenium, junit: [pkg('nuget', 'JunitXml.TestLogger', '8.1.0', 'Writes results as JUnit XML, which Jenkins and GitLab show')] }),
 ];
 
 const seleniumNodeExtras = (): ExtraDef[] => [
   { id: 'retries', label: 'Retries in CI', description: 'Retry a failed test twice when it runs in CI.', packages: [], defaultOn: true },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('npm', 'dotenv', '18.0.10', 'Loads a .env file')], defaultOn: true },
-  ...ciExtras,
+  ...commonExtras({ selenium: true }),
 ];
 
 const rubyExtras = (): ExtraDef[] => [
   { id: 'junit-report', label: 'JUnit XML report', description: 'Write results as JUnit XML, which CI systems can show.', packages: [pkg('rubygems', 'rspec_junit_formatter', '0.8.0', 'JUnit XML output for RSpec')], defaultOn: false },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('rubygems', 'dotenv', '3.2.0', 'Loads a .env file')], defaultOn: true },
-  ...ciExtras,
+  ...commonExtras({ selenium: true, junit: [pkg('rubygems', 'rspec_junit_formatter', '0.8.0', 'JUnit XML output for RSpec')] }),
 ];
 
 const mavenPlugins = () => [
@@ -163,7 +176,7 @@ export const combos: Combo[] = [
       pkg('pypi', 'playwright', '1.66.0', 'Browser automation', true),
     ],
     patterns: pythonPatterns(),
-    extras: pythonExtras(),
+    extras: pythonExtras(false),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
   },
@@ -179,7 +192,7 @@ export const combos: Combo[] = [
       ...mavenPlugins(),
     ],
     patterns: javaPatterns(),
-    extras: javaExtras(),
+    extras: javaExtras(false),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
   },
@@ -195,7 +208,7 @@ export const combos: Combo[] = [
       ...nunitPackages(),
     ],
     patterns: dotnetPatterns(),
-    extras: csharpExtras(),
+    extras: csharpExtras(false),
     browsers: playwrightBrowsers,
     defaultBrowsers: ['chromium'],
   },
@@ -211,7 +224,7 @@ export const combos: Combo[] = [
       ...mavenPlugins(),
     ],
     patterns: javaPatterns(),
-    extras: javaExtras(),
+    extras: javaExtras(true),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
   },
@@ -227,7 +240,7 @@ export const combos: Combo[] = [
       pkg('pypi', 'selenium', '4.55.0', 'Browser automation; Selenium Manager gets the drivers', true),
     ],
     patterns: pythonPatterns(),
-    extras: pythonExtras(),
+    extras: pythonExtras(true),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
   },
@@ -243,7 +256,7 @@ export const combos: Combo[] = [
       ...nunitPackages(),
     ],
     patterns: dotnetPatterns(),
-    extras: csharpExtras(),
+    extras: csharpExtras(true),
     browsers: seleniumBrowsers,
     defaultBrowsers: ['chrome'],
   },

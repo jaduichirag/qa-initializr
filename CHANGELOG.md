@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### Login, API, Docker and CI in new projects
+
+Six new features for every language and design pattern. They are off until you turn them on under **Features**, and the README of the project says how to use each one.
+
+- **Saved login**: each run logs in once, with `LOGIN_USER` and `LOGIN_PASSWORD` from `.env`, and every test starts logged in. It fills in most login pages by itself. Test cases that you add later start logged in too.
+- **API tests**: an `ApiClient` that calls the API of your app, to test it or to make the data that a test needs.
+- **Remote browsers**: set `REMOTE_URL` to run the browsers on Selenium Grid, a Playwright server, or a service such as BrowserStack.
+- **Docker**: a `Dockerfile` and `compose.yaml`, so `docker compose up --build --exit-code-from tests` runs the tests with nothing else to install. Selenium gets its browser in a container of its own.
+- **Jenkins** and **GitLab CI**: a `Jenkinsfile` and a `.gitlab-ci.yml` that run the tests, show the results and keep the reports.
+
 ### A clearer Project home
 
 - Project home has four pages now: **Overview**, **Test cases**, **Suites**, and **Elements and methods**.

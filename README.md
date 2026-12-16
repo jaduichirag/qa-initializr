@@ -44,7 +44,7 @@ The extension runs the server inside VS Code on `127.0.0.1`, with a new random k
 | selenium-initializr | Java (JUnit 5 + Maven), Python (pytest), C# (NUnit + .NET), JavaScript, TypeScript (Mocha), Ruby (RSpec) |
 
 - **Live versions:** each package has a dropdown with its real versions from npm, PyPI, Maven Central, NuGet or RubyGems. The newest is chosen by default, and an older choice is marked "not latest". Without a network connection, known versions are used.
-- **Packages and features on or off:** reports, parallel runs, retries, `.env` config, and CI files for GitHub Actions and Azure Pipelines.
+- **Packages and features on or off:** reports, parallel runs, retries, `.env` config, a saved login, API tests, remote browsers, Docker, and CI files for GitHub Actions, Azure Pipelines, Jenkins and GitLab CI. See [Login, API, Docker and CI](#login-api-docker-and-ci).
 - **Page object layout:** a pages folder with a base page and a login page, two sample tests, and a small demo login page, so the tests pass right away with no network.
 - **Test cases:** write them step by step, import them from CSV or Excel, or edit the code in the page. Each one becomes a test in your language and design pattern.
 - **Preview first:** the file tree with the content of every file, and every command, before anything is written or run.
@@ -200,6 +200,20 @@ Selenium projects also get a `StepsPage` that extends `BasePage`, so the tests w
 To add test cases to an existing project, open it with **Open project** and click **Add test cases**. New files are added next to its tests; existing files are not changed, except the ones that all tests share, such as `Elements` and `Methods`. **Show the files first** lists them before anything is written.
 
 In `qa-standard.json` the test cases are the `testCases` field, so `--config` creates them without the browser too.
+
+## Login, API, Docker and CI
+
+Turn these on under **Features** when you create a project. They work in every language and design pattern, and add nothing until then. Settings with passwords and keys go in `.env`, which git ignores.
+
+| Feature | What you set | What it does |
+|---|---|---|
+| **Saved login** | `LOGIN_USER`, `LOGIN_PASSWORD`, `LOGIN_PATH` | Each run logs in once, and every test starts logged in. It fills in most login pages by itself; for another kind, such as a login with two steps, change one function. |
+| **API tests** | `API_URL`, `API_TOKEN` | An `ApiClient` for tests of the API, and to make the data that a UI test needs. |
+| **Remote browsers** | `REMOTE_URL`, `REMOTE_OPTIONS` (Selenium) | Runs the browsers on Selenium Grid, a Playwright server, or a service such as BrowserStack. |
+| **Docker** | nothing | `docker compose up --build --exit-code-from tests` runs the tests in containers. |
+| **Jenkins**, **GitLab CI** | nothing | A `Jenkinsfile` and a `.gitlab-ci.yml` that run the tests, show the results and keep the reports. |
+
+The saved login is the cookies and local storage after the login. It stays in memory, or in Playwright projects with JavaScript and TypeScript in `playwright/.auth/`, which git ignores. It does not work for logins with a one-time code, or for apps that keep the login in session storage.
 
 ## Open an existing project
 

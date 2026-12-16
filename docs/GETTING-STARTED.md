@@ -14,7 +14,7 @@ Use `npx selenium-initializr` for Selenium. The tool prints an address such as `
 
 1. Pick a **language** and a **test runner**, such as TypeScript with Playwright Test, or Java with JUnit 5.
 2. Pick a **design pattern**. *Page Object Model* is a good start.
-3. Leave the package versions as they are (the newest ones), and turn extras such as reports or CI files on or off.
+3. Leave the package versions as they are (the newest ones), and turn extras such as reports, a saved login, API tests, Docker or CI files on or off.
 4. Look at the **Files** tab: every file and its content, before anything is written.
 5. Choose a folder under **Create it in this folder** and click **Create and install**. Then click **Run tests**. The sample tests run against a small demo page that comes with the project, so they pass with no network.
 

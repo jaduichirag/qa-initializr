@@ -360,8 +360,17 @@ export function detectProject(dir: string, projectName = path.basename(dir)): De
     if (declared)
       packages[pkg.name] = declared.version && /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/.test(declared.version) ? declared.version : pkg.fallbackVersion;
   }
-  // An extra is on when all of its packages are there, or for CI extras, when its file is.
+  // An extra is on when all of its packages are there, or for those with files, when its file is.
+  const inFile = (pattern: RegExp, text?: RegExp) => files.some(f => pattern.test(f) && (!text || text.test(fs.readFileSync(path.join(dir, f), 'utf8'))));
   const extras = combo.extras.filter(extra => {
+    switch (extra.id) {
+      case 'saved-login': return inFile(/(^|\/)support\/saved_?session\.\w+$/i);
+      case 'api-tests': return inFile(/(^|\/)support\/api_?client\.\w+$/i);
+      case 'remote-browsers': return inFile(/^(conftest\.py|playwright\.config\.[jt]s)$|(^|\/)support\/(remote_?browser|browserfactory)\.\w+$/i, /REMOTE_URL/);
+      case 'docker': return inFile(/^Dockerfile$/);
+      case 'jenkins': return inFile(/^Jenkinsfile$/);
+      case 'gitlab-ci': return inFile(/^\.gitlab-ci\.yml$/);
+    }
     if (extra.packages.length)
       return extra.packages.every(p => manifest.packages.has(normalizeName(registry, p.name)));
     if (extra.id === 'github-actions')

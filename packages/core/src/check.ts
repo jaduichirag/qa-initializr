@@ -120,7 +120,8 @@ function compare(standardConfig: ProjectConfig, combo: Combo, manifest: ProjectM
 
   if (lockExtras) {
     for (const extra of combo.extras) {
-      if (standardConfig.extras.includes(extra.id))
+      // A project can use a package such as requests without the feature that has it.
+      if (standardConfig.extras.includes(extra.id) || extra.feature)
         continue;
       for (const pkg of extra.packages) {
         const declared = manifest.packages.get(normalizeName(registry, pkg.name));

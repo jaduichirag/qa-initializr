@@ -413,6 +413,105 @@ jobs:
       - name: Make a test fail, run it again, and repair it
         run: node scripts/failing-test.ts ${{ matrix.project.tool }} ${{ matrix.project.language }} out
 
+  # Creates a project of each design pattern with a saved login, API tests and remote browsers, and runs its
+  # tests against a small app with a login and an API, with browsers on this machine and on a browser server.
+  options:
+    needs: [unit, maven-cache]
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - { tool: playwright, language: typescript }
+          - { tool: playwright, language: javascript }
+          - { tool: playwright, language: python }
+          - { tool: playwright, language: java }
+          - { tool: playwright, language: csharp }
+          - { tool: selenium, language: java }
+          - { tool: selenium, language: python }
+          - { tool: selenium, language: csharp }
+          - { tool: selenium, language: javascript }
+          - { tool: selenium, language: typescript }
+          - { tool: selenium, language: ruby }
+    runs-on: ubuntu-latest
+    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }}
+    timeout-minutes: 45
+    env:
+      CI: true
+      HEADLESS: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        if: matrix.project.language == 'python'
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        if: matrix.project.language == 'java'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v4
+        if: matrix.project.language == 'java' && runner.os == 'Linux'
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
+          restore-keys: maven-${{ runner.os }}-
+      - uses: actions/setup-dotnet@v4
+        if: matrix.project.language == 'csharp'
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ruby/setup-ruby@v1
+        if: matrix.project.language == 'ruby'
+        with:
+          ruby-version: '3.4'
+      - run: npm ci
+      - name: Log in once, call the API and use remote browsers
+        run: node scripts/options-test.ts ${{ matrix.project.tool }} ${{ matrix.project.language }} out
+
+  # Creates each project with the Docker extra and runs its sample tests in containers.
+  docker:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - { tool: playwright, language: typescript }
+          - { tool: playwright, language: javascript }
+          - { tool: playwright, language: python }
+          - { tool: playwright, language: java }
+          - { tool: playwright, language: csharp }
+          - { tool: selenium, language: java }
+          - { tool: selenium, language: python }
+          - { tool: selenium, language: csharp }
+          - { tool: selenium, language: javascript }
+          - { tool: selenium, language: typescript }
+          - { tool: selenium, language: ruby }
+    runs-on: ubuntu-latest
+    name: docker ${{ matrix.project.tool }}-${{ matrix.project.language }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm run build
+      - name: Create the project and run its tests in Docker
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli=packages/${{ matrix.project.tool }}-initializr/dist/cli.js
+          node $cli --example ${{ matrix.project.language }} \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.samples=true;c.extras.push('docker','jenkins','gitlab-ci');console.log(JSON.stringify(c))})" > config.json
+          mkdir out
+          node $cli --config config.json --out out
+          cd out/*
+          docker compose up --build --exit-code-from tests
+          # The results are in this folder after the run.
+          find . -name '*.xml' -not -name pom.xml -not -path './src/*' | grep .
+
   # Adds test cases to a Selenium or Playwright project that the tool did not create, in each language, the
   # way Project home does, then compiles the project or loads its tests.
   own-project:

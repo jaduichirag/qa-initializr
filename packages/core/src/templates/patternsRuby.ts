@@ -1,6 +1,7 @@
 import type { ProjectConfig } from '../types.ts';
 import { helpers } from '../testcases.ts';
 import { has, samplesOn } from './common.ts';
+import { junitOn } from './options.ts';
 import { cucumberExpression, dataSamples, hybridSamples, keywordSamples, loginFeature, patternReadme, placeholders, sentences, type PatternPaths } from './patternShared.ts';
 import type { LanguagePattern } from './patternsPython.ts';
 
@@ -365,7 +366,7 @@ function bddFiles(config: ProjectConfig, samples: boolean): Record<string, strin
   @actions.run('${s.keyword}', ${target}, ${value})
 end`;
   }).join('\n\n');
-  const junit = has(config, 'junit-report');
+  const junit = has(config, 'junit-report') || junitOn(config);
   const files: Record<string, string> = {
     'cucumber.yml': `# Scenarios tagged @fixme have notes instead of some steps, so they do not run.
 default: --tags 'not @fixme' --format pretty${junit ? ' --format junit --out reports' : ''}

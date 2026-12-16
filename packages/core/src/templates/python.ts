@@ -2,6 +2,8 @@ import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 import { pythonScreenshots } from './failureScreenshots.ts';
 import { pythonPattern } from './patternsPython.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { applyOptions } from './options.ts';
+import { applyPipelines } from './pipelines.ts';
 
 function addopts(config: ProjectConfig): string[] {
   const opts: string[] = [];
@@ -306,6 +308,8 @@ ${uploadReport ? `  - task: PublishPipelineArtifact@1
 ` : ''}`));
   }
 
+  applyOptions(config, files);
+  applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {
     setup: [

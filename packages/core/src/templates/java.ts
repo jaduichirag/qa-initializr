@@ -2,6 +2,8 @@ import type { Combo, PlannedFile, ProjectConfig } from '../types.ts';
 import { javaScreenshots } from './failureScreenshots.ts';
 import { javaPattern } from './patternsJava.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
+import { applyOptions } from './options.ts';
+import { applyPipelines } from './pipelines.ts';
 
 const javaRoot = 'src/test/java/com/example';
 
@@ -522,6 +524,8 @@ test-results/
 `));
   }
   const factory = playwright ? 'BrowserFactory.java' : 'DriverFactory.java';
+  applyOptions(config, files);
+  applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {
     setup: ['# Needs JDK 17 or newer and Maven 3.9 or newer.', 'mvn -B test-compile'],

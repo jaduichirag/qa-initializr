@@ -9,6 +9,8 @@ interface Recipe {
   needs: string;
   /** Commands that install the packages, in a container. */
   install: string[];
+  /** A command that adds system packages the image does not have, in a container. */
+  system?: string;
   /** The command that gets the Playwright browsers and the system packages they need, in a container. */
   browsers: string | null;
   /** The command that runs the tests and writes JUnit XML. */
@@ -51,9 +53,11 @@ function recipe(config: ProjectConfig): Recipe {
       };
     case 'java':
       return {
-        image: 'maven:3.9-eclipse-temurin-21',
+        image: 'maven:3.9-eclipse-temurin-21-noble',
         needs: 'JDK 17 or newer and Maven 3.9',
         install: ['mvn -B test-compile'],
+        // The Node.js inside Playwright for Java needs this library.
+        ...(playwright ? { system: 'apt-get update && apt-get install -y libatomic1' } : {}),
         browsers: playwright ? `mvn -B exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.microsoft.playwright.CLI "-Dexec.args=install --with-deps ${browsers}"` : null,
         test: 'mvn -B test',
         junit: 'target/surefire-reports/TEST-*.xml',
@@ -184,7 +188,7 @@ ${selenium ? `  # The browser runs in a container of its own, next to the tests.
   variables:
     REMOTE_URL: http://browser:4444
 ` : ''}  script:
-${[...r.install, ...(r.browsers ? [r.browsers] : []), r.test].map(command).join('\n')}
+${[...(r.system ? [r.system] : []), ...r.install, ...(r.browsers ? [r.browsers] : []), r.test].map(command).join('\n')}
   artifacts:
     when: always
     expire_in: 14 days
@@ -213,6 +217,7 @@ function dockerfile(config: ProjectConfig): string {
     `FROM ${r.image}`,
     'WORKDIR /tests',
     'ENV CI=true',
+    ...(r.system ? [`RUN ${r.system}`] : []),
     `COPY ${packages[config.language]} ./`,
     ...first.map(c => `RUN ${c}`),
     ...(r.browsers && !browsersLate ? [`RUN ${r.browsers}`] : []),

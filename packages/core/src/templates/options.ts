@@ -1268,7 +1268,7 @@ end
 
 /**
  * Tests in Java and C# for Playwright open a browser context themselves. With a saved login, they get it
- * from SavedSession. Used for the templates, and for test cases that are added later.
+ * from SavedSession, and C# tests close only what was opened. Used for the templates, and for test cases that are added later.
  */
 export function contextFromSession(language: ProjectConfig['language'], content: string): string {
   if (language === 'java') {
@@ -1276,14 +1276,29 @@ export function contextFromSession(language: ProjectConfig['language'], content:
     return changed === content ? content
       : changed.replace('import com.example.support.BrowserFactory;\n', 'import com.example.support.BrowserFactory;\nimport com.example.support.SavedSession;\n');
   }
-  return content.replace(/await ([\w.]+)\.NewContextAsync\(new\(\) \{ BaseURL = Settings\.BaseUrl \}\)/g, 'await SavedSession.NewContextAsync($1)');
+  return content
+    .replace(/await ([\w.]+)\.NewContextAsync\(new\(\) \{ BaseURL = Settings\.BaseUrl \}\)/g, 'await SavedSession.NewContextAsync($1)')
+    // When the login fails there is nothing to close. Without this, a second error hides the reason.
+    .replace('        await Screenshots.SaveOnFailureAsync(_context);\n        await _context.CloseAsync();\n', `        // There is no page when the login did not work.
+        if (_context is not null)
+        {
+            await Screenshots.SaveOnFailureAsync(_context);
+            await _context.CloseAsync();
+        }
+`)
+    .replace('        Screenshots.SaveOnFailure(_driver);\n        _driver.Quit();\n', `        // There is no browser when the login did not work.
+        if (_driver is null)
+            return;
+        Screenshots.SaveOnFailure(_driver);
+        _driver.Quit();
+`);
 }
 
-/** The file of the saved login in Playwright projects whose tests open a context themselves, or null. */
+/** The file of the saved login in projects whose tests need contextFromSession, or null. */
 export function sessionFileOf(config: ProjectConfig): string | null {
-  if (config.framework !== 'playwright')
-    return null;
-  return config.language === 'java' ? `${javaSupport}/SavedSession.java` : config.language === 'csharp' ? 'Support/SavedSession.cs' : null;
+  if (config.language === 'csharp')
+    return 'Support/SavedSession.cs';
+  return config.language === 'java' && config.framework === 'playwright' ? `${javaSupport}/SavedSession.java` : null;
 }
 
 export function applyOptions(config: ProjectConfig, files: PlannedFile[]): void {
@@ -1590,7 +1605,7 @@ def api(base_url) -> ApiClient:
       add('Support/ApiClient.cs', dotnetApi);
   }
 
-  // Tests in Java and C# open their own context.
+  // Tests in Java and C# open and close the browser themselves.
   if (login && sessionFileOf(config)) {
     for (const file of files) {
       if (file.path !== sessionFileOf(config))

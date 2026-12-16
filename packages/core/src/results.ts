@@ -91,7 +91,7 @@ function maven(text: string): Partial<TestResults> {
 
 function dotnet(text: string): Partial<TestResults> {
   const failures = [...text.matchAll(/^\s*Failed (\S.*?) \[[^\]]*\]\s*$(?:\s*Error Message:\s*$\s*(.*)$)?/gm)].map(m => ({ name: m[1], message: firstLine(m[2]) }));
-  const vstest = lastMatch(text, /(?:Passed|Failed)!\s*-\s*Failed:\s*(\d+), Passed:\s*(\d+), Skipped:\s*(\d+), Total:\s*(\d+)(?:, Duration:\s*(.+?))?(?:\s+-|$)/gm);
+  const vstest = lastMatch(text, /(?:Passed|Failed|Skipped)!\s*-\s*Failed:\s*(\d+), Passed:\s*(\d+), Skipped:\s*(\d+), Total:\s*(\d+)(?:, Duration:\s*(.+?))?(?:\s+-|$)/gm);
   if (vstest)
     return { failed: Number(vstest[1]), passed: Number(vstest[2]), skipped: Number(vstest[3]), flaky: 0, failures, duration: vstest[5]?.trim() ?? null };
   // Microsoft.Testing.Platform: "Test summary: total: 5, failed: 1, succeeded: 4, skipped: 0, duration: 2s"

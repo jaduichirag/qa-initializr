@@ -3949,7 +3949,7 @@ function testCaseFilesWith(config: ProjectConfig, combo: Combo, testCases: TestC
       }
     }
   };
-  // With a saved login, Playwright tests in Java and C# get their browser context from it.
+  // With a saved login, tests in Java and C# open and close the browser in another way.
   const session = own ? null : sessionFileOf(config);
   const savedLogin = session !== null && existing(session) !== null;
   const add = (path: string, content: string) =>

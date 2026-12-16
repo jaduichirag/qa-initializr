@@ -20,7 +20,7 @@ body:
     attributes:
       label: Version
       description: It is at the top of the page, under the name of the tool.
-      placeholder: 0.6.1
+      placeholder: 0.7.0
     validations:
       required: true
   - type: dropdown

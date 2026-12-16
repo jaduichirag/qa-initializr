@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0
+
+- **Pages in the project home**: Overview, Test cases, Suites, and Elements and methods. Search the test cases, filter them by suite and folder, and run what is listed.
+- **Suites and folders**: give test cases tags such as `smoke`, and run one suite or one folder.
+- **A file for each test case** in `qa-testcases/`, so teams get fewer git conflicts. The first change in an older project splits its file; after that, everybody in the team needs this version or newer.
+- **Update the tests** when a named element or a method changed.
+- The new step **For each page** goes through all pages of a list or table.
+- New projects can have a **saved login**, **API tests**, **remote browsers**, **Docker**, and files for **Jenkins** and **GitLab CI**. Turn them on under **Features**.
+- Closing the test case editor right after a change of an element or a method keeps that change.
+
 ## 0.4.0
 
 - **QA Initializr in the sidebar**: click its icon in the Activity Bar for buttons that create a test project, open the project home, get a project from Git or a folder, and check it against the team standard.

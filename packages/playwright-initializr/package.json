@@ -1,6 +1,6 @@
 {
   "name": "playwright-initializr",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "description": "Visual setup tool for Playwright test projects in TypeScript, JavaScript, Python, Java and C#: design patterns (POM, data-driven, keyword-driven, hybrid, BDD), live package versions, team standards and Git import",
   "license": "MIT",
   "author": "Chirag Panchal",

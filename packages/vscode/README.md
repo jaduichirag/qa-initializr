@@ -29,7 +29,7 @@ The status bar shows the result of the last run, such as `2 failed, 10 passed`. 
 
 Test files in the project home open in the VS Code editor.
 
-In **Add test cases**, pick elements from a page of your app, record test cases by using the page, give a test case rows of test data, and check that saved elements are still found. The test cases you write stay listed in the project home, where you can run one, edit its steps or delete it. After a run, each failed test says the step it stopped at (not in Selenium JavaScript and TypeScript).
+In **Add test cases**, pick elements from a page of your app, record test cases by using the page, give a test case rows of test data, and check that saved elements are still found. The test cases you write stay listed in the project home, where you can search them, run one, a suite or a folder, edit the steps or delete a test case. After a run, each failed test says the step it stopped at (not in Selenium JavaScript and TypeScript).
 
 ## Good to know
 

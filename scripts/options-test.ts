@@ -211,6 +211,9 @@ async function checkPattern(pattern: PatternId, remoteUrl: string) {
   check('a wrong password fails the tests', !wrong?.passed, wrong);
   check('a wrong password is tried once', wrongLogins === 1, wrongLogins);
   check('the output says what to check', log.slice(before).includes('Check LOGIN_USER, LOGIN_PASSWORD and LOGIN_PATH'), '');
+  // In C#, an error in TearDown makes the message of the test "Multiple failures or warnings in test:".
+  if (language === 'csharp')
+    check('the message of the failed test says the reason', !!wrong?.failures.length && wrong.failures.every(f => f.message.includes('LOGIN_USER')), wrong);
 
   // JUnit XML for Jenkins and GitLab.
   if (language === 'typescript' || language === 'javascript' || language === 'ruby') {

@@ -2,7 +2,7 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
-## Unreleased
+## 0.7.0
 
 ### Login, API, Docker and CI in new projects
 
@@ -44,6 +44,7 @@ Six new features for every language and design pattern. They are off until you t
 - The editor shows a file again when the tool wrote it, such as after **Edit** of its test case.
 - **Import CSV or Excel** keeps the data rows of a test case. They were lost before.
 - In your own C# projects, a new test no longer copies the categories of the other tests.
+- In C# projects, **Last run** shows a run in which every test was skipped. It showed no result before.
 - The hint after a failed run no longer blames the network when the output only has an error such as `FileNotFoundError` or `ModuleNotFoundError`. When Windows Smart App Control blocked a program, such as Selenium Manager, the hint says so.
 
 ## 0.6.1

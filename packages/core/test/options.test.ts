@@ -95,6 +95,21 @@ describe('saved login, API tests, remote browsers and pipelines', () => {
     }
   });
 
+  it('shows only the reason when the login fails in C#', () => {
+    const testCases = [{ title: 'Later', steps: [{ action: 'open' as const, value: 'x' }] }];
+    for (const combo of combos.filter(c => c.language === 'csharp')) {
+      for (const { id: pattern } of combo.patterns) {
+        const { config, files } = project(combo, ['saved-login'], { pattern: pattern as PatternId });
+        const later = testCaseFiles(config, combo, testCases, p => files.get(p) ?? null).files.map(f => [f.path, f.content] as const);
+        const closing = [...files, ...later].filter(([, content]) => /SaveOnFailure(Async)?\(_/.test(content));
+        if (pattern !== 'bdd')
+          assert.ok(closing.length, `${combo.id} ${pattern}`);
+        for (const [file, content] of closing)
+          assert.match(content, /if \(_(context is not|driver is) null\)/, `${combo.id} ${pattern} ${file}`);
+      }
+    }
+  });
+
   it('runs Selenium in Docker and GitLab CI in a browser container', () => {
     const combo = combos.find(c => c.id === 'selenium-java')!;
     const one = project(combo, ['docker', 'gitlab-ci']).files;
@@ -103,6 +118,14 @@ describe('saved login, API tests, remote browsers and pipelines', () => {
     assert.match(find(one, /DriverFactory/)!, /RemoteBrowser\.isOn\(\)/);
     const two = project(combo, ['docker'], { browsers: ['chrome', 'firefox'] }).files;
     assert.match(two.get('compose.yaml')!, /image: selenium\/standalone-all-browsers:4\n/);
+  });
+
+  it('adds the library that Playwright for Java needs in its container', () => {
+    for (const combo of combos) {
+      const { files } = project(combo, ['docker', 'gitlab-ci']);
+      for (const file of ['Dockerfile', '.gitlab-ci.yml'])
+        assert.equal(files.get(file)!.includes('libatomic1'), combo.id === 'playwright-java', `${combo.id} ${file}`);
+    }
   });
 
   it('a standard without API tests allows the requests package', () => {

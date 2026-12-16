@@ -346,6 +346,8 @@ The tool starts a small server on `127.0.0.1` only and opens your browser. Every
 | v0.3 | Check mode for CI, update to a new standard, Project home, VS Code extension |
 | v0.4 | Named elements and methods, element picker, page scan, recorder, element check, test data tables, results by step, projects of your own (Selenium Java and Python) |
 | v0.5 | Design patterns in every language; projects of your own in every language, Playwright too; recording hover, drag and upload; the team standard check in the VS Code Problems panel |
+| v0.6 | Change saved test cases, run one test or only the failed ones, screenshots of failed tests |
+| v0.7 | Project home with pages for test cases and suites, a file for each test case, steps for all pages of a list, saved login, API tests, remote browsers, Docker, Jenkins and GitLab CI |
 
 ## Development
 
@@ -366,8 +368,8 @@ Both tools are published as separate packages; `packages/core` is bundled into e
 A tag publishes both. Raise `version` in both `packages/*-initializr/package.json` files, add the version to `CHANGELOG.md`, commit, then push a tag with the same version:
 
 ```
-git tag v0.6.1
-git push origin v0.6.1
+git tag v0.7.0
+git push origin v0.7.0
 ```
 
 The `release` workflow checks that the tag matches both versions, runs the typecheck, build and tests, and stages both packages on npm with trusted publishing, so no npm token is stored in the repository. A staged version goes live only when you approve it: on npmjs.com, or with `npm stage list` and `npm stage approve <stage-id>`, with your 2FA code. Do not reject a version to stage it again: npm does not take the same number twice, so raise the version instead. It needs a one-time setting on npmjs.com for each package: **Settings > Trusted publishing > GitHub Actions**, with the owner `jaduichirag`, the repository `qa-initializr`, the workflow `release.yml` and the environment `npm`.

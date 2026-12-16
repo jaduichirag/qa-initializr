@@ -121,6 +121,8 @@ Failed!  - Failed:     1, Passed:     3, Skipped:     1, Total:     5, Duration:
     const r = parseResults(vstest, 'dotnet')!;
     assert.deepEqual([r.passed, r.failed, r.skipped, r.duration], [3, 1, 1, '4 s']);
     assert.deepEqual(r.failures, [{ name: 'LogInWithTheRightPassword', message: 'Expected: True' }]);
+    const skipped = parseResults('Skipped! - Failed:     0, Passed:     0, Skipped:     1, Total:     1, Duration: 11 ms - my-tests.dll (net10.0)', 'dotnet')!;
+    assert.deepEqual([skipped.passed, skipped.failed, skipped.skipped], [0, 0, 1]);
     const mtp = parseResults('Test summary: total: 6, failed: 0, succeeded: 6, skipped: 0, duration: 3s', 'dotnet')!;
     assert.deepEqual([mtp.passed, mtp.failed, mtp.duration], [6, 0, '3s']);
   });

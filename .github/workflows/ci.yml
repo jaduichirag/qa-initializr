@@ -420,6 +420,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         project:
           - { tool: playwright, language: typescript }
           - { tool: playwright, language: javascript }
@@ -432,8 +433,12 @@ jobs:
           - { tool: selenium, language: javascript }
           - { tool: selenium, language: typescript }
           - { tool: selenium, language: ruby }
-    runs-on: ubuntu-latest
-    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }}
+        # macOS jobs wait long for a computer, so there is one for each tool.
+        include:
+          - { os: macos-latest, project: { tool: playwright, language: typescript } }
+          - { os: macos-latest, project: { tool: selenium, language: python } }
+    runs-on: ${{ matrix.os }}
+    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }}${{ matrix.os == 'macos-latest' && ' (macos-latest)' || '' }}
     timeout-minutes: 45
     env:
       CI: true

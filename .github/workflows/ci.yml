@@ -77,6 +77,11 @@ jobs:
               (cd "$dir"/* && mvn -q -B test -Dmaven.test.failure.ignore=true)
             done
           done
+          dir="$RUNNER_TEMP/maven/selenide"
+          mkdir -p "$dir"
+          node packages/selenium-initializr/dist/cli.js --example java \
+            | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.extras.push('selenide');console.log(JSON.stringify(c))})" > "$dir.json"
+          node packages/selenium-initializr/dist/cli.js --config "$dir.json" --out "$dir" --install
           for language in java playwright-java; do
             node scripts/own-sample.ts $language "own-$language"
             (cd "own-$language" && mvn -q -B test-compile)
@@ -355,6 +360,58 @@ jobs:
             ruby) bundle exec rspec ;;
           esac
 
+  # Selenium Java projects with the Selenide option: each design pattern in three browsers, with test classes
+  # at the same time, and the test cases of the fixtures. Then the same without samples, which only compiles.
+  selenide:
+    needs: [unit, maven-cache]
+    strategy:
+      fail-fast: false
+      matrix:
+        pattern: [pom, data-driven, keyword-driven, hybrid, bdd]
+    runs-on: ubuntu-latest
+    name: selenium-java selenide ${{ matrix.pattern }}
+    env:
+      CI: true
+      HEADLESS: true
+      PATTERN: ${{ matrix.pattern }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
+          restore-keys: maven-${{ runner.os }}-
+      - run: npm ci
+      - run: npm run build
+      - name: Create the projects, run the tests of one and compile the other
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="node packages/selenium-initializr/dist/cli.js"
+          $cli --example java | node -e "
+            let s = '';
+            process.stdin.on('data', d => s += d).on('end', () => {
+              const fs = require('fs');
+              const c = JSON.parse(s);
+              c.pattern = process.env.PATTERN;
+              c.extras.push('selenide', 'parallel');
+              c.browsers = ['chrome', 'firefox', 'edge'];
+              fs.writeFileSync('empty.json', JSON.stringify({ ...c, samples: false }));
+              c.testCases = require('./packages/core/test/fixtures/demo-test-cases.json');
+              Object.assign(c, require('./packages/core/test/fixtures/demo-library.json'));
+              fs.writeFileSync('config.json', JSON.stringify(c));
+            })"
+          mkdir out empty
+          $cli --config empty.json --out empty --install
+          $cli --config config.json --out out --test
+
   # Creates a project of each design pattern with a test that fails on purpose, and checks what Project home
   # does then: the screenshot, running only the failed tests or one test, and changing the test so that it
   # passes. The job itself passes when all of that works.
@@ -375,10 +432,12 @@ jobs:
           - { tool: selenium, language: javascript }
           - { tool: selenium, language: typescript }
           - { tool: selenium, language: ruby }
+          - { tool: selenium, language: java, extra: selenide }
     runs-on: ubuntu-latest
-    name: failing test ${{ matrix.project.tool }}-${{ matrix.project.language }}
+    name: failing test ${{ matrix.project.tool }}-${{ matrix.project.language }}${{ matrix.project.extra && format(' {0}', matrix.project.extra) || '' }}
     timeout-minutes: 45
     env:
+      QA_EXTRA: ${{ matrix.project.extra }}
       CI: true
       HEADLESS: true
     steps:
@@ -433,14 +492,16 @@ jobs:
           - { tool: selenium, language: javascript }
           - { tool: selenium, language: typescript }
           - { tool: selenium, language: ruby }
+          - { tool: selenium, language: java, extra: selenide }
         # macOS jobs wait long for a computer, so there is one for each tool.
         include:
           - { os: macos-latest, project: { tool: playwright, language: typescript } }
           - { os: macos-latest, project: { tool: selenium, language: python } }
     runs-on: ${{ matrix.os }}
-    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }}${{ matrix.os == 'macos-latest' && ' (macos-latest)' || '' }}
+    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }}${{ matrix.project.extra && format(' {0}', matrix.project.extra) || '' }}${{ matrix.os == 'macos-latest' && ' (macos-latest)' || '' }}
     timeout-minutes: 45
     env:
+      QA_EXTRA: ${{ matrix.project.extra }}
       CI: true
       HEADLESS: true
     steps:

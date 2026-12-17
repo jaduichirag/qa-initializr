@@ -1,5 +1,6 @@
 import { dotnetScreenshots } from './templates/failureScreenshots.ts';
 import { contextFromSession, sessionFileOf } from './templates/options.ts';
+import { selenideStepsPage, selenideTest } from './templates/selenide.ts';
 import { fitFolder, folderFor, inFolder, readFolder, readTags, registerMarkers } from './suites.ts';
 import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
 
@@ -3054,6 +3055,7 @@ const nextPageExtras = {
 };
 
 export const helpers = {
+  selenideJava: selenideStepsPage(nextPageAbout, dq(isDisabledScript), dq(pageTextScript)),
   seleniumJava: `package com.example.pages;
 
 import org.openqa.selenium.By;
@@ -4313,12 +4315,15 @@ ${writeSteps(steps, { lang: 'cs', condition: pwCondition('cs', '_page', roots), 
 
   // ---------- Selenium ----------
   if (config.language === 'java') {
-    helper('src/test/java/com/example/pages/StepsPage.java', helpers.seleniumJava, { has: /\bswitchToFirstTab\s*\(/, snippet: helperExtras.seleniumJava, nextPage: nextPageExtras.seleniumJava, at: 'class-end' });
+    const pages = 'src/test/java/com/example/pages';
+    // The project's own page objects say whether it uses Selenide.
+    const selenide = /com\.codeborne\.selenide/.test(existing(`${pages}/BasePage.java`) ?? '');
+    helper(`${pages}/StepsPage.java`, selenide ? helpers.selenideJava : helpers.seleniumJava, selenide ? undefined : { has: /\bswitchToFirstTab\s*\(/, snippet: helperExtras.seleniumJava, nextPage: nextPageExtras.seleniumJava, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => inFolder('src/test/java/com/example/tests', folderOf(testCase), `${pascalOf(testCase.title)}${n}Test.java`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.java'.length);
       const usesAssert = testCase.steps.some(s => s.action.startsWith('expect'));
-      add(path, `package com.example.tests;
+      const test = `package com.example.tests;
 ${usesAssert ? '\nimport static org.junit.jupiter.api.Assertions.assertTrue;\n' : ''}
 ${libraryUse(testCase.steps).elements ? 'import com.example.pages.Elements;\n' : ''}${libraryUse(testCase.steps).methods ? 'import com.example.pages.Methods;\n' : ''}import com.example.pages.StepsPage;
 import com.example.support.DriverFactory;
@@ -4346,7 +4351,8 @@ ${hasNotes(testCase) ? `\n  @Disabled(${dq(needsCodeReason)})` : ''}
 ${writeSteps(testCase.steps, { lang: 'java', condition: seCondition('java'), nextPage: seNextPage('java'), step: (step, scope) => commented(step, seStep('java', step, scope), '//') }, '    ')}
   }
 }
-`);
+`;
+      add(path, selenide ? selenideTest(path, test) : test);
     }
     return { files, notes };
   }

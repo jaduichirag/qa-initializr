@@ -173,6 +173,7 @@
           "Selenium.WebDriver",
           "allure-playwright",
           "allure-pytest",
+          "com.codeborne:selenide",
           "com.fasterxml.jackson.core:jackson-databind",
           "com.microsoft.playwright:playwright",
           "csv",
@@ -227,7 +228,8 @@
           "parallel",
           "remote-browsers",
           "retries",
-          "saved-login"
+          "saved-login",
+          "selenide"
         ]
       }
     },

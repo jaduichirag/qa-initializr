@@ -4,6 +4,8 @@ import { javaPattern } from './patternsJava.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 import { applyOptions } from './options.ts';
 import { applyPipelines } from './pipelines.ts';
+import { applySelenide, usesSelenide } from './selenide.ts';
+import { helpers } from '../testcases.ts';
 
 const javaRoot = 'src/test/java/com/example';
 
@@ -14,6 +16,7 @@ function artifactId(projectName: string): string {
 function pom(config: ProjectConfig): string {
   const v = (name: string) => config.packages[name];
   const dotenv = has(config, 'dotenv');
+  const selenide = usesSelenide(config);
   const playwright = config.framework === 'playwright';
   const main = playwright
     ? { group: 'com.microsoft.playwright', artifact: 'playwright', property: 'playwright.version', version: v('com.microsoft.playwright:playwright') }
@@ -32,7 +35,7 @@ function pom(config: ProjectConfig): string {
     <maven.compiler.release>17</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <${main.property}>${main.version}</${main.property}>
-    <junit.version>${v('org.junit.jupiter:junit-jupiter')}</junit.version>
+${selenide ? `    <selenide.version>${v('com.codeborne:selenide')}</selenide.version>\n` : ''}    <junit.version>${v('org.junit.jupiter:junit-jupiter')}</junit.version>
 ${dotenv ? `    <dotenv.version>${v('io.github.cdimascio:dotenv-java')}</dotenv.version>\n` : ''}${patternPackages(config).map(p => `    <${p.property}>${p.version}</${p.property}>\n`).join('')}  </properties>
 
   <dependencies>
@@ -42,7 +45,13 @@ ${dotenv ? `    <dotenv.version>${v('io.github.cdimascio:dotenv-java')}</dotenv.
       <version>\${${main.property}}</version>
       <scope>test</scope>
     </dependency>
-    <dependency>
+${selenide ? `    <dependency>
+      <groupId>com.codeborne</groupId>
+      <artifactId>selenide</artifactId>
+      <version>\${selenide.version}</version>
+      <scope>test</scope>
+    </dependency>
+` : ''}    <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
       <version>\${junit.version}</version>
@@ -525,6 +534,7 @@ test-results/
   }
   const factory = playwright ? 'BrowserFactory.java' : 'DriverFactory.java';
   applyOptions(config, files);
+  applySelenide(config, files, helpers.selenideJava);
   applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {

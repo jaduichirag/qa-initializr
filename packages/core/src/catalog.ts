@@ -92,6 +92,7 @@ const pythonExtras = (selenium: boolean): ExtraDef[] => [
 ];
 
 const javaExtras = (selenium: boolean): ExtraDef[] => [
+  ...(selenium ? [{ id: 'selenide', label: 'Selenide', description: 'Write page objects and checks with Selenide, which waits for elements by itself.', packages: [pkg('maven', 'com.codeborne:selenide', '7.19.3', 'Shorter Selenium code in Java: waits by itself, and saves the page when a check fails')], defaultOn: false }] : []),
   { id: 'parallel', label: 'Parallel runs', description: 'Run test classes at the same time with JUnit.', packages: [], defaultOn: false },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('maven', 'io.github.cdimascio:dotenv-java', '3.2.0', 'Loads a .env file')], defaultOn: true },
   ...commonExtras({ selenium, api: [pkg('maven', 'com.fasterxml.jackson.core:jackson-databind', '2.23.1', 'Reads the JSON answers of the API')] }),

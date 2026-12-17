@@ -2,6 +2,14 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
+## Unreleased
+
+### Selenide for Selenium Java
+
+- A new option for Selenium Java: turn on **com.codeborne:selenide** in the list of packages, and the page objects, checks and steps of the new project use [Selenide](https://selenide.org/). It works with all five design patterns, parallel runs, the saved login, API tests and remote browsers, and it is off by default.
+- Test cases that you write or record, and those that you add or change later, use it too.
+- The README says how this tool differs from Selenide, Atata and Nightwatch, and when each of them is the better choice.
+
 ## 0.7.0
 
 ### Login, API, Docker and CI in new projects

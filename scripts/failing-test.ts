@@ -2,10 +2,11 @@
 // home shows and does then: the screenshot of the page, running only the failed tests, running one
 // test, running a suite, and changing the test case so that it passes. For CI:
 //   node scripts/failing-test.ts <playwright|selenium> <language> <folder> [pattern]
+// With QA_EXTRA=selenide, the projects have that extra too.
 import fs from 'node:fs';
 import path from 'node:path';
 import { combos } from '../packages/core/src/catalog.ts';
-import { defaultConfig } from '../packages/core/src/config.ts';
+import { activePackages, defaultConfig } from '../packages/core/src/config.ts';
 import type { TestResults } from '../packages/core/src/results.ts';
 import { startServer } from '../packages/core/src/server.ts';
 import type { PatternId, TestCase } from '../packages/core/src/types.ts';
@@ -14,6 +15,7 @@ const [framework, language, folder, onlyPattern] = process.argv.slice(2);
 const combo = combos.find(c => c.framework === framework && c.language === language);
 if (!combo || !folder)
   throw new Error('Usage: node scripts/failing-test.ts <playwright|selenium> <language> <folder> [pattern]');
+const extra = process.env.QA_EXTRA ? [process.env.QA_EXTRA] : [];
 const root = path.resolve(folder);
 fs.mkdirSync(root, { recursive: true });
 // The generated Selenium projects show the browser without this.
@@ -78,8 +80,9 @@ async function checkPattern(pattern: PatternId) {
   const counts = (r: TestResults | null) => r && [r.passed, r.failed];
   const is = (r: TestResults | null, passed: number, failed: number) => r?.passed === passed && r.failed === failed;
 
-  const config = { ...defaultConfig(combo!), samples: true, pattern, projectName: pattern, browsers: [combo!.framework === 'playwright' ? 'chromium' : 'chrome'], testCases: [good, bad, pages] };
-  for (const p of combo!.patterns.find(x => x.id === pattern)!.packages)
+  const defaults = defaultConfig(combo!);
+  const config = { ...defaults, extras: [...defaults.extras, ...extra], samples: true, pattern, projectName: pattern, browsers: [combo!.framework === 'playwright' ? 'chromium' : 'chrome'], testCases: [good, bad, pages] };
+  for (const p of activePackages(combo!, config.extras, pattern))
     config.packages[p.name] ??= p.fallbackVersion;
   const { projectDir } = await json('/api/create', { config, parentDir: root });
 

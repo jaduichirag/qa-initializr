@@ -63,7 +63,7 @@ Those frameworks, and Playwright itself, have starter projects too. Use this gui
 
 | You want | Use |
 |---|---|
-| Shorter Selenium tests in Java, with waits and failure screenshots built in | Selenide |
+| Shorter Selenium tests in Java, with waits and failure screenshots built in | Selenide, on its own or as the [option for Selenium Java](#selenide-for-java) |
 | Fluent page objects and ready-made components in C# | Atata |
 | One framework with its own test runner for JavaScript or TypeScript | Nightwatch |
 | Only a basic Playwright project in TypeScript or JavaScript | `npm init playwright@latest` |
@@ -71,7 +71,7 @@ Those frameworks, and Playwright itself, have starter projects too. Use this gui
 | To see every file before it is created, and to write or record test cases that become plain code | qa-initializr |
 | One setup for many teams, and a check that each project still follows it | qa-initializr, with a [team standard](#team-standards) |
 
-**What it does not do:** new projects use Playwright or Selenium directly. There is no option for Selenide, Atata or Nightwatch today.
+**What it does not do:** there is no option for Atata or Nightwatch. Except for the Selenide option, new projects use Playwright or Selenium directly.
 
 ## Design patterns
 
@@ -96,6 +96,17 @@ All five are available in every language, for Playwright and Selenium. Each lang
 | Ruby | the csv gem | Cucumber (`bundle exec cucumber`) |
 
 Keyword-driven tables and BDD steps share one list of keywords in every language, so the same CSV table or feature file runs anywhere. Test cases that you write in the page are added in the project's pattern too: a data file with a test that reads it, a keyword table, or a scenario. In `qa-standard.json` the choice is the `pattern` field, and a team standard can lock it.
+
+## Selenide for Java
+
+*From version 0.8.* Selenium Java projects can use [Selenide](https://selenide.org/). Turn on **com.codeborne:selenide** in the list of packages, or add `"selenide"` to `extras` in `qa-standard.json`. It is off by default, and works with all five design patterns.
+
+- **Page objects** have Selenide elements, such as `$("#username")`, and need no `WebDriver`. **Tests** check them with `shouldHave(text("Welcome"))`.
+- **Test cases** that you write or record still call the steps of `StepsPage`, such as `steps.clickOn(...)`. That class uses Selenide, so a failed check says what the page shows.
+- **Browsers** still come from `DriverFactory`, so running in several browsers, parallel runs, the saved login and remote browsers work as they do without Selenide.
+- **Settings**, such as how long to wait, are in `src/test/resources/selenide.properties`. When a check fails, Selenide saves a screenshot and the HTML of the page in `test-results/selenide/`.
+
+The option is for new projects. To use Selenide in a project that has only Selenium, create a new one and move your tests.
 
 ## Empty framework or samples
 

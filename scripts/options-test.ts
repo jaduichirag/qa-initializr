@@ -1,6 +1,7 @@
 // Creates a project of each design pattern with a saved login, API tests and remote browsers, and runs its
 // tests against a small app with a login and an API. For CI:
 //   node scripts/options-test.ts <playwright|selenium> <language> <folder> [pattern]
+// With QA_EXTRA=selenide, the projects have that extra too.
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -169,7 +170,7 @@ async function checkPattern(pattern: PatternId, remoteUrl: string) {
   };
   // pytest counts the tests that are not in the suite as skipped.
   const is = (r: TestResults | null, passed: number, failed: number) => r?.passed === passed && r.failed === failed;
-  const extras = combo!.extras.filter(e => ['dotenv', 'saved-login', 'api-tests', 'remote-browsers', 'jenkins', 'gitlab-ci', 'docker'].includes(e.id)).map(e => e.id);
+  const extras = combo!.extras.filter(e => ['dotenv', 'saved-login', 'api-tests', 'remote-browsers', 'jenkins', 'gitlab-ci', 'docker', process.env.QA_EXTRA].includes(e.id)).map(e => e.id);
   const config: ProjectConfig = { ...defaultConfig(combo!), samples: true, pattern, projectName: pattern, extras, browsers: [combo!.framework === 'playwright' ? 'chromium' : 'chrome'], testCases: [account('Account one'), account('Account two')] };
   for (const p of activePackages(combo!, extras, pattern))
     config.packages[p.name] ??= p.fallbackVersion;

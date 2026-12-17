@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Atata for Selenium C#
+
+- A new option for Selenium C#: turn on **Atata** in the list of packages, and the page objects, checks and steps of the new project use [Atata](https://atata.io/). It works with the same patterns and options as Selenide for Java below, and it is off by default.
+
 ### Selenide for Selenium Java
 
 - A new option for Selenium Java: turn on **com.codeborne:selenide** in the list of packages, and the page objects, checks and steps of the new project use [Selenide](https://selenide.org/). It works with all five design patterns, parallel runs, the saved login, API tests and remote browsers, and it is off by default.

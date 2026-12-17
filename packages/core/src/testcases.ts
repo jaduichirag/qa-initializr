@@ -1,5 +1,6 @@
 import { dotnetScreenshots } from './templates/failureScreenshots.ts';
 import { contextFromSession, sessionFileOf } from './templates/options.ts';
+import { atataStepsPage, atataTest } from './templates/atata.ts';
 import { selenideStepsPage, selenideTest } from './templates/selenide.ts';
 import { fitFolder, folderFor, inFolder, readFolder, readTags, registerMarkers } from './suites.ts';
 import type { Combo, PlannedFile, ProjectConfig } from './types.ts';
@@ -3055,6 +3056,7 @@ const nextPageExtras = {
 };
 
 export const helpers = {
+  atataCsharp: atataStepsPage(nextPageAbout, dq(isDisabledScript), dq(pageTextScript)),
   selenideJava: selenideStepsPage(nextPageAbout, dq(isDisabledScript), dq(pageTextScript)),
   seleniumJava: `package com.example.pages;
 
@@ -4375,11 +4377,13 @@ ${writeSteps(testCase.steps, { lang: 'py', condition: seCondition('py'), nextPag
   }
 
   if (config.language === 'csharp') {
-    helper('Pages/StepsPage.cs', helpers.seleniumCsharp, { has: /\bSwitchToFirstTab\s*\(/, snippet: helperExtras.seleniumCsharp, nextPage: nextPageExtras.seleniumCsharp, at: 'class-end' });
+    // The project's own page objects say whether it uses Atata.
+    const atata = /^using Atata;/m.test(existing('Pages/BasePage.cs') ?? '');
+    helper('Pages/StepsPage.cs', atata ? helpers.atataCsharp : helpers.seleniumCsharp, atata ? undefined : { has: /\bSwitchToFirstTab\s*\(/, snippet: helperExtras.seleniumCsharp, nextPage: nextPageExtras.seleniumCsharp, at: 'class-end' });
     for (const testCase of testCases) {
       const path = free(n => inFolder('Tests', folderOf(testCase), `${pascalOf(testCase.title)}${n}Tests.cs`));
       const className = path.slice(path.lastIndexOf('/') + 1, -'.cs'.length);
-      add(path, `using NUnit.Framework;
+      const test = `using NUnit.Framework;
 using OpenQA.Selenium;
 using QaTests.Pages;
 using QaTests.Support;
@@ -4409,7 +4413,8 @@ ${nunitTags(testCase)}public class ${className}(string browser)
 ${writeSteps(testCase.steps, { lang: 'cs', condition: seCondition('cs'), nextPage: seNextPage('cs'), step: (step, scope) => commented(step, seStep('cs', step, scope), '//') }, '        ')}
     }
 }
-`);
+`;
+      add(path, atata ? atataTest(path, test) : test);
     }
     return { files, notes };
   }

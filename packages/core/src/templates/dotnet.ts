@@ -4,6 +4,8 @@ import { dotnetDataFolders, dotnetPattern } from './patternsDotnet.ts';
 import { azurePipeline, baseUrlNote, fileCollector, layoutFromFiles, samplesOn, yourAppUrl, demoLoginPage, demoPassword, demoUser, envExample, errorText, githubWorkflow, has, projectReadme, successText } from './common.ts';
 import { applyOptions } from './options.ts';
 import { applyPipelines } from './pipelines.ts';
+import { applyAtata, usesAtata } from './atata.ts';
+import { helpers } from '../testcases.ts';
 
 export const targetFramework = 'net10.0';
 
@@ -427,6 +429,7 @@ test-results/
   }
   const factory = playwright ? 'BrowserFactory.cs' : 'DriverFactory.cs';
   applyOptions(config, files);
+  applyAtata(config, files, helpers.atataCsharp);
   applyPipelines(config, files);
   finish();
   add('README.md', projectReadme(config, combo, {
@@ -435,7 +438,7 @@ test-results/
       ? 'dotnet test\n# The first run downloads the browsers. Set HEADLESS=false to watch the browser.'
       : 'dotnet test\n# Set HEADLESS=true to hide the browser.',
     layout: layoutFromFiles(files.map(f => f.path)),
-    baseUrlNote: baseUrlNote(config, playwright ? 'LoginPage.GotoAsync()' : 'LoginPage.Goto()'),
+    baseUrlNote: baseUrlNote(config, playwright ? 'LoginPage.GotoAsync()' : usesAtata(config) ? '[Url]` of `LoginPage' : 'LoginPage.Goto()'),
     ...(pattern.readme ? { pattern: pattern.readme } : {}),
   }));
   return files;

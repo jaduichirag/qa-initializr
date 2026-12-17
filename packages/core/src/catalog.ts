@@ -99,6 +99,7 @@ const javaExtras = (selenium: boolean): ExtraDef[] => [
 ];
 
 const csharpExtras = (selenium: boolean): ExtraDef[] => [
+  ...(selenium ? [{ id: 'atata', label: 'Atata', description: 'Write page objects and checks with Atata, which waits for elements by itself.', packages: [pkg('nuget', 'Atata', '4.1.0', 'Fluent page objects in C#: waits by itself, and logs each step of a test')], defaultOn: false }] : []),
   { id: 'parallel', label: 'Parallel runs', description: 'Run test fixtures at the same time with NUnit.', packages: [], defaultOn: false },
   { id: 'dotenv', label: '.env config', description: 'Read BASE_URL and other settings from a .env file.', packages: [pkg('nuget', 'DotNetEnv', '3.2.0', 'Loads a .env file')], defaultOn: true },
   ...commonExtras({ selenium, junit: [pkg('nuget', 'JunitXml.TestLogger', '8.1.0', 'Writes results as JUnit XML, which Jenkins and GitLab show')] }),

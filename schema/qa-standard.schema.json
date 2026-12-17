@@ -163,6 +163,7 @@
           "@types/mocha",
           "@types/node",
           "@types/selenium-webdriver",
+          "Atata",
           "DotNetEnv",
           "JunitXml.TestLogger",
           "Microsoft.NET.Test.Sdk",
@@ -217,6 +218,7 @@
         "enum": [
           "allure",
           "api-tests",
+          "atata",
           "azure-pipelines",
           "docker",
           "dotenv",

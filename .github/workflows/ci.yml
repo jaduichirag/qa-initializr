@@ -360,20 +360,26 @@ jobs:
             ruby) bundle exec rspec ;;
           esac
 
-  # Selenium Java projects with the Selenide option: each design pattern in three browsers, with test classes
+  # Selenium Java projects with the Selenide option: each design pattern in Chrome and Firefox, and one in Edge, with test classes
   # at the same time, and the test cases of the fixtures. Then the same without samples, which only compiles.
   selenide:
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         pattern: [pom, data-driven, keyword-driven, hybrid, bdd]
-    runs-on: ubuntu-latest
-    name: selenium-java selenide ${{ matrix.pattern }}
+        browsers: ['chrome,firefox']
+        # Edge does not start on GitHub's Linux machines.
+        include:
+          - { os: windows-latest, pattern: pom, browsers: edge }
+    runs-on: ${{ matrix.os }}
+    name: selenium-java selenide ${{ matrix.pattern }} (${{ matrix.browsers }})
     env:
       CI: true
       HEADLESS: true
       PATTERN: ${{ matrix.pattern }}
+      BROWSERS: ${{ matrix.browsers }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -384,6 +390,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: actions/cache/restore@v4
+        if: runner.os == 'Linux'
         with:
           path: ~/.m2/repository
           key: maven-${{ runner.os }}-${{ hashFiles('packages/core/src/**', 'scripts/own-sample.ts') }}
@@ -402,7 +409,59 @@ jobs:
               const c = JSON.parse(s);
               c.pattern = process.env.PATTERN;
               c.extras.push('selenide', 'parallel');
-              c.browsers = ['chrome', 'firefox', 'edge'];
+              c.browsers = process.env.BROWSERS.split(',');
+              fs.writeFileSync('empty.json', JSON.stringify({ ...c, samples: false }));
+              c.testCases = require('./packages/core/test/fixtures/demo-test-cases.json');
+              Object.assign(c, require('./packages/core/test/fixtures/demo-library.json'));
+              fs.writeFileSync('config.json', JSON.stringify(c));
+            })"
+          mkdir out empty
+          $cli --config empty.json --out empty --install
+          $cli --config config.json --out out --test
+
+  # Selenium C# projects with the Atata option: each design pattern in Chrome and Firefox, and one in Edge, with test fixtures
+  # at the same time, and the test cases of the fixtures. Then the same without samples, which only compiles.
+  atata:
+    needs: unit
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        pattern: [pom, data-driven, keyword-driven, hybrid, bdd]
+        browsers: ['chrome,firefox']
+        # Edge does not start on GitHub's Linux machines.
+        include:
+          - { os: windows-latest, pattern: pom, browsers: edge }
+    runs-on: ${{ matrix.os }}
+    name: selenium-csharp atata ${{ matrix.pattern }} (${{ matrix.browsers }})
+    env:
+      CI: true
+      HEADLESS: true
+      PATTERN: ${{ matrix.pattern }}
+      BROWSERS: ${{ matrix.browsers }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: npm ci
+      - run: npm run build
+      - name: Create the projects, run the tests of one and compile the other
+        shell: bash
+        run: |
+          set -euo pipefail
+          cli="node packages/selenium-initializr/dist/cli.js"
+          $cli --example csharp | node -e "
+            let s = '';
+            process.stdin.on('data', d => s += d).on('end', () => {
+              const fs = require('fs');
+              const c = JSON.parse(s);
+              c.pattern = process.env.PATTERN;
+              c.extras.push('atata', 'parallel');
+              c.browsers = process.env.BROWSERS.split(',');
               fs.writeFileSync('empty.json', JSON.stringify({ ...c, samples: false }));
               c.testCases = require('./packages/core/test/fixtures/demo-test-cases.json');
               Object.assign(c, require('./packages/core/test/fixtures/demo-library.json'));
@@ -433,6 +492,7 @@ jobs:
           - { tool: selenium, language: typescript }
           - { tool: selenium, language: ruby }
           - { tool: selenium, language: java, extra: selenide }
+          - { tool: selenium, language: csharp, extra: atata }
     runs-on: ubuntu-latest
     name: failing test ${{ matrix.project.tool }}-${{ matrix.project.language }}${{ matrix.project.extra && format(' {0}', matrix.project.extra) || '' }}
     timeout-minutes: 45
@@ -493,6 +553,7 @@ jobs:
           - { tool: selenium, language: typescript }
           - { tool: selenium, language: ruby }
           - { tool: selenium, language: java, extra: selenide }
+          - { tool: selenium, language: csharp, extra: atata }
         # macOS jobs wait long for a computer, so there is one for each tool.
         include:
           - { os: macos-latest, project: { tool: playwright, language: typescript } }

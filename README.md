@@ -4,7 +4,7 @@ Set up a Playwright or Selenium test project in your language, from a visual scr
 
 [![ci](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml/badge.svg)](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml)
 
-> **Status:** v0.5. Run it with `npx playwright-initializr` or `npx selenium-initializr` (Node.js 20 or newer), or install [QA Initializr for VS Code](https://marketplace.visualstudio.com/items?itemName=ChiragPanchal.qa-initializr). What changed in each version is in the [changelog](CHANGELOG.md).
+> **Status:** v0.7. Run it with `npx playwright-initializr` or `npx selenium-initializr` (Node.js 20 or newer), or install [QA Initializr for VS Code](https://marketplace.visualstudio.com/items?itemName=ChiragPanchal.qa-initializr). What changed in each version is in the [changelog](CHANGELOG.md).
 
 ![A new Playwright project with its files, then the project home: a test run with the step a failed test stopped at, and a test case with a data table](docs/images/demo.gif)
 
@@ -54,6 +54,24 @@ The extension runs the server inside VS Code on `127.0.0.1`, with a new random k
 ```
 playwright-initializr --config qa-standard.json --out . --test
 ```
+
+## How is this different?
+
+[Selenide](https://selenide.org/) (Java), [Atata](https://atata.io/) (C#) and [Nightwatch](https://nightwatchjs.org/) (JavaScript, TypeScript) are frameworks: your tests are written with their API, and they run the browser for you. qa-initializr is not a framework. It creates and looks after a test project, and the tests in it are plain Playwright or Selenium code. Nothing in the project depends on qa-initializr, so you can stop using it at any time.
+
+Those frameworks, and Playwright itself, have starter projects too. Use this guide to choose:
+
+| You want | Use |
+|---|---|
+| Shorter Selenium tests in Java, with waits and failure screenshots built in | Selenide |
+| Fluent page objects and ready-made components in C# | Atata |
+| One framework with its own test runner for JavaScript or TypeScript | Nightwatch |
+| Only a basic Playwright project in TypeScript or JavaScript | `npm init playwright@latest` |
+| The same choice of design patterns in up to six languages, for Playwright or Selenium | qa-initializr |
+| To see every file before it is created, and to write or record test cases that become plain code | qa-initializr |
+| One setup for many teams, and a check that each project still follows it | qa-initializr, with a [team standard](#team-standards) |
+
+**What it does not do:** new projects use Playwright or Selenium directly. There is no option for Selenide, Atata or Nightwatch today.
 
 ## Design patterns
 

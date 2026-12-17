@@ -1,6 +1,6 @@
 {
   "name": "selenium-initializr",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Visual setup tool for Selenium test projects in Java, Python, C#, JavaScript, TypeScript and Ruby: page object layout, live package versions, team standards and Git import",
   "license": "MIT",
   "author": "Chirag Panchal",

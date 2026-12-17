@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- New Selenium Java projects can use [Selenide](https://selenide.org/), and new Selenium C# projects can use [Atata](https://atata.io/). Turn on **com.codeborne:selenide** or **Atata** in the list of packages. Both are off by default.
+- Test cases that you add to such a project later use Selenide or Atata too.
+
 ## 0.5.0
 
 - **Pages in the project home**: Overview, Test cases, Suites, and Elements and methods. Search the test cases, filter them by suite and folder, and run what is listed.

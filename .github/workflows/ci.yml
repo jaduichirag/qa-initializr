@@ -136,8 +136,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        project:
+        os: [ubuntu-latest, windows-latest]
+        project: &all-projects
           - { tool: playwright, language: typescript }
           - { tool: playwright, language: javascript }
           - { tool: playwright, language: python }
@@ -154,7 +154,7 @@ jobs:
     env:
       CI: true
       HEADLESS: true
-    steps:
+    steps: &generated-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -198,6 +198,23 @@ jobs:
         if: matrix.project.language == 'typescript'
         shell: bash
         run: cd out/* && npx tsc --noEmit
+
+  # The same on macOS. GitHub has few Macs, and it cancels a job that waits too long for one. A job over
+  # the limit of max-parallel does not wait for a Mac yet, so it is not cancelled.
+  generated-macos:
+    needs: [unit, maven-cache]
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        os: [macos-latest]
+        project: *all-projects
+    runs-on: ${{ matrix.os }}
+    name: ${{ matrix.project.tool }}-${{ matrix.project.language }} (${{ matrix.os }})
+    env:
+      CI: true
+      HEADLESS: true
+    steps: *generated-steps
 
   # Creates a project of each design pattern in each language and runs its tests, with the test cases
   # of the fixtures added in the pattern. Then creates the same pattern without samples and compiles it.
@@ -539,7 +556,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         project:
           - { tool: playwright, language: typescript }
           - { tool: playwright, language: javascript }
@@ -554,18 +570,14 @@ jobs:
           - { tool: selenium, language: ruby }
           - { tool: selenium, language: java, extra: selenide }
           - { tool: selenium, language: csharp, extra: atata }
-        # macOS jobs wait long for a computer, so there is one for each tool.
-        include:
-          - { os: macos-latest, project: { tool: playwright, language: typescript } }
-          - { os: macos-latest, project: { tool: selenium, language: python } }
-    runs-on: ${{ matrix.os }}
-    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }}${{ matrix.project.extra && format(' {0}', matrix.project.extra) || '' }}${{ matrix.os == 'macos-latest' && ' (macos-latest)' || '' }}
+    runs-on: ubuntu-latest
+    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }}${{ matrix.project.extra && format(' {0}', matrix.project.extra) || '' }}
     timeout-minutes: 45
     env:
       QA_EXTRA: ${{ matrix.project.extra }}
       CI: true
       HEADLESS: true
-    steps:
+    steps: &options-steps
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -596,6 +608,24 @@ jobs:
       - run: npm ci
       - name: Log in once, call the API and use remote browsers
         run: node scripts/options-test.ts ${{ matrix.project.tool }} ${{ matrix.project.language }} out
+
+  # The same on macOS, for one language of each tool, one after the other (see generated-macos).
+  options-macos:
+    needs: [unit, maven-cache]
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        project:
+          - { tool: playwright, language: typescript }
+          - { tool: selenium, language: python }
+    runs-on: macos-latest
+    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }} (macos-latest)
+    timeout-minutes: 45
+    env:
+      CI: true
+      HEADLESS: true
+    steps: *options-steps
 
   # Creates each project with the Docker extra and runs its sample tests in containers.
   docker:

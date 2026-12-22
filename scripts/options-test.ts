@@ -99,7 +99,8 @@ async function startRemote(): Promise<string> {
     children.push(spawn(chromedriver(), [`--port=${port}`], { stdio: 'ignore' }));
   } else {
     const version = Object.entries(defaultConfig(combo!).packages).find(([name]) => /(^|[.:])playwright$|playwright\/test$/i.test(name))![1];
-    children.push(spawn('npx', ['-y', `playwright@${version.split('.').slice(0, 2).join('.')}`, 'run-server', '--port', String(port)], { stdio: 'ignore', shell: process.platform === 'win32' }));
+    // The exact version: a newer patch release can need a newer browser than the project installs.
+    children.push(spawn('npx', ['-y', `playwright@${version}`, 'run-server', '--port', String(port)], { stdio: 'ignore', shell: process.platform === 'win32' }));
   }
   for (let i = 0; ; i++) {
     const open = await new Promise<string | null>(resolve => {

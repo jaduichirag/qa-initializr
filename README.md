@@ -2,7 +2,7 @@
 
 Set up a Playwright or Selenium test project in your language, from a visual screen in your browser.
 
-[![ci](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml/badge.svg)](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml)
+[![ci](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml/badge.svg?event=push)](https://github.com/jaduichirag/qa-initializr/actions/workflows/ci.yml)
 
 > **Status:** v0.8. Run it with `npx playwright-initializr` or `npx selenium-initializr` (Node.js 20 or newer), or install [QA Initializr for VS Code](https://marketplace.visualstudio.com/items?itemName=ChiragPanchal.qa-initializr). What changed in each version is in the [changelog](CHANGELOG.md).
 
@@ -400,7 +400,7 @@ npm run build
 
 `npm test` also runs the VS Code extension's code against a stand-in for VS Code. `npm run package -w packages/vscode` builds `packages/vscode/qa-initializr.vsix`; install it with **Extensions: Install from VSIX...** in VS Code.
 
-CI creates every project with the built tool on Linux, Windows and macOS and runs its sample tests. It also packs both tools as npm would publish them, installs the packages in an empty folder on Node 20, 22 and 24, and creates projects with them.
+CI creates every project with the built tool on Linux and Windows and runs its sample tests, on each push and pull request. Once a day, and when started by hand, it does the same on macOS. It also packs both tools as npm would publish them, installs the packages in an empty folder on Node 20, 22 and 24, and creates projects with them.
 
 ## Publishing to npm
 

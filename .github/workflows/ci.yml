@@ -4,13 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The macOS jobs run once a day and when started by hand (Actions > ci > Run workflow), not on each
+  # push: GitHub has few Macs and cancels jobs that wait too long for one, which marked pushes as failed.
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 # A new push stops the run of the one before it, so the runs don't compete for runners and downloads.
+# The daily macOS run has its own group, so a push does not stop it.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -94,6 +100,7 @@ jobs:
 
   # Checks a real project against a team standard, then fixes it with --update.
   check-and-update:
+    if: &on-push github.event_name == 'push' || github.event_name == 'pull_request'
     needs: unit
     runs-on: ubuntu-latest
     steps:
@@ -132,6 +139,7 @@ jobs:
 
   # Creates each project with the built tool and runs its sample tests.
   generated:
+    if: *on-push
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -202,6 +210,7 @@ jobs:
   # The same on macOS. GitHub has few Macs, and it cancels a job that waits too long for one. A job over
   # the limit of max-parallel does not wait for a Mac yet, so it is not cancelled.
   generated-macos:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -219,6 +228,7 @@ jobs:
   # Creates a project of each design pattern in each language and runs its tests, with the test cases
   # of the fixtures added in the pattern. Then creates the same pattern without samples and compiles it.
   patterns:
+    if: *on-push
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -310,6 +320,7 @@ jobs:
           if $bdd && [ -f cucumber.cjs ]; then npx cucumber-js --dry-run; fi
 
   empty-framework:
+    if: *on-push
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -380,6 +391,7 @@ jobs:
   # Selenium Java projects with the Selenide option: each design pattern in Chrome and Firefox, and one in Edge, with test classes
   # at the same time, and the test cases of the fixtures. Then the same without samples, which only compiles.
   selenide:
+    if: *on-push
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -439,6 +451,7 @@ jobs:
   # Selenium C# projects with the Atata option: each design pattern in Chrome and Firefox, and one in Edge, with test fixtures
   # at the same time, and the test cases of the fixtures. Then the same without samples, which only compiles.
   atata:
+    if: *on-push
     needs: unit
     strategy:
       fail-fast: false
@@ -492,6 +505,7 @@ jobs:
   # does then: the screenshot, running only the failed tests or one test, and changing the test so that it
   # passes. The job itself passes when all of that works.
   failing-test:
+    if: *on-push
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -552,6 +566,7 @@ jobs:
   # Creates a project of each design pattern with a saved login, API tests and remote browsers, and runs its
   # tests against a small app with a login and an API, with browsers on this machine and on a browser server.
   options:
+    if: *on-push
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -611,6 +626,7 @@ jobs:
 
   # The same on macOS, for one language of each tool, one after the other (see generated-macos).
   options-macos:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -629,6 +645,7 @@ jobs:
 
   # Creates each project with the Docker extra and runs its sample tests in containers.
   docker:
+    if: *on-push
     needs: unit
     strategy:
       fail-fast: false
@@ -672,6 +689,7 @@ jobs:
   # Adds test cases to a Selenium or Playwright project that the tool did not create, in each language, the
   # way Project home does, then compiles the project or loads its tests.
   own-project:
+    if: *on-push
     needs: [unit, maven-cache]
     strategy:
       fail-fast: false
@@ -733,6 +751,7 @@ jobs:
   # Packs both tools as npm would publish them, installs the packages in an empty
   # folder and creates projects with them, on every supported Node version.
   npm-package:
+    if: *on-push
     needs: unit
     strategy:
       fail-fast: false
@@ -786,6 +805,7 @@ jobs:
           npx selenium-initializr --config se.json --out . --test
 
   vscode-extension:
+    if: *on-push
     needs: unit
     runs-on: ubuntu-latest
     name: VS Code extension

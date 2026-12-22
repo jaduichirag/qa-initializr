@@ -4,17 +4,17 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The macOS jobs run once a day and when started by hand (Actions > ci > Run workflow), not on each
+  # The macOS jobs run once a week (Monday) and when started by hand (Actions > ci > Run workflow), not on each
   # push: GitHub has few Macs and cancels jobs that wait too long for one, which marked pushes as failed.
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 # A new push stops the run of the one before it, so the runs don't compete for runners and downloads.
-# The daily macOS run has its own group, so a push does not stop it.
+# The weekly macOS run has its own group, so a push does not stop it.
 concurrency:
   group: ci-${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}-${{ github.ref }}
   cancel-in-progress: true

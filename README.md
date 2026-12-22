@@ -400,7 +400,7 @@ npm run build
 
 `npm test` also runs the VS Code extension's code against a stand-in for VS Code. `npm run package -w packages/vscode` builds `packages/vscode/qa-initializr.vsix`; install it with **Extensions: Install from VSIX...** in VS Code.
 
-CI creates every project with the built tool on Linux and Windows and runs its sample tests, on each push and pull request. Once a day, and when started by hand, it does the same on macOS. It also packs both tools as npm would publish them, installs the packages in an empty folder on Node 20, 22 and 24, and creates projects with them.
+CI creates every project with the built tool on Linux and Windows and runs its sample tests, on each push and pull request. Once a week, and when started by hand, it does the same on macOS. It also packs both tools as npm would publish them, installs the packages in an empty folder on Node 20, 22 and 24, and creates projects with them.
 
 ## Publishing to npm
 

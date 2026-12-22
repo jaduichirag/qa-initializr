@@ -55,7 +55,7 @@ npm run build
 - Add a line to `CHANGELOG.md` under **Unreleased** when users will notice the change.
 - Keep a pull request to one subject.
 
-You do not need every language on your computer: CI creates projects in all of them on Linux and Windows, and runs their tests. It checks macOS once a day, because GitHub has few Macs.
+You do not need every language on your computer: CI creates projects in all of them on Linux and Windows, and runs their tests. It checks macOS once a week, because GitHub has few Macs.
 
 ## License
 

@@ -9,7 +9,7 @@ import { allPackages, combos } from '../src/catalog.ts';
 import { checkProject, installHint, updateProject } from '../src/check.ts';
 import { checkAgainstStandard, defaultConfig, validateConfig } from '../src/config.ts';
 import { buildPlan, hasTests } from '../src/plan.ts';
-import { failureHint, ProjectError, writeProject } from '../src/project.ts';
+import { blockedBrowserFiles, failedBrowserFolders, failureHint, ProjectError, writeProject } from '../src/project.ts';
 import { startServer, loadToken } from '../src/server.ts';
 import { versionFromSpec } from '../src/manifest.ts';
 import { buildSchema } from '../src/schema.ts';
@@ -264,11 +264,11 @@ describe('writeProject', () => {
 });
 
 function request(url: string, options: { method?: string, headers?: Record<string, string>, body?: unknown } = {}) {
-  return new Promise<{ status: number, body: string }>((resolve, reject) => {
+  return new Promise<{ status: number, body: string, headers: http.IncomingHttpHeaders }>((resolve, reject) => {
     const req = http.request(url, { method: options.method ?? 'GET', headers: options.headers }, res => {
       let body = '';
       res.on('data', d => body += d);
-      res.on('end', () => resolve({ status: res.statusCode!, body }));
+      res.on('end', () => resolve({ status: res.statusCode!, body, headers: res.headers }));
     });
     req.on('error', reject);
     req.end(options.body === undefined ? undefined : JSON.stringify(options.body));
@@ -873,7 +873,11 @@ describe('project home', () => {
       assert.equal(report.label, 'Playwright HTML report');
       const page = await request(`${url.origin}${report.url}`);
       assert.equal(page.status, 200);
-      assert.equal(page.body, '<h1>report</h1>');
+      // The report gets storage of its own before its scripts, because the sandbox has no localStorage.
+      assert.match(page.body, /^<script>[\s\S]*localStorage[\s\S]*<\/script><h1>report<\/h1>$/);
+      const csp = String(page.headers['content-security-policy'] ?? '');
+      assert.match(csp, /^sandbox /);
+      assert.doesNotMatch(csp, /allow-same-origin/);
       const base = report.url.replace(/index\.html$/, '');
       assert.equal((await request(`${url.origin}${base}data/shot.png`)).status, 200);
       for (const bad of ['..%2F..%2Fsecret.txt', '%2E%2E/%2E%2E/secret.txt', 'missing.html'])
@@ -1138,6 +1142,34 @@ describe('failure hints', () => {
     assert.match(hint, /install --force webkit/);
     assert.match(hint, /passed in the other browsers/);
     assert.doesNotMatch(failureHint(cmd('npx'), 'Error: browserType.launch: spawn UNKNOWN\n  1 failed', 'win32') ?? '', /other browsers/);
+  });
+  it('say when Windows Smart App Control blocked a Playwright browser', () => {
+    const output = [
+      'Error: browserType.launch: Failed to launch the browser process.',
+      'Browser logs:',
+      '<launching> C:\\Users\\Jo Smith\\AppData\\Local\\ms-playwright\\firefox-1589\\firefox\\firefox.exe -no-remote -juggler-pipe',
+      '[pid=8180] <process did exit: exitCode=255, signal=null>',
+      '  1 failed',
+      '  1 passed (3.1s)',
+    ].join('\n');
+    const folders = failedBrowserFolders(output);
+    assert.deepEqual(folders, ['firefox-1589']);
+    const messages = [
+      'Code Integrity determined that a process (\\Device\\HarddiskVolume3\\Users\\Jo Smith\\AppData\\Local\\ms-playwright\\firefox-1589\\firefox\\firefox.exe) attempted to load \\Device\\HarddiskVolume3\\Users\\Jo Smith\\AppData\\Local\\ms-playwright\\firefox-1589\\firefox\\xul.dll that did not meet the Enterprise signing level requirements or violated code integrity policy (Policy ID:{0283ac0f-fff1-49ae-ada1-8a933130cad6}).',
+      // The same file again, and a browser that did not fail in this run.
+      'Code Integrity determined that a process (x) attempted to load \\Device\\HarddiskVolume3\\Users\\Jo Smith\\AppData\\Local\\ms-playwright\\firefox-1589\\firefox\\xul.dll that did not meet the Enterprise signing level requirements.',
+      'Code Integrity determined that a process (x) attempted to load C:\\Users\\Jo Smith\\AppData\\Local\\ms-playwright\\webkit-2413\\Playwright.exe that did not meet the Enterprise signing level requirements.',
+    ].join('\r\n');
+    const blocked = blockedBrowserFiles(messages, folders);
+    assert.deepEqual(blocked, ['xul.dll in firefox-1589']);
+    const hint = failureHint(cmd('npx'), output, 'win32', blocked) ?? '';
+    assert.match(hint, /Smart App Control blocked Firefox \(xul\.dll in firefox-1589\)/);
+    assert.match(hint, /passed in the other browsers/);
+    assert.match(hint, /another browser/);
+    // Without a block in the Windows log, the same output gets no Smart App Control hint.
+    assert.doesNotMatch(failureHint(cmd('npx'), output, 'win32') ?? '', /Smart App Control/);
+    // A browser that did not exit at once is not looked up at all.
+    assert.deepEqual(failedBrowserFolders('Error: browserType.launch: Timeout 180000ms exceeded.\nms-playwright\\firefox-1589\\firefox.exe'), []);
   });
   it('say nothing when the cause is not clear', () => {
     assert.equal(failureHint(cmd('python'), "ModuleNotFoundError: No module named 'pages'\nFileNotFoundError: users.json", 'linux'), undefined);

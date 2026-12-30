@@ -71,11 +71,76 @@ function passedSome(output: string): boolean {
   return /^\s*[1-9]\d* (passed|passing)\b/m.test(output);
 }
 
+const browserNames: Record<string, string> = {
+  chromium: 'Chromium', chromium_headless_shell: 'Chromium', 'chromium-headless-shell': 'Chromium', firefox: 'Firefox', webkit: 'WebKit',
+};
+
+/**
+ * The folders in ms-playwright, such as firefox-1589, of the Playwright browsers that
+ * exited as soon as they were started. A browser that Windows blocks fails this way.
+ */
+export function failedBrowserFolders(output: string): string[] {
+  if (!/browserType\.launch: (Failed to launch the browser process|Target page, context or browser has been closed)/i.test(output)
+    || !/<process did exit: exitCode=/.test(output))
+    return [];
+  const folders = [...output.matchAll(/ms-playwright[\\/]([a-z_-]+-\d+)[\\/]/gi)].map(m => m[1].toLowerCase());
+  return [...new Set(folders)];
+}
+
+/**
+ * The files of these browser folders that Windows Code Integrity refused to load, such as
+ * "xul.dll in firefox-1589", from the messages of its events 3033 and 3077.
+ */
+export function blockedBrowserFiles(messages: string, folders: string[]): string[] {
+  const files: string[] = [];
+  for (const m of messages.matchAll(/attempted to load (.+?) that did not/g)) {
+    const parts = m[1].split(/[\\/]/);
+    const at = parts.findIndex(p => p.toLowerCase() === 'ms-playwright');
+    const folder = parts[at + 1]?.toLowerCase();
+    if (at >= 0 && folder && folders.includes(folder))
+      files.push(`${parts[parts.length - 1]} in ${folder}`);
+  }
+  return [...new Set(files)];
+}
+
+/**
+ * Asks Windows which files of these Playwright browsers Smart App Control or an App Control
+ * policy blocked in the last few minutes. Empty when none were, or when the log cannot be read.
+ */
+export function windowsBlockedBrowserFiles(folders: string[], sinceSeconds: number): Promise<string[]> {
+  if (process.platform !== 'win32' || !folders.length)
+    return Promise.resolve([]);
+  const script = "Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-CodeIntegrity/Operational'; Id=3033,3077; "
+    + `StartTime=(Get-Date).AddSeconds(-${Math.ceil(sinceSeconds) + 30})} -ErrorAction SilentlyContinue | ForEach-Object { $_.Message }`;
+  return new Promise(resolve => {
+    let out = '';
+    let child;
+    try {
+      child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true });
+    } catch {
+      return resolve([]);
+    }
+    const timer = setTimeout(() => child.kill(), 15_000);
+    child.stdout.on('data', (data: Buffer) => { out += data.toString(); });
+    child.on('error', () => { clearTimeout(timer); resolve([]); });
+    child.on('close', () => { clearTimeout(timer); resolve(blockedBrowserFiles(out, folders)); });
+  });
+}
+
 /**
  * Explains the most common reasons a setup or test command fails, in one line,
  * from the command's output. Returns undefined when the cause is not clear.
+ * blockedFiles are the browser files that Windows blocked, from windowsBlockedBrowserFiles.
  */
-export function failureHint(command: PlannedCommand, output: string, platform: string = process.platform): string | undefined {
+export function failureHint(command: PlannedCommand, output: string, platform: string = process.platform, blockedFiles: string[] = []): string | undefined {
+  if (blockedFiles.length) {
+    const names = [...new Set(blockedFiles.map(f => browserNames[f.replace(/^.* in /, '').replace(/-\d+$/, '')] ?? f.replace(/^.* in /, '')))];
+    return `Windows Smart App Control blocked ${names.join(' and ')} (${blockedFiles.join(', ')}), so it could not start.`
+      + ' This often happens right after Playwright downloads a new browser, until Windows trusts its files.'
+      + (passedSome(output) ? ' The tests passed in the other browsers.' : '')
+      + ' Run the tests in another browser for now, or try again in a few days.'
+      + ' To allow it now, turn off Smart App Control in Windows Security > App & browser control; on many PCs it cannot be turned on again without resetting Windows.';
+  }
   const tool = command.command.replace(/\.(cmd|exe)$/i, '').replace(/^.*[\\/]/, '').toLowerCase();
   const toolMissing = new RegExp(`'${tool}' is not recognized|${tool}: (command )?not found|spawn ${tool} ENOENT|Could not start ${tool}`, 'i');
   if (toolMissing.test(output) && (tool === 'mvn' || tool === 'java'))
@@ -132,13 +197,15 @@ export async function runSetup(plan: ProjectPlan, cwd: string, runTests: boolean
   for (const command of commands) {
     // Keep the end of this command's output, to explain a failure.
     let output = '';
+    const started = Date.now();
     const code = await runCommand(command, cwd, text => {
       output = (output + text).slice(-200_000);
       onOutput(text);
     }, env);
     if (code !== 0) {
       onOutput(`\n"${command.label}" failed with exit code ${code}.\n`);
-      const hint = failureHint(command, output);
+      const blocked = await windowsBlockedBrowserFiles(failedBrowserFolders(output), (Date.now() - started) / 1000);
+      const hint = failureHint(command, output, process.platform, blocked);
       if (hint)
         onOutput(`Hint: ${hint}\n`);
       return false;

@@ -509,10 +509,27 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     return { label: newest.label, url: `/report/${key}/${newest.file}`, updatedAt: newest.time };
   }
 
+  const reportStorageScript = `<script>(function () {
+  function memory() {
+    var items = new Map();
+    return {
+      get length() { return items.size; },
+      key: function (i) { return Array.from(items.keys())[i] ?? null; },
+      getItem: function (k) { return items.has(String(k)) ? items.get(String(k)) : null; },
+      setItem: function (k, v) { items.set(String(k), String(v)); },
+      removeItem: function (k) { items.delete(String(k)); },
+      clear: function () { items.clear(); },
+    };
+  }
+  ['localStorage', 'sessionStorage'].forEach(function (name) {
+    try { window[name]; } catch (e) { Object.defineProperty(window, name, { value: memory(), configurable: true }); }
+  });
+})();</script>`;
+
   const reportTypes: Record<string, string> = {
     '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webm': 'video/webm',
-    '.zip': 'application/zip', '.txt': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
+    '.zip': 'application/zip', '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.woff2': 'font/woff2', '.ico': 'image/x-icon',
   };
 
   function serveReport(res: http.ServerResponse, pathname: string) {
@@ -527,6 +544,7 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
     const real = fs.realpathSync(file);
     if (!real.startsWith(fs.realpathSync(folder) + path.sep))
       throw new HttpError(404, 'Not found.');
+    const html = path.extname(file).toLowerCase() === '.html';
     res.writeHead(200, {
       'content-type': reportTypes[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
       'cache-control': 'no-store',
@@ -535,7 +553,14 @@ export function startServer(options: ServerOptions): Promise<RunningServer> {
       // call the tool's API.
       'content-security-policy': 'sandbox allow-scripts allow-popups allow-downloads allow-modals',
     });
-    fs.createReadStream(real).pipe(res);
+    if (!html)
+      return void fs.createReadStream(real).pipe(res);
+    // In the sandbox, reading localStorage throws, and reports that keep their settings there,
+    // such as the Playwright HTML report, show a blank page. Give them storage that lasts while the tab is open.
+    const page = fs.readFileSync(real, 'utf8');
+    const head = /<head[^>]*>/i.exec(page);
+    const at = head ? head.index + head[0].length : 0;
+    res.end(page.slice(0, at) + reportStorageScript + page.slice(at));
   }
 
   async function handleProject(pathname: string, body: Record<string, any>, res: http.ServerResponse) {

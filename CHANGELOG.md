@@ -2,6 +2,13 @@
 
 `playwright-initializr` and `selenium-initializr` share one version. The VS Code extension has its own.
 
+## Unreleased
+
+### Fixed
+
+- **The Playwright HTML report was a blank page** when opened from Project home with Playwright 1.66. The report keeps its settings in the browser's storage, which the report's sandbox does not have. Reports now get storage of their own, and they still cannot reach this tool.
+- **When Windows Smart App Control blocks a Playwright browser**, the hint after the run says so, and names the browser and the file that was blocked, such as `xul.dll in firefox-1589`. Before, it gave no hint, and Firefox only showed "Couldn't load XPCOM". This often happens just after Playwright downloads a new browser.
+
 ## 0.8.0
 
 ### Atata for Selenium C#

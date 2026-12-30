@@ -207,23 +207,86 @@ jobs:
         shell: bash
         run: cd out/* && npx tsc --noEmit
 
-  # The same on macOS. GitHub has few Macs, and it cancels a job that waits too long for one. A job over
-  # the limit of max-parallel does not wait for a Mac yet, so it is not cancelled.
-  generated-macos:
+  # The same on macOS, with the saved login, API tests and remote browsers of options for one language
+  # of each tool, all in one job. GitHub has few Macs, and it cancels a job that has waited about 15
+  # minutes without getting one: a job for each project asked for a Mac 13 times, and most were cancelled.
+  # One job asks once. A project that fails does not stop the others; the step fails at its end.
+  macos:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: [unit, maven-cache]
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        os: [macos-latest]
-        project: *all-projects
-    runs-on: ${{ matrix.os }}
-    name: ${{ matrix.project.tool }}-${{ matrix.project.language }} (${{ matrix.os }})
+    needs: [unit]
+    runs-on: macos-latest
+    name: all projects (macos-latest)
+    timeout-minutes: 180
     env:
       CI: true
       HEADLESS: true
-    steps: *generated-steps
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+      - run: npm ci
+      - run: npm run build
+      - name: Create each project and run its tests
+        shell: bash
+        run: |
+          # set -e does not work in a subshell that is an if or || condition, so the exit code is read after it.
+          set +e
+          failed=()
+          for project in playwright-typescript playwright-javascript playwright-python playwright-java playwright-csharp \
+              selenium-java selenium-python selenium-csharp selenium-javascript selenium-typescript selenium-ruby; do
+            tool=${project%%-*}
+            language=${project#*-}
+            echo "::group::$project"
+            (
+              set -euo pipefail
+              cli=packages/$tool-initializr/dist/cli.js
+              node $cli --example $language \
+                | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const c=JSON.parse(s);c.testCases=require('./packages/core/test/fixtures/demo-test-cases.json');const l=require('./packages/core/test/fixtures/demo-library.json');c.elements=l.elements;c.methods=l.methods;console.log(JSON.stringify(c))})" > "config-$project.json"
+              mkdir "out-$project"
+              node $cli --config "config-$project.json" --out "out-$project" --test
+              if [ "$language" = typescript ]; then (cd "out-$project"/* && npx tsc --noEmit); fi
+            )
+            if [ $? -ne 0 ]; then
+              failed+=("$project")
+              echo "::error::$project failed on macOS"
+            fi
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "Failed on macOS: ${failed[*]}"
+            exit 1
+          fi
+      - name: Log in once, call the API and use remote browsers
+        if: success() || failure()
+        shell: bash
+        run: |
+          failed=()
+          for project in playwright-typescript selenium-python; do
+            echo "::group::$project"
+            if ! node scripts/options-test.ts ${project%%-*} ${project#*-} "options-$project"; then
+              failed+=("$project")
+              echo "::error::login, API and remote $project failed on macOS"
+            fi
+            echo "::endgroup::"
+          done
+          if [ ${#failed[@]} -gt 0 ]; then
+            echo "Failed on macOS: ${failed[*]}"
+            exit 1
+          fi
 
   # Creates a project of each design pattern in each language and runs its tests, with the test cases
   # of the fixtures added in the pattern. Then creates the same pattern without samples and compiles it.
@@ -623,25 +686,6 @@ jobs:
       - run: npm ci
       - name: Log in once, call the API and use remote browsers
         run: node scripts/options-test.ts ${{ matrix.project.tool }} ${{ matrix.project.language }} out
-
-  # The same on macOS, for one language of each tool, one after the other (see generated-macos).
-  options-macos:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: [unit, maven-cache]
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        project:
-          - { tool: playwright, language: typescript }
-          - { tool: selenium, language: python }
-    runs-on: macos-latest
-    name: login, API and remote ${{ matrix.project.tool }}-${{ matrix.project.language }} (macos-latest)
-    timeout-minutes: 45
-    env:
-      CI: true
-      HEADLESS: true
-    steps: *options-steps
 
   # Creates each project with the Docker extra and runs its sample tests in containers.
   docker:

@@ -211,11 +211,13 @@ jobs:
   # of each tool, all in one job. GitHub has few Macs, and it cancels a job that has waited about 15
   # minutes without getting one: a job for each project asked for a Mac 13 times, and most were cancelled.
   # One job asks once. A project that fails does not stop the others; the step fails at its end.
+  # It runs on an Intel Mac: macos-latest is Apple Silicon (arm64), and GitHub had no arm64 Mac for
+  # even one job within 15 minutes on 30 Dec 2026. GitHub supports macos-15-intel until August 2027.
   macos:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     needs: [unit]
-    runs-on: macos-latest
-    name: all projects (macos-latest)
+    runs-on: macos-15-intel
+    name: all projects (macos-15-intel)
     timeout-minutes: 180
     env:
       CI: true
